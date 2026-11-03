@@ -1,0 +1,829 @@
+# CITRUS — Ürün ve Sistem Tasarımı
+
+**Sürüm:** 0.2 (revize taslak)  
+**Tarih:** 3 Kasım 2026  
+**Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
+**Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
+
+> **Kapsam notu:** Citrus gerçek dünya varlıklarının hukuken tokenlaştırılması değildir. Ağaç NFT'leri gerçek mülkiyet, gelir veya teslim hakkı vermez. Bütün ödemeler ve ürünler simülasyondur. Gerçek para, yatırımcı, fiziki teslim ve hukuki hak devri kapsam dışıdır. Proje yerel ağda (ve en fazla bir testnet'te) çalışır; mainnet'e deploy edilmez.
+
+> **Bu doküman nasıl kullanılır:** Kodlamadan önce netleşmesi gereken kararlar burada. Bilinçli olarak açık bırakılanlar [§19](#19-açık-kararlar-yolda-verilecek)'da listelidir ve geliştirme sırasında küçük ADR'lerle kapatılır.
+
+---
+
+## 1. Ürün vizyonu
+
+**Citrus**, tarımsal üretimi dijital olarak modelleyen; ağaçların, sezon haklarının ve standart ürün partilerinin blockchain üzerinde temsil edildiği; kullanıcıların sanal varlıkları alıp sattığı ve ileride yapay zekâ destekli kararlar ile emtia türevlerinin eklendiği bir simülasyon ekosistemidir.
+
+Üç bileşen:
+
+1. **Citrus Orchard — Dijital Bahçe:** Ağaç NFT'leri, üretici işlemleri, bakım geçmişi, hasat planları ve kullanıcı portföyü.
+2. **Citrus Market — Spot Piyasa:** Standart ürün partilerinin gram bazında tokenlaştırılması, alım-satımı ve işlem geçmişi.
+3. **Citrus Exchange — Vadeli Piyasa (gelecek sürüm):** Standart ürünler üzerine forward/futures, risk yönetimi ve algoritmik stratejiler.
+
+### Neden bu proje?
+
+- Blockchain, akıllı kontratlar, dijital imza, token standartları ve dağıtık sistemleri gerçekçi bir problem üzerinden öğrenmek.
+- AI agent'larla modüler, test edilebilir yazılım geliştirmeyi öğrenmek.
+- Tarım ekonomisi, fiyat oluşumu, stokastik optimizasyon, risk ve türev piyasalarını uygulamalı incelemek.
+- Sonraki sürümlerde Rust, piyasa mikro yapısı, reinforcement learning ve oracle mimarilerini eklemek.
+
+### Başarı tanımı (v0.1)
+
+Bir kullanıcı yerel blockchain'e cüzdanıyla giriş yapabildiğinde (SIWE), SIM ile ağaç NFT'si satın alabildiğinde, sezon snapshot'ı sonrası hak sahibi olarak hasat gününü seçebildiğinde, üretici raporu farklı bir denetçi tarafından onaylandıktan sonra kendisine düşen ürün miktarını `claim` edebildiğinde ve bu ürünü başka bir kullanıcıya atomik biçimde satabildiğinde. Akışın tamamı otomatik testlerle doğrulanır.
+
+---
+
+## 2. Başlangıç bahçesi ve veri varsayımları
+
+İlk veri seti tamamen **sentetik**tir. Verim, fiyat, hasat penceresi ve maliyetler örnek değerlerdir; gerçek bölge ortalaması olarak kullanılmamalıdır. Gerçek veri aranırsa komşu Finike (coğrafi işaretli Finike portakalı) iyi bir başlangıç noktası olabilir.
+
+| Ürün | Ağaç sayısı | Varsayımsal verim (kg/ağaç) | Varsayımsal toplam (kg) | Örnek hasat penceresi |
+|---|---:|---:|---:|---|
+| Washington portakalı | 40 | 80 | 3.200 | Kasım – Ocak |
+| Valencia portakalı | 20 | 90 | 1.800 | Mart – Haziran |
+| Kan portakalı | 10 | 65 | 650 | Ocak – Mart |
+| Limon | 10 | 75 | 750 | Ekim – Mart |
+| Mandalina | 10 | 60 | 600 | Ekim – Şubat |
+| Nar | 10 | 50 | 500 | Eylül – Kasım |
+| **Toplam** | **100** | — | **7.500** | |
+
+- Hasat pencereleri ürüne göre çok farklı olduğu için **sezon ürün/çeşit başına** tanımlanır.
+- Sezonlar pazarlama yılıyla adlandırılır: `2026/27`. Valencia'nın 2027 baharındaki hasadı da `2026/27` sezonuna aittir.
+- Her ağacın verimi rastgele farklılaştırılır. v0.2 simülasyonunda narenciyedeki **periyodisite** (bir yıl bol, bir yıl az ürün) modellenebilir.
+
+Her ağaçta şunlar bulunur: benzersiz kimlik, bahçe, meyve türü, çeşit, dikim yılı, tahmini verim, geçmiş üretim, sağlık durumu, bakım kayıtları ve NFT `tokenId`.
+
+---
+
+## 3. Kullanıcı rolleri
+
+| Rol | Yetkiler |
+|---|---|
+| **Üretici** | Bahçe/ağaç kaydı, bakım kayıtları, hasat penceresi ve günlük kapasite tanımlama, hasat raporu gönderme |
+| **Ağaç sahibi / Hak sahibi** | NFT alım-satımı, sezon hak sahibi olarak hasat günü seçimi, ürün `claim` etme |
+| **Denetçi** | Hasat raporunu onaylama veya reddetme (kendi gönderdiği raporu onaylayamaz) |
+| **Trader** | Spot pazarda alım-satım; ileride forward/futures |
+| **Sistem yöneticisi** | Rol ataması, sezon açma/geçişleri, simülasyon saati, SIM dağıtımı, senaryo parametreleri |
+
+Bir kişi birden çok rol üstlenebilir; ancak **bir hasat raporunu gönderen adres aynı raporu onaylayamaz**. Bu kontrol tek bir kişinin iki farklı adres kullanmasını engellemez. Rol ayrımının anlamı, rolleri yöneticinin atamasından gelir. Güven modeli bunu açıkça kabul eder (§11.4).
+
+---
+
+## 4. Varlıklar ve ekonomik model
+
+### 4.1. Üç temel varlık
+
+| Varlık | Örnek | Teknik temsil | Anlamı |
+|---|---|---|---|
+| **Ağaç NFT'si** | `TREE-0042` | ERC-721 | Simülasyonda benzersiz bir ağacın dijital temsili |
+| **Ürün partisi (lot) tokenı** | `WASH-A-KUMLUCA-2026W50-SOGUK` | ERC-1155 | Standart bir ürün partisinin 1 gramlık birimleri |
+| **SIM** | `SIM` | ERC-20 (18 ondalık) | Gerçek değeri ve nakde dönüşüm hakkı olmayan sanal ödeme aracı |
+
+### 4.2. Birimler ve sayısal kurallar
+
+- **1 ürün tokenı = 1 gram.** Kontratta ve veritabanında miktarlar her zaman **tamsayı gram**dır; arayüz kg olarak gösterir.
+- Fiyatlar **SIM-wei / gram** cinsinden saklanır. Örnek: 25 SIM/kg = 0,025 SIM/g = `25 × 10^15` wei/g. Toplam tutar `fiyat × gram` ile tamsayı olarak hesaplanır.
+- Hiçbir katmanda para veya miktar için ondalıklı sayı (float) kullanılmaz. Postgres'te `BIGINT` (gram) ve `NUMERIC(78,0)` (wei) kullanılır.
+- Bölme gereken her yerde (pay paylaşımı, komisyon) yuvarlama kuralı açıkça tanımlıdır (§4.6, §8.5).
+
+### 4.3. Standart ürün partileri
+
+İki ağacın aynı kalitedeki Washington portakalları piyasada aynı ürün olarak işlem görmelidir. Bu yüzden ERC-1155 token kimliği **ağaç başına değil, standart parti başına** tanımlanır.
+
+```mermaid
+flowchart LR
+    T1["TREE-0042 → 40 kg"] --> L
+    T2["TREE-0043 → 60 kg"] --> L
+    L["Standart parti<br/>Washington · A kalite · Kumluca<br/>2026 Hafta 50 · soğuk depo<br/>100 kg"] --> M["Citrus Market<br/>birbirinin yerine geçebilen gram birimleri"]
+```
+
+**Parti standardı (`LotSpec`):** ürün türü, çeşit, kalite sınıfı, lokasyon, hasat haftası, depolama koşulu, son geçerlilik günü.
+
+- Aynı `LotSpec`, aynı `lotId` demektir. Kontrat `lotKey = keccak256(LotSpec)` ile mevcut partiyi bulur, yoksa yeni `lotId` açar.
+- Hasat haftası `hasatGünü / 7` ile hesaplanır. Son geçerlilik günü **haftanın son günü + raf ömrü** olarak belirlenir; böylece aynı hafta içinde farklı günlerde toplanan ürünler de aynı partiye düşer.
+- **Köken (provenance) ayrıca tutulur:** Her onaylı hasat raporu `(ağaç, sezon, lotId, gram, raporHash)` olarak zincirde kayıtlıdır. "Bu partide hangi ağaçtan kaç gram var?" sorusu bu kayıtlardan cevaplanır.
+
+### 4.4. Sezon hak sahipliği (snapshot)
+
+Ağaç NFT'si farklı yıllarda farklı hasatlar üretir. NFT'nin transferi geçmiş sezon haklarını geri almaz.
+
+**Mekanizma (v0.1):**
+
+1. Yönetici sezon snapshot'ını başlatır (`Open → Snapshotting`). O sezonun ürününe ait ağaçların transferi **geçici olarak durdurulur**.
+2. Ağaçların mevcut sahipleri küçük gruplar halinde zincire kaydedilir (`snapshotBatch(seasonId, treeIds[])`). Transferler donuk olduğu için sonuç değiştirilemez; bu yüzden bu çağrıyı herkes yapabilir.
+3. Sezondaki bütün ağaçlar kaydedilince snapshot tamamlanır (`Snapshotting → Locked`) ve transferler yeniden açılır.
+4. Kaydedilen adres o sezonun **hak sahibi**dir; sonradan NFT satılsa bile değişmez.
+
+- Pazaryeri **emanetsiz (non-custodial)** çalışır: ilandaki NFT satıcının cüzdanında kalır. Böylece snapshot sırasında hak sahibi yanlışlıkla pazaryeri kontratı olamaz.
+- Snapshot sırasında o ürünün ağaçlarına yönelik satın alma işlemleri revert eder. Arayüz bunu "snapshot sürüyor" olarak gösterir.
+- NFT satış ekranında mevcut sezon hakkının dahil olup olmadığı açıkça gösterilir.
+- 100 ağaç için bu yöntem yeterlidir. Ölçek büyürse başka snapshot yöntemleri (ör. sahiplik checkpoint'leri, lazy snapshot) ve gas maliyetleri ayrıca incelenir.
+
+**Örnek:** Ahmet, Washington `2026/27` snapshot'ı tamamlandığında `TREE-0042` sahibi. Snapshot'tan sonra NFT'yi Mehmet'e satıyor. `2026/27` ürününün hakkı Ahmet'te kalır. `2027/28` snapshot'ında NFT Mehmet'teyse o sezonun hakkı Mehmet'e geçer.
+
+### 4.5. Hasat planlama
+
+Hasat günü **snapshot'tan sonra**, yalnızca o sezonun hak sahibi tarafından seçilir.
+
+- Üretici sezon için izin verilen pencereyi (`windowStartDay – windowEndDay`) ve **günlük kapasiteyi** tanımlar. v0.1'de kapasite birimi "günde hasat edilebilecek ağaç sayısı"dır.
+- Hak sahibi `planDeadlineDay` gününe kadar pencere içinden kapasitesi dolmamış bir gün seçer ve bu süre içinde değiştirebilir.
+- Son tarihe kadar gün seçmeyen ağaçlara üretici, kapasite kuralına uyarak **varsayılan gün** atar. Sezon ancak bütün ağaçların günü belli olunca `Harvesting` durumuna geçer.
+- Zorunlu tarih değişiklikleri (hava, hastalık) üretici tarafından yapılır ve event ile kayıt altına alınır. Açık veya onaylanmış raporu olan ağacın günü değiştirilemez. Denetçi onaylı yeniden planlama v0.2'ye bırakılmıştır. (Kontratta ikisi de `producerSetHarvestDay` ile yapılır.)
+- Hasat raporu, ağacın hasat günü gelmeden gönderilemez.
+- Hava, verim ve fiyat tahminleri yalnızca **karar desteği**dir; gerçekleşme garantisi vermez.
+
+### 4.6. Üretici sözleşmesi
+
+Ürünün üretici ile hak sahibi arasında nasıl paylaşılacağı **sabit kodlanmaz**; her bahçe-sezon için bir **üretici sözleşmesi** tanımlanır.
+
+| Sözleşme türü | Üreticinin kazancı | v0.1 |
+|---|---|---|
+| **Hasat paylaşımı** (ortakçılık) | Ürünün belirli yüzdesi | ✅ Uygulanır |
+| **Sabit hizmet ücreti** | Sezonluk SIM bakım bedeli | ⏳ Sonraki sürüm |
+| **Hibrit** | Daha düşük sabit ücret + ürün payı | ⏳ Sonraki sürüm |
+
+- v0.1 varsayılanı: hak sahibine %70, üreticiye %30 (`beneficiaryShareBps = 7000`). Değer sezon açılırken parametre olarak verilir.
+- Yuvarlama: `hakSahibi = floor(gram × bps / 10000)`, `üretici = gram − hakSahibi`. Toplam her zaman onaylanan grama eşittir.
+- Sözleşme snapshot başladıktan sonra değiştirilemez.
+
+Ekonominin sağlıklı olup olmadığı tek bir orana değil şu sorulara bağlıdır:
+
+- Üretim ve bakım maliyetini kim ödüyor?
+- Ağaç kaç yıl daha verimli kalacak?
+- Hasadın tamamı satılabilecek mi?
+- Ürün fiyatı düşerse zarar kime ait?
+- NFT fiyatı gelecekteki nakit akışlarını nasıl yansıtıyor?
+
+### 4.7. Gerçekleşmeden ürün mint edilmez ve tokenlar claim ile alınır
+
+Örnek: Bir ağaç için 80 kg tahmin edildi; onaylanan hasat 73.470 g.
+
+1. Denetçi raporu onaylar. Kontrat raporun partisini (`lotId`) belirler ve sözleşmeye göre **talep edilebilir bakiye** oluşturur:
+   - hak sahibi: `floor(73.470 × 0,70)` = 51.429 g
+   - üretici: 73.470 − 51.429 = 22.041 g
+2. Henüz hiçbir token mint edilmez.
+3. Hak sahibi `claim(lotId, recipient)` çağırır. Tokenlar **onun seçtiği adrese** mint edilir.
+
+$$
+\text{Onaylanan hasat} \rightarrow \text{Talep edilebilir bakiye} \rightarrow \text{claim(recipient)} \rightarrow \text{ERC-1155 mint}
+$$
+
+- `claim` fonksiyonunu yalnızca bakiyenin sahibi çağırabilir, ancak tokenların gideceği adresi kendisi seçer. Hedef adres ERC-1155 kabul etmeyen bir kontratsa işlem revert eder, bakiye korunur ve başka bir adresle tekrar denenebilir. Ürün hakkı başarısız bir teslim yüzünden kaybolmaz.
+- Aynı ağaç-sezon için yalnızca bir rapor onaylanabilir. Aynı bakiye iki kez claim edilemez.
+- Tahmin edilen ama gerçekleşmemiş miktar için hiçbir zaman token oluşmaz.
+
+### 4.8. Ürün geçerlilik süresi (lazy expiry)
+
+Blockchain'de kendiliğinden çalışan zamanlanmış görev yoktur. Durum değişikliklerini her zaman bir işlem tetikler. Bu yüzden geçerlilik süresi **lazy** olarak uygulanır:
+
+- Her partinin bir `expiryDay` değeri vardır ve kontrol simülasyon saatine göre yapılır (§8.2).
+- Süresi dolmuş partide transfer ve yeni mint reddedilir; **yakma (burn) her zaman serbesttir**.
+- Parti durumu saklanmaz, okunduğu anda hesaplanır (§8.3).
+
+### 4.9. Sanal ekonomi: SIM nereden gelir, nereye gider?
+
+Hasat **para değil ürün** üretir. SIM'in yaratılması ile el değiştirmesi birbirinden kesin olarak ayrılır.
+
+| Tür | Kalem | Kim yapar |
+|---|---|---|
+| **Yaratma (mint)** | Senaryo başlangıç dağıtımı | Yönetici (`MINTER` rolü) |
+| **Yaratma (mint)** | NPC Hal bütçesi | Yönetici, açık karar ve event ile |
+| **Yaratma (mint)** | Geliştirme faucet'i | Yalnızca yerel ağda |
+| **El değiştirme** | NFT ve ürün satışları | Kullanıcılar arası |
+| **El değiştirme** | NPC Hal alımları | Hal → satıcı |
+| **El değiştirme** | Pazar komisyonu | Alıcı → hazine (treasury) |
+
+- Her SIM mint işlemi event üretir. "Para arzı" raporu bu event'lerden çıkar.
+- Satış işlemi hiçbir zaman yeni SIM yaratmaz.
+
+P&L raporları şu kalemleri ayırır: NFT alış-satış sonucu, üretici sözleşmesi maliyeti/payı, gerçekleşmiş ürün satışları, komisyonlar ve satılmamış stokun **tahmini** değeri. Tahmini değer gerçekleşmiş kâr sayılmaz.
+
+### 4.10. NPC Hal alıcısı (M4)
+
+Az kullanıcıyla bütün hasadı alacak bir talep tarafı olmadığından, simülasyona kontrollü bir **NPC Hal alıcısı** eklenir. Hal'in sınırsız para basıp her şeyi sabit fiyattan alması fiyat riskini ortadan kaldırır ve yapay, garantili gelir yaratır. Bu yüzden şu kurallara tabidir:
+
+- **Bütçesi vardır** ve bütçe tükenebilir. Yeniden doldurma yalnızca yöneticinin açık kararıyla ve event ile yapılır.
+- **Günlük alım limiti** ürün ve kalite başına tanımlıdır.
+- **Fiyatı referans piyasanın bir fonksiyonudur.** Gün içinde kota doldukça fiyat düşer (basit talep eğrisi):
+
+$$
+p = p_{ref} \times f_{kalite} \times \left(1 - k \cdot \frac{\text{bugün alınan}}{\text{günlük limit}}\right)
+$$
+
+- Satıcı `minPricePerGram` verir; fiyat bunun altına düşerse işlem revert eder.
+- Hal'in aldığı ürünler **yakılır** ve "tüketim" olarak kaydedilir.
+- Referans fiyatı v0.1'de yönetici (`PRICE_SETTER`) girer, ileride hal fiyat verisinden gelir.
+
+---
+
+## 5. Uçtan uca kullanıcı akışı
+
+1. **Bahçe kurulur:** Üretici 100 ağacı kaydeder. Yönetici onayıyla NFT'ler üretici cüzdanına mint edilir.
+2. **Ağaç satılır:** Ayşe `TREE-0042`'yi 1.200 SIM'e satın alır. NFT ve SIM aynı işlemde el değiştirir.
+3. **Sezon açılır:** Yönetici Washington `2026/27` sezonunu pencere, kapasite, plan son tarihi ve üretici sözleşmesiyle açar.
+4. **Snapshot alınır:** Transferler durdurulur, sahipler gruplar halinde kaydedilir, transferler açılır. Ayşe sezon hak sahibidir.
+5. **Hasat planlanır:** Ayşe izin verilen günlerden birini seçer.
+6. **Simülasyon çalışır:** Hava, bakım ve verim koşulları bir sonuç üretir (ör. 73.470 g, A kalite).
+7. **Hasat doğrulanır:** Üretici raporu gönderir, farklı bir denetçi onaylar. Talep edilebilir bakiyeler oluşur (Ayşe 51.429 g, üretici 22.041 g).
+8. **Claim:** Ayşe ürününü kendi cüzdanına claim eder.
+9. **Ürün satılır:** Ayşe 30 kg'ı 25 SIM/kg'dan listeler. Alıcı satın alır: Ayşe 750 SIM (komisyon hariç) alır, 30.000 g devreder, 21.429 g kalır.
+
+```mermaid
+flowchart TD
+    A[Üretici ağacı kaydeder] --> B[Ağaç NFT mint edilir]
+    B --> C[Kullanıcı NFT satın alır]
+    C --> D[Sezon açılır: pencere, kapasite, sözleşme]
+    D --> E[Snapshot: transfer dondur → sahipleri kaydet → aç]
+    E --> F[Hak sahibi hasat gününü seçer]
+    F --> G[Simülasyon ve üretici raporu]
+    G --> H{Denetçi onayı?}
+    H -->|Hayır| I[Ret / düzeltilmiş rapor]
+    I --> G
+    H -->|Evet| J[Parti belirlenir, talep edilebilir bakiye oluşur]
+    J --> K["claim(lotId, recipient) → ERC-1155 mint"]
+    K --> L[Ürün pazaryerinde veya NPC Hal'e satılır]
+```
+
+---
+
+## 6. v0.1 kapsamı ve kapsam dışı
+
+### v0.1 içinde
+
+- Bir bahçe ve 100 sentetik ağaç.
+- SIWE ile cüzdan girişi ve rol bazlı arayüz.
+- Ağaç NFT'si (ERC-721) ve sanal SIM (ERC-20).
+- Simülasyon saati, sezon durum makinesi ve snapshot.
+- Hasat penceresi, kapasite ve gün seçimi.
+- Üretici raporu, denetçi onayı, üretici sözleşmesi (yalnızca hasat paylaşımı).
+- Standart parti tokenları (ERC-1155), claim ve lazy expiry.
+- NFT ve ürün için **sabit fiyatlı, emanetsiz** pazaryeri (kısmi alım destekli).
+- NPC Hal alıcısı (M4).
+- Dashboard, işlem geçmişi, temel analitik.
+- Kontrat, backend, entegrasyon ve uçtan uca testler.
+
+### v0.1 dışında
+
+- Gerçek ekonomik haklar, gerçek teslim, gerçek para, mainnet.
+- Ayrı oracle servisi (v0.1'de üretici/denetçi cüzdanları yeterli).
+- Sabit ücretli ve hibrit üretici sözleşmeleri.
+- Canlı hal fiyatlarının otomatik çekilmesi.
+- Order book ve eşleştirme motoru.
+- Futures, marjin ve likidasyon.
+- Canlı AI tahmin / otomatik trading.
+- Kendi blockchain ağımız.
+- Çoklu üretici/lokasyon ve IoT.
+- Upgradeable (proxy) kontratlar.
+
+---
+
+## 7. Teknik mimari
+
+**Yaklaşım:** Akıllı kontratlar + tek bir Python backend projesi (API, indexer worker ve simülasyon aynı kod tabanında, modüler monolit) + React web uygulaması. Ayrı mikroservis yok.
+
+```mermaid
+flowchart TB
+    U[Kullanıcı / Üretici / Denetçi] --> WEB[React + Vite Web App]
+    WEB -->|SIWE, REST| API[FastAPI]
+    WEB -->|işlem imzalama| WALLET[Cüzdan - wagmi / viem]
+    WALLET --> CHAIN[Yerel EVM - Anvil]
+    subgraph BE[Python backend - tek proje]
+        API
+        SIM[Simülasyon paketi]
+        IDX[Indexer worker]
+    end
+    API --> DB[(PostgreSQL)]
+    SIM --> DB
+    CHAIN -->|eth_getLogs| IDX
+    IDX --> DB
+    AI[ML / Analytics - ileri sürüm] -.-> API
+```
+
+### 7.1. Teknoloji yığını
+
+| Katman | Tercih | Not |
+|---|---|---|
+| Frontend | React + Vite + TypeScript + Tailwind | Dashboard odaklı; SSR gereksiz |
+| Veri çekme | TanStack Query | API ve zincir okumaları için önbellek |
+| Cüzdan/EVM | wagmi + viem | İşlem gönderme ve kontrat okuma |
+| Backend | Python + FastAPI + Pydantic v2 | İş kuralları, simülasyon, API |
+| Veritabanı | PostgreSQL + SQLAlchemy 2 + Alembic | Migration'lar Alembic ile |
+| Python araçları | uv, ruff, pyright, pytest | Paket yönetimi, lint, tip kontrolü, test |
+| Zincir erişimi (Python) | web3.py | Indexer ve backend okumaları |
+| Kontratlar | Solidity + OpenZeppelin v5 | ERC standartları ve `AccessControl` |
+| Yerel ağ ve test | Foundry + Anvil | Unit, fuzz ve invariant testleri |
+| E2E | Playwright | Gerçek kullanıcı akışı |
+| Kod üretimi | `wagmi cli` (ABI → TS), `openapi-typescript` (FastAPI → TS) | Tipler elle senkronize edilmez |
+| Konteyner | Docker Compose | Başlangıçta yalnızca PostgreSQL |
+| AI/ML (ileri) | pandas, NumPy, scikit-learn, CatBoost | Verim, fiyat ve risk modelleri |
+| Yüksek performans (ileri) | Rust | Eşleştirme motoru, veri işleme |
+
+### 7.2. On-chain / off-chain ayrımı
+
+| Blockchain'de | PostgreSQL / dosya depolamada |
+|---|---|
+| NFT sahipliği | Ağaç detayları, görseller, metadata dosyaları |
+| SIM ve ürün token bakiyeleri | Bakım ve gübreleme kayıtları |
+| Simülasyon günü (`SimClock`) | Günlük hava verileri, model girdileri |
+| Sezon durumu, snapshot, hak sahipleri | Ham tartım belgeleri, hasat fotoğrafları |
+| Hasat günü seçimleri ve kapasite sayaçları | AI tahminleri, model geçmişi |
+| Hasat raporu (gram, kalite, rapor hash'i), onay | Tam rapor ve dokümanlar |
+| Parti standardı, talep edilebilir bakiyeler | Simülasyon çalıştırmaları (seed, parametreler) |
+| İlanlar, satışlar, komisyon, Hal alımları | Fiyat grafikleri, arama indeksleri |
+
+**Veri güvenliği ilkesi:** Bir kayıt hash'inin zincire yazılması kaydın doğruluğunu ispatlamaz; yalnızca içeriğin sonradan değiştirilip değiştirilmediğini denetlemeye yarar. Doğruluk üretici, denetçi, belge ve veri kaynağı süreçlerine bağlıdır.
+
+### 7.3. Blockchain indexer
+
+Indexer, backend projesinin içinde ayrı bir worker süreci olarak çalışır.
+
+- `eth_getLogs` ile blok aralıkları taranır; son işlenen blok `indexer_cursor` tablosunda tutulur.
+- Sahiplik ve bakiyeler için doğruluk kaynağı **blockchain**'dir; veritabanı yalnızca okuma modelidir (projeksiyon).
+- Aynı event'in tekrar işlenmesi sonucu değiştirmez (**idempotency**). Benzersiz anahtar: `chain_id + tx_hash + log_index`.
+- Her event ile birlikte `block_hash` saklanır. Onay derinliği (confirmation depth) ve reorg durumunda geri sarma mantığı tanımlanır. Anvil'de reorg doğal olarak oluşmaz; testlerde `anvil` snapshot/revert ile taklit edilir.
+
+### 7.4. Kimlik doğrulama (SIWE)
+
+Cüzdan bağlamak, backend'e kimlik kanıtlamak anlamına gelmez. Giriş **Sign-In with Ethereum (EIP-4361)** ile yapılır:
+
+- Backend tek kullanımlık, süreli bir **nonce** üretir.
+- Kullanıcı mesajı cüzdanıyla imzalar. Backend imzayı, `domain`, `uri`, `chainId`, `nonce` ve `expirationTime` alanlarını doğrular. Nonce kullanıldıktan sonra geçersiz olur.
+- Başarılı girişte `HttpOnly` oturum çerezi verilir.
+- Arayüzdeki rol menüleri yalnızca kolaylıktır. Yetki her zaman **backend'de ve kontratta** doğrulanır. Kontrat tarafında yetki SIWE'ye değil `msg.sender`'a dayanır.
+
+### 7.5. NFT metadata
+
+- `tokenURI(id) = baseURI + id + ".json"`.
+- Değişmeyen temel özellikler (kimlik, tür, çeşit, dikim yılı, bahçe) **sürümlenmiş statik JSON** dosyalarında tutulur (`/metadata/v1/trees/42.json`).
+- Değişken bilgiler (bakım, sağlık, hasat geçmişi) API'den gelir ve metadata içinde bağlantı olarak verilir.
+
+---
+
+## 8. Akıllı kontrat tasarımı
+
+| Kontrat | Sorumluluk | Milestone |
+|---|---|---|
+| `SimClock.sol` | Simülasyon günü; yalnızca ileri gider | M1 |
+| `MockSIM.sol` | ERC-20 sanal ödeme tokenı; mint yalnızca `MINTER` | M1 |
+| `CitrusTreeNFT.sol` | ERC-721 ağaç; ağaç → ürün türü eşlemesi; ürün bazında transfer dondurma | M1 |
+| `CitrusSeasonManager.sol` | Sezonlar, durum makinesi, snapshot, hasat planı, raporlar, onay, üretici sözleşmesi, talep edilebilir bakiyeler, `claim` | M1 |
+| `CitrusHarvestToken.sol` | ERC-1155 partiler, `LotSpec`, mint yalnızca SeasonManager, lazy expiry | M1 |
+| `CitrusMarketplace.sol` | Emanetsiz sabit fiyatlı ilanlar (721 ve 1155), kısmi alım, komisyon | M1 |
+| `HalBuyer.sol` | NPC Hal: bütçe, günlük limit, fiyat fonksiyonu, alınanı yakma | M4 |
+
+Bütün kontratlar v0.1'de **güncellenemez (non-upgradeable)**'dir; değişiklikte yerelde yeniden deploy edilir.
+
+### 8.1. Erişim kontrolü
+
+OpenZeppelin `AccessControl` kullanılır.
+
+| Rol | Yetki |
+|---|---|
+| `DEFAULT_ADMIN_ROLE` | Rol atama, sezon açma ve geçişleri |
+| `PRODUCER_ROLE` | Pencere/kapasite, varsayılan gün atama, rapor gönderme |
+| `AUDITOR_ROLE` | Rapor onay/ret (gönderen adres ≠ onaylayan adres) |
+| `CLOCK_KEEPER_ROLE` | `SimClock` ilerletme |
+| `MINTER_ROLE` | SIM mint (MockSIM), ağaç mint (TreeNFT) |
+| `PRICE_SETTER_ROLE` | Hal referans fiyatları (M4) |
+
+Kontratlar arası yetkiler de rol ile verilir: örneğin ERC-1155 mint yetkisi yalnızca SeasonManager adresindedir, ağaç dondurma yetkisi de yalnızca SeasonManager'dadır.
+
+### 8.2. Simülasyon saati
+
+İş kuralları `block.timestamp`'e değil **`SimClock.today()`** değerine bakar.
+
+- `today()` bir gün indeksidir (`uint32`). Gün 0, senaryonun başlangıç tarihidir (ör. 1 Eylül 2026). Takvim tarihine dönüşüm backend'de yapılır.
+- `advanceTo(day)` yalnızca `CLOCK_KEEPER_ROLE` tarafından çağrılır ve geri gidemez.
+- Böylece oyun saati istenen hızda ilerletilir, testler deterministik olur.
+
+### 8.3. Durum makineleri
+
+Sezon ve parti durumları birbirinden ayrıdır.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Open: openSeason
+    Open --> Snapshotting: beginSnapshot (transferler dondurulur)
+    Snapshotting --> Locked: finalizeSnapshot (tüm ağaçlar kayıtlı, transferler açılır)
+    Locked --> Harvesting: startHarvest (plan son tarihi geçti)
+    Harvesting --> Finalized: finalizeSeason (tüm raporlar onaylı)
+    Finalized --> [*]
+```
+
+| Sezon durumu | İzin verilen işlemler |
+|---|---|
+| `Open` | Pencere/kapasite/sözleşme ayarları |
+| `Snapshotting` | `snapshotBatch`; bu ürünün ağaçlarının transferi kapalı |
+| `Locked` | Hak sahibi gün seçer/değiştirir; son tarihten sonra üretici varsayılan gün atar |
+| `Harvesting` | Rapor gönderme, onay/ret; onaylananlar için claim |
+| `Finalized` | Yalnızca claim |
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Active: ilk onaylı rapor partiyi açar
+    Active --> Expired: today > expiryDay (hesaplanan durum)
+    Expired --> Closed: totalSupply == 0
+    Closed --> [*]
+```
+
+| Parti durumu | Transfer | Mint (claim) | Burn |
+|---|---|---|---|
+| `Active` | ✅ | ✅ | ✅ |
+| `Expired` | ❌ | ❌ | ✅ |
+| `Closed` | — | ❌ | — |
+
+Parti durumu saklanmaz; `SimClock` ve arz bilgisinden okunduğu anda hesaplanır.
+
+### 8.4. Pazaryeri kuralları
+
+- **Emanetsiz:** Satıcı `approve` / `setApprovalForAll` verir, varlık satış anına kadar satıcıda kalır.
+- **İlan:** `(satıcı, varlık türü, kontrat, id, kalan miktar, birim fiyat)`. NFT için miktar 1'dir; ürün için gramdır ve **kısmi alım** desteklenir.
+- **Alım:** `buy(listingId, amount, maxPricePerUnit)`. Satıcı fiyatı alıcının işleminden hemen önce yükseltirse işlem revert eder.
+- **Bayat ilan:** Satıcının bakiyesi veya onayı artık yoksa alım temiz bir hata ile revert eder; indexer ilanı geçersiz işaretler.
+- **Komisyon:** `feeBps` parametresi, hazine adresine gider. `fee = floor(toplam × feeBps / 10000)`, satıcıya `toplam − fee`.
+- **Reentrancy:** `safeTransfer` alıcı kontratı geri çağırdığı için checks-effects-interactions sırası ve `ReentrancyGuard` zorunludur.
+
+### 8.5. Kontrat invariant'ları
+
+1. Bir ERC-721 `tokenId` aynı anda iki cüzdana ait olamaz.
+2. Bir ağaç-sezon için hak sahibi `Locked` durumuna geçildikten sonra değişmez.
+3. `Snapshotting` sırasında o sezonun ürününe ait ağaçlar transfer edilemez.
+4. Bir ağaç-sezon için en fazla bir rapor onaylanır.
+5. Bir onaylı rapordan doğan talep edilebilir bakiyelerin toplamı, onaylanan grama **tam olarak** eşittir.
+6. Bir partinin toplam mint'i, o partiye bağlı onaylı raporların gram toplamını aşamaz.
+7. Aynı talep edilebilir bakiye iki kez claim edilemez.
+8. Süresi dolmuş partide transfer ve mint yapılamaz.
+9. Bir günün planlanan ağaç sayısı o günün kapasitesini aşamaz.
+10. Pazar alımında varlık ve ödeme aynı işlemde el değiştirir veya hiçbiri değişmez.
+11. Bir alımda `alıcının ödediği = satıcının aldığı + komisyon`.
+12. Yetkisiz adresler ağaç/SIM mint edemez, sezon geçişi yapamaz, rapor onaylayamaz, saati ilerletemez.
+13. Rapor gönderen adres aynı raporu onaylayamaz.
+14. `SimClock.today()` hiçbir zaman azalmaz.
+15. (M4) Hal'in harcadığı SIM bütçesini, günlük alımı da günlük limiti aşamaz.
+
+**Test stratejisi:** Normal akış testleri, yetkisiz işlem testleri, uç durumlar (0 g hasat, hiç gün seçmeyen hak sahibi, ERC-1155 kabul etmeyen alıcı, bayat ilan), Foundry fuzz ve invariant testleri, Playwright E2E.
+
+---
+
+## 9. Veritabanı modeli
+
+Her tablo için doğruluk kaynağı belirtilir:
+
+- **P (projeksiyon):** Zincirden indexer ile türetilir; elle yazılmaz.
+- **O (off-chain otoritatif):** Asıl kaynak veritabanıdır.
+
+| Tablo | Önemli alanlar | Kaynak |
+|---|---|---|
+| `users`, `wallets` | kullanıcı, adres, `chain_id` | O |
+| `auth_nonces`, `sessions` | SIWE nonce, oturum | O |
+| `role_assignments` | adres, rol | P |
+| `orchards` | `id`, `producer_address`, `name`, `location` | O |
+| `trees` | `id`, `orchard_id`, `token_id`, `crop`, `variety`, `planting_year`, `metadata_version` | O |
+| `tree_ownership` | `token_id`, `owner`, `updated_block` | P |
+| `seasons` | `chain_season_id`, `crop`, `label` (`2026/27`), pencere/son tarih günleri, `state` | O (ayar) + P (durum) |
+| `producer_agreements` | `orchard_id`, `season_id`, `kind`, `beneficiary_share_bps`, `fixed_fee_wei` | P |
+| `tree_seasons` | `tree_id`, `season_id`, `beneficiary`, `harvest_day`, `predicted_yield_g` | P (+ tahmin O) |
+| `farm_operations` | `tree_id`, `day`, `operation_type`, `quantity`, `cost_wei`, `evidence_ref` | O |
+| `harvest_reports` | `tree_id`, `season_id`, `actual_g`, `grade`, `producer_address`, `auditor_address`, `status`, `report_hash`, `document_ref` | P (+ belgeler O) |
+| `lots` | `lot_id`, `crop`, `variety`, `grade`, `location`, `harvest_week`, `storage`, `expiry_day`, `minted_g`, `burned_g` | P |
+| `claimables` | `lot_id`, `account`, `claimable_g`, `claimed_g` | P |
+| `listings` | `listing_id`, `asset_type`, `token`, `asset_id`, `seller`, `remaining`, `price_per_unit_wei`, `status` | P |
+| `trades` | `listing_id`, `buyer`, `amount`, `total_wei`, `fee_wei`, `block` | P |
+| `hal_purchases` | `lot_id`, `seller`, `grams`, `price_per_gram_wei`, `day` | P |
+| `sim_supply_events` | `to`, `amount_wei`, `reason`, `block` | P |
+| `chain_events` | `chain_id`, `tx_hash`, `log_index`, `block_number`, `block_hash`, `event_type`, `payload` | P (ham) |
+| `indexer_cursor` | `chain_id`, `last_processed_block` | O |
+| `simulation_runs` | `seed`, `params_hash`, `started_at`, sonuç özeti | O |
+| `weather_observations`, `price_observations`, `prediction_runs` | gün, kaynak, değerler | O |
+
+```mermaid
+flowchart LR
+    O[Orchard] --> T[Tree]
+    T --> TS[TreeSeason]
+    S[Season] --> TS
+    S --> PA[ProducerAgreement]
+    TS --> HR[HarvestReport]
+    HR --> L[Lot]
+    L --> C[Claimable]
+    L --> LI[Listing]
+    LI --> TR[Trade]
+```
+
+Ağaç kaydı kalıcıdır; hak sahipliği ve hasat kayıtları sezon bazlıdır. Bir parti birden çok ağacın raporundan beslenir.
+
+---
+
+## 10. Uygulama sayfaları
+
+1. **Dashboard:** NFT sayısı, SIM bakiyesi, yaklaşan hasatlar, talep edilebilir ve elde tutulan ürünler, gerçekleşmiş ve gerçekleşmemiş P&L.
+2. **Orchard Explorer:** Bahçe görselleştirmesi, filtreler, ağaç detayları, NFT alım-satımı, "bu satış mevcut sezon hakkını içeriyor mu?" bilgisi.
+3. **Harvest Planner:** Pencere, kapasite takvimi, gün seçimi, fiyat/verim senaryoları.
+4. **Marketplace:** NFT ve parti ilanları, kısmi alım, işlem geçmişi, NPC Hal teklifleri (M4).
+5. **Producer & Auditor Panel:** Bakım kayıtları, rapor girişi, onay/ret, denetim izi.
+6. **Admin / Simülasyon Paneli:** Simülasyon günü ilerletme, sezon geçişleri, snapshot, SIM dağıtımı, Hal bütçesi.
+7. **Analytics:** Verim, maliyet, fiyat senaryoları, para arzı, portföy ve piyasa raporları.
+
+Menüler role göre gösterilir; yetki her zaman backend ve kontratta doğrulanır. Yerel geliştirmede Anvil'in hazır hesapları arasında hızlı geçiş için bir **geliştirici hesap seçici** bulunur (yalnızca yerel ağda).
+
+---
+
+## 11. AI, oracle ve matematik
+
+### 11.1. AI nerede çalışacak?
+
+ML modelleri **zincir dışında** çalışır. **AI tahmini ≠ fiziksel gerçeklik kanıtı.** 80 kg verim tahmini, 80 kg hasat edildiği anlamına gelmez; mint yalnızca onaylı rapordan doğar.
+
+### 11.2. Geliştirilebilecek modeller
+
+| Problem | Aday yaklaşım | Değerlendirme |
+|---|---|---|
+| Verim tahmini | Regresyon, CatBoost | MAE, RMSE |
+| Fiyat tahmini | Zaman serisi, ML | MAE, kalibrasyon, zamansal test |
+| Hastalık/kalite | Computer vision | Precision, Recall, F1 |
+| Hasat tarihi kararı | Stokastik optimizasyon / RL | Beklenen getiri, CVaR, kısıt ihlalleri |
+| Ağaç değerlemesi | Beklenen nakit akışlarının indirgenmesi | Piyasa fiyatıyla karşılaştırma |
+| Trading agent | Kural tabanlı / RL | Net P&L, max drawdown, işlem maliyeti |
+| Piyasa yapıcılığı | Quoting stratejileri | Spread, likidite, envanter riski |
+
+Sentetik veride iyi sonuç, gerçek bahçede aynı performans anlamına gelmez.
+
+### 11.3. Hasat ekonomisi
+
+$$
+R(t) = Y(t)\,P(t) - C(t)
+$$
+
+- `t`: hasat günü, `Y(t)`: gerçekleşen miktar, `P(t)`: satış fiyatı, `C(t)`: üretim, toplama, lojistik ve diğer maliyetler.
+
+Beklenen gelir odaklı seçim:
+
+$$
+t^* = \arg\max_{t\in T} \mathbb{E}[R(t)]
+$$
+
+Risk ayarlı seçim (`T`: izin verilen günler, `λ`: riskten kaçınma):
+
+$$
+t^* = \arg\max_{t\in T} \left(\mathbb{E}[R(t)] - \lambda\,\operatorname{CVaR}_{\alpha}(-R(t))\right)
+$$
+
+Beklenen değer ve CVaR, simülasyon motorundan Monte Carlo ile tahmin edilir.
+
+Ağaç değerlemesi (v0.3), `s` sezon için hak sahibinin beklenen net payı `E[N_s]` ve iskonto oranı `r` ile:
+
+$$
+V_{ağaç} = \sum_{s=1}^{S} \frac{\mathbb{E}[N_s]}{(1+r)^s}
+$$
+
+### 11.4. Güven modeli ve oracle
+
+**v0.1'de ayrı bir oracle servisi yoktur.** Zincire "gerçek dünya" bilgisini yazan taraflar şunlardır:
+
+| Bilgi | Kim yazar | Kontrol |
+|---|---|---|
+| Ağaç kaydı | `MINTER` (yönetici) | Rol |
+| Hasat raporu | Üretici kendi cüzdanından | Rol + sezon durumu |
+| Rapor onayı | Denetçi kendi cüzdanından | Rol + gönderen ≠ onaylayan |
+| Simülasyon günü | `CLOCK_KEEPER` | Rol + yalnızca ileri |
+| Hal referans fiyatı (M4) | `PRICE_SETTER` | Rol |
+
+Yönetici rolleri atayabildiği için sistem nihayetinde yöneticiye güvenir; bu bir simülasyon için kabul edilmiş bir varsayımdır. v0.2'de veri doğrulama kuralları ve imzalı veri gönderimi olan bir mock oracle, daha sonra çoklu kaynak ve bağımsız doğrulayıcılar değerlendirilir.
+
+---
+
+## 12. Fiyat verileri, spot ve futures genişlemesi
+
+### 12.1. Hal fiyatları
+
+İlerleyen sürümlerde Antalya hal fiyatları referans veri olarak incelenebilir.
+
+> İlan edilen hal fiyatı, platformda istenen miktarda ürünün gerçekten o fiyattan alınıp satılabileceği anlamına gelmez.
+
+Kaynak seçenekleri:
+
+- [Antalya Büyükşehir Belediyesi — Halden Günlük Fiyatlar](https://www.antalya.bel.tr/BilgiEdin/halden-gunluk-fiyatlar)
+- İlgili hal/üretici birliklerinin yayınları (format, lisans ve geçmiş kayıt erişimi ayrıca doğrulanır).
+
+Önce CSV ile veri girişine izin verilir.
+
+### 12.2. Spot piyasanın evrimi
+
+- **v0.1:** Zincir üstü, emanetsiz, sabit fiyatlı ilanlar.
+- **v0.4:** Standart partiler üzerinde limit emirleri, fiyat-zaman önceliği ve order book. Doğal mimari: emirler zincir dışında **EIP-712 ile imzalanır**, Rust eşleştirme motoru eşleştirir, uzlaşma (settlement) zincirde atomik yapılır.
+
+### 12.3. Forward → futures
+
+Önce tam teminatlı, sanal bakiye ile **forward** simülatörü; sonra standartlaştırma, mark-to-market, marjin, likidasyon ve risk motoru.
+
+**Örnek:** 100 kg portakal için 30 SIM/kg'dan uzun pozisyon, vade sonunda referans 35 SIM/kg:
+
+$$
+\text{PnL}=(35-30)\times100=500\;\mathrm{SIM}
+$$
+
+Referans 25 SIM/kg olursa aynı büyüklükte zarar oluşur (ücretler hariç). Karşı taraf, teminat ve uzlaşma fiyatı açıkça tanımlanmalıdır.
+
+Futures sözleşmesi tekil ağaca değil, **standart parti tanımına** (ürün, kalite, vade, referans piyasa) dayanır. Bu, ağacın verim riskini genel fiyat riskinden ayırır. §4.3'teki standart partiler bu yüzden v0.1'den itibaren vardır.
+
+---
+
+## 13. Sürüm yol haritası
+
+| Sürüm | Başlık | Başlıca teslimatlar | Öğrenme alanı |
+|---|---|---|---|
+| **v0.1** | Digital Orchard | M1–M4 (aşağıda) | Solidity, EVM, backend, Web3 frontend, test |
+| **v0.2** | Simulation & Oracle | Gerçekçi hava/risk senaryoları, periyodisite, mock oracle, denetçi onaylı yeniden planlama | Olasılık, simülasyon, oracle |
+| **v0.3** | Citrus Intelligence | Hasat ve fiyat tahmini, ağaç değerlemesi, karar destek | ML, zaman serileri, optimizasyon |
+| **v0.4** | Spot Exchange | İmzalı emirler, order book, Rust eşleştirme motoru | Rust, piyasa mikro yapısı, concurrency |
+| **v0.5** | Futures & Risk | Forward/futures, teminat, settlement, hedge; sabit ücretli ve hibrit sözleşmeler | Finansal matematik, risk |
+| **v0.6** | Autonomous Agents | AI trader, hasat agent'ı, strateji karşılaştırmaları | RL, multi-agent, oyun teorisi |
+| **v0.7+** | Multi-Farm Ecosystem | Çoklu üretici, lojistik, sigorta ve finansman simülasyonları | Tedarik zinciri, mekanizma tasarımı |
+
+### 13.1. v0.1 milestone'ları
+
+**M1 — Blockchain laboratuvarı ve tek ağaç**  
+Yalnızca Solidity + Foundry. `SimClock`, `MockSIM`, `CitrusTreeNFT`, `CitrusSeasonManager`, `CitrusHarvestToken`, `CitrusMarketplace`.  
+*Bitti sayılır:* Tek ağacın bütün yaşam döngüsü (mint → satış → sezon → snapshot → gün seçimi → rapor → onay → claim → ürün satışı) tek bir entegrasyon testinde geçer; negatif testler, fuzz ve invariant testleri yeşildir; Anvil'e deploy ve seed script'i çalışır.
+
+**M2 — Backend ve veri modeli**  
+FastAPI, PostgreSQL, Alembic, indexer worker, SIWE, metadata servisi.  
+*Bitti sayılır:* M1 akışı Anvil'de script ile oynatıldığında veritabanı projeksiyonları zincirle birebir tutarlıdır; indexer yeniden çalıştırıldığında sonuç değişmez; SIWE girişi ve rol kontrolleri testlidir.
+
+**M3 — Kullanıcı arayüzü**  
+React + Vite, cüzdan bağlantısı, ağaç ekranları, hasat planlama, claim, pazaryeri, admin paneli.  
+*Bitti sayılır:* M1 akışı tamamen arayüzden yapılabilir; işlem durumları (bekliyor, onaylandı, revert) kullanıcıya doğru gösterilir.
+
+**M4 — Gerçekçi simülasyon ve testler**  
+100 ağaç, çoklu ürün ve sezon, fiyat senaryoları, `HalBuyer`, Playwright E2E.  
+*Bitti sayılır:* Bir senaryo dosyası 100 ağaçlık bir sezonu baştan sona simüle eder; para arzı ve stok raporları tutarlıdır; E2E testleri geçer.
+
+**Bonus:** Arkadaşlara göstermek için bir testnet'e (ör. Base Sepolia) deploy.
+
+### 13.2. Ek araştırma (isteğe bağlı)
+
+- Rust ile sıfırdan mini blockchain (blok, hash, Merkle tree, PoW/PoS kavramları); Citrus'tan ayrı bir eğitim projesi olarak.
+- Kendi oracle prototipi ve veri imzalama sistemi.
+- Piyasa yapıcı botları ve çok ajanlı simülasyon.
+- Zincir üstü / zincir dışı mimari için gecikme, maliyet ve performans ölçümleri.
+
+---
+
+## 14. Repo organizasyonu
+
+```text
+citrus/
+├── AGENTS.md                 # Agent talimatları (tek kaynak)
+├── CLAUDE.md                 # Yalnızca "@AGENTS.md" satırı
+├── contracts/                # Foundry projesi
+│   ├── src/
+│   ├── test/                 # unit / fuzz / invariant
+│   └── script/               # deploy ve seed
+├── backend/                  # uv ile yönetilen tek Python projesi
+│   ├── citrus/
+│   │   ├── api/              # FastAPI router'ları
+│   │   ├── auth/             # SIWE
+│   │   ├── domain/           # iş kuralları
+│   │   ├── db/               # SQLAlchemy modelleri
+│   │   ├── indexer/          # worker
+│   │   ├── simulation/       # tarım simülasyonu
+│   │   └── chain/            # web3.py istemcisi, ABI'ler
+│   ├── migrations/           # Alembic
+│   └── tests/
+├── web/                      # React + Vite
+│   └── src/generated/        # wagmi ve OpenAPI'den üretilen tipler
+├── scenarios/                # senaryo dosyaları (ağaçlar, SIM dağıtımı, parametreler)
+├── research/
+│   ├── notebooks/
+│   └── experiments/
+├── docs/
+│   ├── CITRUS_Urun_ve_Sistem_Tasarimi.md
+│   └── adr/                  # Architecture Decision Records
+└── docker-compose.yml        # başlangıçta yalnızca PostgreSQL
+```
+
+İleride `services/matching-engine/` altında Rust projesi eklenir.
+
+---
+
+## 15. AI agent ile geliştirme yöntemi
+
+- Projeye özgü kurallar **`AGENTS.md`**'de tutulur: komutlar (build, test, lint), kod stili, klasör yapısı, güvenlik kuralları (ör. özel anahtar commit edilmez), "bitti" tanımı. `CLAUDE.md` yalnızca `@AGENTS.md` satırını içerir; böylece Claude Code ve Codex aynı talimatları okur.
+- Agent'a tek seferde "bütün projeyi yap" denmez. Görevler milestone içindeki küçük parçalar halinde verilir. Her görevde şunlar bulunur:
+  - Amaç ve beklenen davranış
+  - Girdi/çıktı sözleşmesi
+  - Kabul kriterleri
+  - Başarısızlık ve yetkisiz erişim senaryoları
+  - Gerekli testler
+- Agent her görevin sonunda **ne yaptığını ve neden yaptığını kısaca** özetler. Merak edilen noktalar ayrıca sorulur.
+- Önemli bir tasarım kararı değiştiğinde `docs/adr/` altına kısa bir ADR yazılır ve bu doküman güncellenir.
+
+**Örnek görev: `CitrusTreeNFT.sol`**
+
+1. ERC-721 standardını uygula; her ağaç için ürün türünü sakla.
+2. Mint için yalnızca `MINTER_ROLE`'e izin ver; aynı ağaç kimliğinin iki kez mint edilmesini engelle.
+3. Ürün bazında transfer dondurma ekle; dondurma yetkisi yalnızca SeasonManager'da olsun.
+4. Başarılı ve başarısız akışlar için Foundry testleri yaz.
+
+---
+
+## 16. Güvenlik kontrol listesi
+
+- [ ] Checks-effects-interactions sırası; dış çağrı yapan fonksiyonlarda `ReentrancyGuard`.
+- [ ] `safeTransfer` callback'leri (ERC-721/1155) reentrancy açısından test edilir.
+- [ ] Alımlarda `maxPricePerUnit`, Hal satışlarında `minPricePerGram` koruması.
+- [ ] Bütün yetkili fonksiyonlar için "yetkisiz çağıran revert eder" testi.
+- [ ] Bütün bölmelerde yuvarlama kuralı ve "toplam korunur" testi.
+- [ ] Sezon durumu dışı çağrılar revert eder.
+- [ ] Özel anahtarlar yalnızca `.env`'de, `.gitignore` içinde; Anvil anahtarları dışında anahtar kodda bulunmaz.
+- [ ] SIWE: nonce tek kullanımlık ve süreli; `domain` ve `chainId` doğrulanır.
+- [ ] Backend, zincirdeki yetkiyi tekrar kontrol etmeden zincir işlemi başlatmaz.
+
+---
+
+## 17. Riskler ve çözüm ilkeleri
+
+| Risk | İlk yaklaşım |
+|---|---|
+| Gerçek tarım verisi eksik | Kaynağı ve varsayımları belgelenmiş sentetik veri |
+| Üretici yanlış hasat bildiriyor | Ayrı denetçi onayı, rapor hash'i, denetim izi |
+| NFT ile gerçek hak karıştırılıyor | Arayüzde, dokümanda ve kontratta açık simülasyon kuralları |
+| Tahmin ürün sayılıyor | Onaylı rapor olmadan mint yok; claim modeli |
+| Çift mint / çift claim | On-chain invariant, yetki kontrolü, fuzz ve invariant testleri |
+| Uyumsuz alıcı adres yüzünden ürün kilitleniyor | `claim(lotId, recipient)` ile alıcı seçimi |
+| Snapshot sırasında yanlış hak sahibi | Transfer dondurma + emanetsiz pazaryeri |
+| Sahiplik senkronizasyon hatası | Zincir doğruluk kaynağıdır; idempotent indexer; projeksiyon tabloları |
+| Piyasa likiditesi yok | Bütçeli ve limitli NPC Hal; ileride simüle edilmiş trader'lar |
+| Hal ekonomiyi bozuyor (garantili gelir) | Bütçe, günlük limit, düşen fiyat eğrisi, açık bütçe kararları |
+| SIM enflasyonu | Bütün mint'ler event'li ve raporlanır; satış SIM yaratmaz |
+| Fiyat kaynağı güvenilmez | Kaynak, tarih, kalite, lisans ve güncellik kontrolleri |
+| AI agent hatalı finansal işlem yapıyor | İlk aşamada yalnızca öneri; işlem için kullanıcı onayı |
+| Kapsam aşırı büyüyor | Milestone sınırları, "bitti" tanımları, ADR |
+
+Gerçek dünyaya geçiş ayrı bir hukuk, lisans, saklama, teslim, denetim, finansal uyum ve operasyon tasarımı gerektirir ve bu projenin hedefi değildir.
+
+---
+
+## 18. Verilen kararlar (v0.1 → v0.2 revizyonu)
+
+| # | Konu | Karar |
+|---|---|---|
+| 1 | Snapshot ile gün seçimi sırası | Önce snapshot, sonra yalnızca hak sahibi gün seçer |
+| 2 | Snapshot yöntemi | Ürün bazında transfer dondurma + gruplar halinde kayıt; checkpoint yok |
+| 3 | Sezon kapsamı | Ürün/çeşit başına sezon, `2026/27` adlandırması |
+| 4 | Gün seçmeyen hak sahibi | Son tarihten sonra üretici varsayılan gün atar |
+| 5 | Ürün teslimi | Push mint yerine `claim(lotId, recipient)` |
+| 6 | Ürün token kimliği | Ağaç başına değil, standart parti (`LotSpec`); köken ayrıca kayıtlı |
+| 7 | Birim | 1 token = 1 gram, tamsayı |
+| 8 | Son kullanma | Lazy expiry; süresi dolmuşta transfer/mint yok, burn serbest |
+| 9 | Zaman | `SimClock` kontratı; sezon ve parti için ayrı durum makineleri |
+| 10 | Ürün paylaşımı | Ayarlanabilir üretici sözleşmesi; v0.1'de yalnızca hasat paylaşımı (varsayılan %70/%30) |
+| 11 | Likidite | Bütçeli, limitli, fiyat fonksiyonlu NPC Hal (M4) |
+| 12 | Kimlik doğrulama | SIWE (EIP-4361) |
+| 13 | Oracle | v0.1'de ayrı servis yok; üretici/denetçi cüzdanları |
+| 14 | Pazaryeri | Emanetsiz, kısmi alımlı, `maxPrice` korumalı, `feeBps` komisyonlu |
+| 15 | Frontend | React + Vite |
+| 16 | Backend yapısı | Tek Python projesi; indexer worker ve simülasyon aynı kod tabanında |
+| 17 | Kontrat güncelleme | v0.1'de non-upgradeable |
+| 18 | NFT metadata | Sürümlenmiş statik JSON + değişken bilgiler için API |
+| 19 | Agent talimatları | `AGENTS.md` tek kaynak, `CLAUDE.md` onu içe aktarır |
+| 20 | Geliştirme sırası | M1 → M2 → M3 → M4 |
+
+---
+
+## 19. Açık kararlar (yolda verilecek)
+
+Bunlar ilgili milestone'a gelindiğinde küçük ADR'lerle kapatılır.
+
+| Konu | Ne zaman | Not |
+|---|---|---|
+| Komisyon oranı (`feeBps` değeri) | M1 | Testlerde sıfırdan farklı değerle denenecek |
+| Parti standardının ayrıntısı (hasat haftası mı, ay mı? depolama sınıfları?) | M1 | Ne kadar ince, o kadar az likidite |
+| Geçerlilik süresi ürün başına kaç gün? | M1 | Senaryo parametresi |
+| Süresi dolan partide claim edilmemiş bakiye ne olur? | M1 | Kayıp mı, hurda değerle Hal'e mi? |
+| Reddedilen raporun yeniden gönderim kuralı | M1 | Kaç kez, hangi durumda |
+| Varsayılan gün atama kuralı | M1 | İlk boş gün mü, kapasiteye göre dağıtım mı? |
+| SIM başlangıç dağıtımı miktarları | M4 | Senaryo dosyasında |
+| Ağaç başlangıç fiyatı | M4 | v0.1'de üretici belirler; v0.3'te model önerir |
+| Hal fiyat fonksiyonu parametreleri (`k`, kalite çarpanları, limitler) | M4 | Senaryo parametresi |
+| Rastgelelik ve tekrar üretilebilirlik | M4 | Seed ve parametre hash'i `simulation_runs`'a ve rapor hash'ine |
+| Testnet'e deploy | v0.1 sonu | İsteğe bağlı |
+
+---
+
+## 20. Sonuç
+
+**Citrus v0.1**, 100 ağaçlık sentetik bir bahçede NFT sahipliği, sezon hakları, hasat onayı, standart ürün partileri ve bunların satışını gerçekçi kurallarla birleştiren **kişisel bir öğrenme projesi**dir.
+
+İlk yazılım hedefi (M1): **Tek ağacın mint edilmesi → satılması → sezon snapshot'ı → hasat günü seçimi → rapor ve onay → claim → ürün satışı** akışının tamamını Foundry testleriyle güvenli biçimde çalıştırmak.
+
+---
+
+## Revizyon geçmişi
+
+| Sürüm | Tarih | Değişiklik |
+|---|---|---|
+| 0.1 | 3 Kasım 2026 | İlk taslak |
+| 0.2 | 3 Kasım 2026 | İnceleme sonrası revizyon: snapshot sırası ve yöntemi, claim modeli, standart partiler, gram birimi, lazy expiry, SimClock ve durum makineleri, üretici sözleşmesi, NPC Hal, SIWE, oracle'ın v0.1'den çıkarılması, Vite + React, tek Python backend, M1–M4 planı, karar ve açık konu listeleri |
