@@ -1,0 +1,36 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = BACKEND_ROOT.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="CITRUS_", env_file=BACKEND_ROOT / ".env", extra="ignore")
+
+    database_url: str = "postgresql+psycopg://citrus:citrus@127.0.0.1:5432/citrus"
+    test_database_url: str = "postgresql+psycopg://citrus:citrus@127.0.0.1:5432/citrus_test"
+
+    rpc_url: str = "http://127.0.0.1:8545"
+    chain_id: int = 31337
+    deployments_file: Path = REPO_ROOT / "contracts" / "deployments" / "31337.json"
+    contracts_out_dir: Path = REPO_ROOT / "contracts" / "out"
+    confirmations: int = 0
+    log_chunk_size: int = 2_000
+    poll_interval_seconds: float = 2.0
+
+    siwe_domain: str = "localhost:5173"
+    siwe_uri: str = "http://localhost:5173"
+    nonce_ttl_seconds: int = 300
+    session_ttl_seconds: int = 24 * 3600
+    cookie_secure: bool = False
+
+    scenario_file: Path = REPO_ROOT / "scenarios" / "kumluca-2026.yaml"
+    public_base_url: str = "http://localhost:8000"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

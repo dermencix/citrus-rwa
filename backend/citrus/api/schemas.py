@@ -1,0 +1,248 @@
+"""Response/request models. SIM-wei amounts are decimal strings (JS numbers lose precision past 2^53);
+grams are plain integers. Addresses are lowercase hex."""
+
+from datetime import date, datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+Wei = str
+
+
+class ClockOut(BaseModel):
+    day: int
+    date: date | None
+
+
+class IndexerStatusOut(BaseModel):
+    chain_id: int
+    head_block: int | None
+    last_ingested_block: int | None
+    projected_block: int
+    projected_log_index: int
+    lag_blocks: int | None
+
+
+class SimMintOut(BaseModel):
+    block_number: int
+    to: str
+    amount: Wei
+    reason: str
+
+
+class SimSupplyOut(BaseModel):
+    total_supply: Wei
+    mints: list[SimMintOut]
+
+
+class CropOut(BaseModel):
+    crop_id: int
+    code: str
+    name: str
+    variety: str
+
+
+class TreeSeasonOut(BaseModel):
+    season_id: int
+    tree_id: int
+    beneficiary: str
+    planned: bool
+    harvest_day: int | None
+    latest_report_id: int | None
+
+
+class TreeOut(BaseModel):
+    tree_id: int
+    label: str
+    crop: CropOut | None
+    orchard_id: int | None
+    planting_year: int | None
+    expected_yield_kg: int | None
+    owner: str | None
+    transfers_frozen: bool
+    seasons: list[TreeSeasonOut]
+
+
+OperationType = Literal["irrigation", "fertilization", "spraying", "pruning", "inspection", "other"]
+
+
+class FarmOperationIn(BaseModel):
+    day: int = Field(ge=0)
+    operation_type: OperationType
+    quantity: str | None = Field(default=None, max_length=80)
+    cost_wei: Wei = Field(default="0", pattern=r"^\d{1,78}$")
+    notes: str | None = Field(default=None, max_length=2_000)
+    evidence_ref: str | None = Field(default=None, max_length=200)
+
+
+class FarmOperationOut(BaseModel):
+    id: int
+    tree_id: int
+    day: int
+    operation_type: str
+    quantity: str | None
+    cost_wei: Wei
+    notes: str | None
+    evidence_ref: str | None
+    created_by: str
+    created_at: datetime
+
+
+class AgreementOut(BaseModel):
+    kind: str
+    beneficiary_share_bps: int
+    fixed_fee_wei: Wei
+
+
+class SeasonOut(BaseModel):
+    season_id: int
+    label: str
+    crop_id: int
+    marketing_year: int
+    location_id: int
+    producer: str
+    window_start_day: int
+    window_end_day: int
+    plan_deadline_day: int
+    daily_capacity: int
+    shelf_life_days: int
+    storage_class: int
+    state: str
+    tree_count: int
+    snapshotted: int
+    planned: int
+    approved: int
+    agreement: AgreementOut | None
+
+
+class CapacityDayOut(BaseModel):
+    day: int
+    planned: int
+    capacity: int
+
+
+class ReportOut(BaseModel):
+    report_id: int
+    season_id: int
+    tree_id: int
+    grams: int
+    grade: int
+    report_hash: str
+    submitter: str
+    status: str
+    auditor: str | None
+    lot_id: int | None
+    beneficiary_grams: int | None
+    producer_grams: int | None
+    reject_reason_hash: str | None
+    evidence: dict[str, Any] | None
+
+
+class EvidenceIn(BaseModel):
+    season_id: int
+    tree_id: int
+    grams: int = Field(ge=0)
+    grade: int = Field(ge=1, le=255)
+    document: dict[str, Any]
+
+
+class EvidenceOut(BaseModel):
+    report_hash: str
+
+
+class LotOut(BaseModel):
+    lot_id: int
+    lot_key: str
+    crop_id: int
+    grade: int
+    location_id: int
+    harvest_week: int
+    storage_class: int
+    expiry_day: int
+    status: str
+    total_supply: int
+    approved_grams: int
+    claimed_grams: int
+
+
+class ProvenanceOut(BaseModel):
+    report_id: int
+    season_id: int
+    tree_id: int
+    grams: int
+
+
+class HolderOut(BaseModel):
+    account: str
+    balance: int
+
+
+class LotDetailOut(LotOut):
+    provenance: list[ProvenanceOut]
+    holders: list[HolderOut]
+
+
+class ListingOut(BaseModel):
+    listing_id: int
+    seller: str
+    asset_type: str
+    token_id: int
+    remaining: int
+    price_per_unit: Wei
+    active: bool
+    fillable_amount: int
+
+
+class TradeOut(BaseModel):
+    listing_id: int
+    buyer: str
+    seller: str
+    amount: int
+    total_price: Wei
+    fee: Wei
+    block_number: int
+    tx_hash: str
+
+
+class LotHoldingOut(BaseModel):
+    lot_id: int
+    balance: int
+    status: str
+
+
+class ClaimableOut(BaseModel):
+    lot_id: int
+    claimable: int
+
+
+class PortfolioOut(BaseModel):
+    address: str
+    sim_balance: Wei
+    trees: list[int]
+    lots: list[LotHoldingOut]
+    claimables: list[ClaimableOut]
+    beneficiary_of: list[TreeSeasonOut]
+    listings: list[ListingOut]
+
+
+class NonceOut(BaseModel):
+    nonce: str
+    expires_at: datetime
+    domain: str
+    uri: str
+    chain_id: int
+
+
+class SignInIn(BaseModel):
+    message: str = Field(max_length=4_000)
+    signature: str = Field(pattern=r"^0x[0-9a-fA-F]{130}$")
+
+
+class RoleOut(BaseModel):
+    contract: str
+    role: str
+
+
+class MeOut(BaseModel):
+    address: str
+    roles: list[RoleOut]

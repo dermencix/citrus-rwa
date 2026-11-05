@@ -1,0 +1,221 @@
+"""Read models derived from chain events (design doc §9, source "P").
+
+Never written by the API. The indexer projector is the only writer, and every table listed in
+PROJECTION_TABLES is wiped and replayed on rebuild or reorg.
+"""
+
+from decimal import Decimal
+
+from sqlalchemy import BigInteger, Boolean, Integer, SmallInteger, String
+from sqlalchemy.orm import Mapped, mapped_column
+
+from citrus.db.base import Base, Grams, Uint256
+
+
+class RoleAssignment(Base):
+    __tablename__ = "role_assignments"
+
+    contract: Mapped[str] = mapped_column(String(40), primary_key=True)
+    role: Mapped[str] = mapped_column(String(66), primary_key=True)
+    account: Mapped[str] = mapped_column(String(42), primary_key=True)
+    role_name: Mapped[str] = mapped_column(String(40))
+
+
+class SimClockState(Base):
+    __tablename__ = "sim_clock"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    today: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class SimBalance(Base):
+    __tablename__ = "sim_balances"
+
+    account: Mapped[str] = mapped_column(String(42), primary_key=True)
+    balance: Mapped[Decimal] = mapped_column(Uint256, default=0)
+
+
+class SimSupplyEvent(Base):
+    __tablename__ = "sim_supply_events"
+
+    block_number: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    log_index: Mapped[int] = mapped_column(Integer, primary_key=True)
+    to: Mapped[str] = mapped_column(String(42))
+    amount: Mapped[Decimal] = mapped_column(Uint256)
+    reason: Mapped[str] = mapped_column(String(200))
+
+
+class TreeOwnership(Base):
+    __tablename__ = "tree_ownership"
+
+    tree_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    crop_id: Mapped[int] = mapped_column(SmallInteger)
+    owner: Mapped[str] = mapped_column(String(42), index=True)
+    approved: Mapped[str | None] = mapped_column(String(42))
+    updated_block: Mapped[int] = mapped_column(BigInteger)
+
+
+class CropFreeze(Base):
+    __tablename__ = "crop_freezes"
+
+    crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    frozen: Mapped[bool] = mapped_column(Boolean)
+
+
+class OperatorApproval(Base):
+    """ApprovalForAll on the tree NFT ("tree") or the harvest token ("harvest")."""
+
+    __tablename__ = "operator_approvals"
+
+    token: Mapped[str] = mapped_column(String(10), primary_key=True)
+    owner: Mapped[str] = mapped_column(String(42), primary_key=True)
+    operator: Mapped[str] = mapped_column(String(42), primary_key=True)
+    approved: Mapped[bool] = mapped_column(Boolean)
+
+
+class Season(Base):
+    __tablename__ = "seasons"
+
+    season_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    crop_id: Mapped[int] = mapped_column(SmallInteger)
+    marketing_year: Mapped[int] = mapped_column(SmallInteger)
+    location_id: Mapped[int] = mapped_column(Integer)
+    producer: Mapped[str] = mapped_column(String(42))
+    window_start_day: Mapped[int] = mapped_column(Integer)
+    window_end_day: Mapped[int] = mapped_column(Integer)
+    plan_deadline_day: Mapped[int] = mapped_column(Integer)
+    daily_capacity: Mapped[int] = mapped_column(Integer)
+    shelf_life_days: Mapped[int] = mapped_column(Integer)
+    storage_class: Mapped[int] = mapped_column(SmallInteger)
+    state: Mapped[str] = mapped_column(String(20))
+    tree_count: Mapped[int] = mapped_column(Integer, default=0)
+    snapshotted: Mapped[int] = mapped_column(Integer, default=0)
+    planned: Mapped[int] = mapped_column(Integer, default=0)
+    approved: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ProducerAgreement(Base):
+    __tablename__ = "producer_agreements"
+
+    season_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    kind: Mapped[str] = mapped_column(String(20))
+    beneficiary_share_bps: Mapped[int] = mapped_column(Integer)
+    fixed_fee_wei: Mapped[Decimal] = mapped_column(Uint256)
+
+
+class TreeSeason(Base):
+    __tablename__ = "tree_seasons"
+
+    season_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    tree_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    beneficiary: Mapped[str] = mapped_column(String(42), index=True)
+    planned: Mapped[bool] = mapped_column(Boolean, default=False)
+    harvest_day: Mapped[int | None] = mapped_column(Integer)
+    latest_report_id: Mapped[int | None] = mapped_column(Integer)
+
+
+class SeasonDayCapacity(Base):
+    __tablename__ = "season_day_capacity"
+
+    season_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    day: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    planned: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class HarvestReport(Base):
+    __tablename__ = "harvest_reports"
+
+    report_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    season_id: Mapped[int] = mapped_column(Integer, index=True)
+    tree_id: Mapped[int] = mapped_column(Integer)
+    grams: Mapped[int] = mapped_column(Grams)
+    grade: Mapped[int] = mapped_column(SmallInteger)
+    report_hash: Mapped[str] = mapped_column(String(66), index=True)
+    submitter: Mapped[str] = mapped_column(String(42))
+    status: Mapped[str] = mapped_column(String(20))
+    auditor: Mapped[str | None] = mapped_column(String(42))
+    lot_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    beneficiary_grams: Mapped[int | None] = mapped_column(Grams)
+    producer_grams: Mapped[int | None] = mapped_column(Grams)
+    reject_reason_hash: Mapped[str | None] = mapped_column(String(66))
+
+
+class Lot(Base):
+    __tablename__ = "lots"
+
+    lot_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    lot_key: Mapped[str] = mapped_column(String(66), unique=True)
+    crop_id: Mapped[int] = mapped_column(SmallInteger)
+    grade: Mapped[int] = mapped_column(SmallInteger)
+    location_id: Mapped[int] = mapped_column(Integer)
+    harvest_week: Mapped[int] = mapped_column(Integer)
+    storage_class: Mapped[int] = mapped_column(SmallInteger)
+    expiry_day: Mapped[int] = mapped_column(Integer)
+    total_supply: Mapped[int] = mapped_column(Grams, default=0)
+    approved_grams: Mapped[int] = mapped_column(Grams, default=0)
+    claimed_grams: Mapped[int] = mapped_column(Grams, default=0)
+
+
+class LotBalance(Base):
+    __tablename__ = "lot_balances"
+
+    lot_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    account: Mapped[str] = mapped_column(String(42), primary_key=True)
+    balance: Mapped[int] = mapped_column(Grams, default=0)
+
+
+class Claimable(Base):
+    __tablename__ = "claimables"
+
+    lot_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    account: Mapped[str] = mapped_column(String(42), primary_key=True)
+    claimable: Mapped[int] = mapped_column(Grams, default=0)
+    claimed: Mapped[int] = mapped_column(Grams, default=0)
+
+
+class Listing(Base):
+    __tablename__ = "listings"
+
+    listing_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    seller: Mapped[str] = mapped_column(String(42), index=True)
+    asset_type: Mapped[str] = mapped_column(String(10))
+    token_id: Mapped[int] = mapped_column(Integer)
+    remaining: Mapped[int] = mapped_column(Grams)
+    price_per_unit: Mapped[Decimal] = mapped_column(Uint256)
+    active: Mapped[bool] = mapped_column(Boolean)
+    created_block: Mapped[int] = mapped_column(BigInteger)
+
+
+class Trade(Base):
+    __tablename__ = "trades"
+
+    block_number: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    log_index: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tx_hash: Mapped[str] = mapped_column(String(66))
+    listing_id: Mapped[int] = mapped_column(Integer, index=True)
+    buyer: Mapped[str] = mapped_column(String(42))
+    seller: Mapped[str] = mapped_column(String(42))
+    amount: Mapped[int] = mapped_column(Grams)
+    total_price: Mapped[Decimal] = mapped_column(Uint256)
+    fee: Mapped[Decimal] = mapped_column(Uint256)
+
+
+PROJECTION_TABLES = [
+    RoleAssignment,
+    SimClockState,
+    SimBalance,
+    SimSupplyEvent,
+    TreeOwnership,
+    CropFreeze,
+    OperatorApproval,
+    Season,
+    ProducerAgreement,
+    TreeSeason,
+    SeasonDayCapacity,
+    HarvestReport,
+    Lot,
+    LotBalance,
+    Claimable,
+    Listing,
+    Trade,
+]

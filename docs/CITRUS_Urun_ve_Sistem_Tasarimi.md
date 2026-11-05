@@ -336,20 +336,25 @@ flowchart TB
 
 ### 7.3. Blockchain indexer
 
-Indexer, backend projesinin içinde ayrı bir worker süreci olarak çalışır.
+Indexer, backend projesinin içinde `citrus index [--follow]` komutuyla çalışır ve iki aşamalıdır ([ADR-0001](adr/0001-indexer-projeksiyon-modeli.md)):
 
-- `eth_getLogs` ile blok aralıkları taranır; son işlenen blok `indexer_cursor` tablosunda tutulur.
+1. **Ham alım (`indexer/ingest.py`):** `eth_getLogs` ile kontrat adresleri taranır, log'lar ABI ile çözülüp `chain_events` tablosuna yazılır. Benzersiz anahtar `chain_id + tx_hash + log_index`'tir; tekrar yazmak hiçbir şeyi değiştirmez (**idempotency**). Event çözümü **kontrat adresi + topic0** çiftine göre yapılır, çünkü ERC-20 ve ERC-721 `Transfer` event'leri aynı topic'e sahiptir.
+2. **Projeksiyon (`indexer/projector.py`):** Ham event'ler `(block_number, log_index)` sırasıyla, her `(kontrat, event)` için bir handler ile okuma tablolarına uygulanır. Projeksiyon cursor'ı `indexer_state` tablosundadır ve event'lerle aynı transaction'da ilerler.
+
 - Sahiplik ve bakiyeler için doğruluk kaynağı **blockchain**'dir; veritabanı yalnızca okuma modelidir (projeksiyon).
-- Aynı event'in tekrar işlenmesi sonucu değiştirmez (**idempotency**). Benzersiz anahtar: `chain_id + tx_hash + log_index`.
-- Her event ile birlikte `block_hash` saklanır. Onay derinliği (confirmation depth) ve reorg durumunda geri sarma mantığı tanımlanır. Anvil'de reorg doğal olarak oluşmaz; testlerde `anvil` snapshot/revert ile taklit edilir.
+- Projeksiyonlar her zaman ham event'lerden sıfırdan yeniden üretilebilir (`citrus index-rebuild`).
+- **Reorg:** Her turda son alınan bloğun hash'i zincirle karşılaştırılır. Uyuşmazlıkta hash'i hâlâ eşleşen son bloğa geri dönülür, sonraki ham event'ler silinir ve projeksiyonlar yeniden üretilir. Anvil'de reorg doğal olarak oluşmaz; testlerde `evm_snapshot` / `evm_revert` ile taklit edilir.
+- Onay derinliği `CITRUS_CONFIRMATIONS` ile ayarlanır (Anvil'de 0).
+- `citrus verify`, projeksiyonları `eth_call` ile zincirdeki gerçek durumla karşılaştırır ve her farkı raporlar.
 
 ### 7.4. Kimlik doğrulama (SIWE)
 
 Cüzdan bağlamak, backend'e kimlik kanıtlamak anlamına gelmez. Giriş **Sign-In with Ethereum (EIP-4361)** ile yapılır:
 
 - Backend tek kullanımlık, süreli bir **nonce** üretir.
-- Kullanıcı mesajı cüzdanıyla imzalar. Backend imzayı, `domain`, `uri`, `chainId`, `nonce` ve `expirationTime` alanlarını doğrular. Nonce kullanıldıktan sonra geçersiz olur.
-- Başarılı girişte `HttpOnly` oturum çerezi verilir.
+- Kullanıcı mesajı cüzdanıyla imzalar. Backend imzayı, `domain`, `uri`, `chainId`, `nonce` ve `expirationTime` alanlarını doğrular. Nonce imza doğrulandıktan sonra tüketilir (sahte bir mesaj başkasının nonce'unu harcayamaz) ve bir daha kullanılamaz.
+- Başarılı girişte `HttpOnly`, `SameSite=Lax` oturum çerezi verilir; sunucu yalnızca token'ın SHA-256 özetini saklar.
+- EIP-4361 mesaj formatı `backend/citrus/auth/siwe.py` içinde doğrudan uygulanmıştır; dış bir SIWE paketine bağımlılık yoktur.
 - Arayüzdeki rol menüleri yalnızca kolaylıktır. Yetki her zaman **backend'de ve kontratta** doğrulanır. Kontrat tarafında yetki SIWE'ye değil `msg.sender`'a dayanır.
 
 ### 7.5. NFT metadata
@@ -442,7 +447,7 @@ Parti durumu saklanmaz; `SimClock` ve arz bilgisinden okunduğu anda hesaplanır
 - **Emanetsiz:** Satıcı `approve` / `setApprovalForAll` verir, varlık satış anına kadar satıcıda kalır.
 - **İlan:** `(satıcı, varlık türü, kontrat, id, kalan miktar, birim fiyat)`. NFT için miktar 1'dir; ürün için gramdır ve **kısmi alım** desteklenir.
 - **Alım:** `buy(listingId, amount, maxPricePerUnit)`. Satıcı fiyatı alıcının işleminden hemen önce yükseltirse işlem revert eder.
-- **Bayat ilan:** Satıcının bakiyesi veya onayı artık yoksa alım temiz bir hata ile revert eder; indexer ilanı geçersiz işaretler.
+- **Bayat ilan:** Satıcının bakiyesi veya onayı artık yoksa alım temiz bir hata ile revert eder. API her ilan için `fillable_amount` alanını satıcının bakiyesi, onayı ve partinin geçerliliğinden okuma anında hesaplar (saklanmaz).
 - **Komisyon:** `feeBps` parametresi, hazine adresine gider. `fee = floor(toplam × feeBps / 10000)`, satıcıya `toplam − fee`.
 - **Reentrancy:** `safeTransfer` alıcı kontratı geri çağırdığı için checks-effects-interactions sırası ve `ReentrancyGuard` zorunludur.
 
@@ -475,29 +480,31 @@ Her tablo için doğruluk kaynağı belirtilir:
 - **P (projeksiyon):** Zincirden indexer ile türetilir; elle yazılmaz.
 - **O (off-chain otoritatif):** Asıl kaynak veritabanıdır.
 
+Tablolar `backend/citrus/db/models/` altındadır; şema Alembic migration'larıyla kurulur. Adresler küçük harfli hex, gramlar `BIGINT`, SIM-wei değerleri `NUMERIC(78,0)` olarak saklanır.
+
 | Tablo | Önemli alanlar | Kaynak |
 |---|---|---|
-| `users`, `wallets` | kullanıcı, adres, `chain_id` | O |
-| `auth_nonces`, `sessions` | SIWE nonce, oturum | O |
-| `role_assignments` | adres, rol | P |
-| `orchards` | `id`, `producer_address`, `name`, `location` | O |
-| `trees` | `id`, `orchard_id`, `token_id`, `crop`, `variety`, `planting_year`, `metadata_version` | O |
-| `tree_ownership` | `token_id`, `owner`, `updated_block` | P |
-| `seasons` | `chain_season_id`, `crop`, `label` (`2026/27`), pencere/son tarih günleri, `state` | O (ayar) + P (durum) |
-| `producer_agreements` | `orchard_id`, `season_id`, `kind`, `beneficiary_share_bps`, `fixed_fee_wei` | P |
-| `tree_seasons` | `tree_id`, `season_id`, `beneficiary`, `harvest_day`, `predicted_yield_g` | P (+ tahmin O) |
-| `farm_operations` | `tree_id`, `day`, `operation_type`, `quantity`, `cost_wei`, `evidence_ref` | O |
-| `harvest_reports` | `tree_id`, `season_id`, `actual_g`, `grade`, `producer_address`, `auditor_address`, `status`, `report_hash`, `document_ref` | P (+ belgeler O) |
-| `lots` | `lot_id`, `crop`, `variety`, `grade`, `location`, `harvest_week`, `storage`, `expiry_day`, `minted_g`, `burned_g` | P |
-| `claimables` | `lot_id`, `account`, `claimable_g`, `claimed_g` | P |
-| `listings` | `listing_id`, `asset_type`, `token`, `asset_id`, `seller`, `remaining`, `price_per_unit_wei`, `status` | P |
-| `trades` | `listing_id`, `buyer`, `amount`, `total_wei`, `fee_wei`, `block` | P |
-| `hal_purchases` | `lot_id`, `seller`, `grams`, `price_per_gram_wei`, `day` | P |
-| `sim_supply_events` | `to`, `amount_wei`, `reason`, `block` | P |
-| `chain_events` | `chain_id`, `tx_hash`, `log_index`, `block_number`, `block_hash`, `event_type`, `payload` | P (ham) |
-| `indexer_cursor` | `chain_id`, `last_processed_block` | O |
-| `simulation_runs` | `seed`, `params_hash`, `started_at`, sonuç özeti | O |
-| `weather_observations`, `price_observations`, `prediction_runs` | gün, kaynak, değerler | O |
+| `scenario` | `name`, `start_date` (SimClock gün 0) | O |
+| `crops` | `crop_id`, `code`, `name`, `variety` | O |
+| `orchards` | `orchard_id`, `name`, `location_id`, `region`, `producer_address` | O |
+| `trees` | `tree_id` (= token id), `orchard_id`, `crop_id`, `planting_year`, `expected_yield_kg`, `metadata_version` | O |
+| `farm_operations` | `tree_id`, `day`, `operation_type`, `quantity`, `cost_wei`, `evidence_ref`, `created_by` | O |
+| `report_evidence` | `report_hash` (zincire yazılan hash), `payload` (tam belge) | O |
+| `users`, `auth_nonces`, `sessions` | adres, SIWE nonce, oturum token özeti | O |
+| `simulation_runs` | `seed`, `params_hash`, `summary` | O |
+| `chain_events` | `chain_id`, `block_number`, `block_hash`, `tx_hash`, `tx_from`, `log_index`, `contract`, `event_name`, `args` | Ham zincir verisi |
+| `indexer_state` | `last_ingested_block/hash`, projeksiyon cursor'ı | O |
+| `role_assignments` | `contract`, `role`, `account`, `role_name` | P |
+| `sim_clock` | `today` | P |
+| `sim_balances`, `sim_supply_events` | SIM bakiyeleri, mint geçmişi (`reason` ile) | P |
+| `tree_ownership`, `crop_freezes`, `operator_approvals` | sahip, tekil onay, ürün dondurma, `ApprovalForAll` | P |
+| `seasons`, `producer_agreements` | sezon ayarları, `state`, sayaçlar; sözleşme türü ve payı | P |
+| `tree_seasons`, `season_day_capacity` | hak sahibi, hasat günü; gün başına planlanan ağaç | P |
+| `harvest_reports` | `grams`, `grade`, `report_hash`, `submitter`, `auditor`, `status`, `lot_id`, paylar | P |
+| `lots`, `lot_balances`, `claimables` | `LotSpec`, arz, onaylanan/claim edilen gram; bakiyeler; talep edilebilir | P |
+| `listings`, `trades` | ilanlar; satışlar (`total_price`, `fee`) | P |
+
+İleride eklenecekler: `hal_purchases` (M4), `weather_observations`, `price_observations`, `prediction_runs`.
 
 ```mermaid
 flowchart LR

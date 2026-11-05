@@ -1,0 +1,52 @@
+[project]
+name = "citrus"
+version = "0.1.0"
+description = "Citrus backend: API, chain indexer and simulation"
+requires-python = ">=3.14"
+dependencies = [
+    "alembic>=1.20.1",
+    "fastapi>=0.162.0",
+    "psycopg[binary]>=3.3.8",
+    "pydantic-settings>=2.16.2",
+    "pyyaml>=6.0.3",
+    "sqlalchemy>=2",
+    "typer>=0.27.3",
+    "uvicorn[standard]>=0.54.0",
+    "web3>=8.0.0",
+]
+
+[project.scripts]
+citrus = "citrus.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.9,<1"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.16.0",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "ruff>=0.17.3",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["B008"] # FastAPI's Depends() in defaults
+allowed-confusables = ["ı"] # Turkish dotless i in user-facing text
+
+[tool.pyright]
+include = ["citrus", "tests"]
+pythonVersion = "3.14"
+typeCheckingMode = "standard"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["integration: needs anvil + forge on PATH and a running Postgres"]

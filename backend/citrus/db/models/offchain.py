@@ -1,0 +1,119 @@
+"""Off-chain authoritative tables (design doc §9, source "O")."""
+
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, SmallInteger, String, Text, func
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from citrus.db.base import Base, Uint256
+
+JsonB = JSON().with_variant(JSONB(), "postgresql")
+
+
+class Scenario(Base):
+    """The loaded scenario. Single row: day 0 of SimClock is `start_date`."""
+
+    __tablename__ = "scenario"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    name: Mapped[str] = mapped_column(String(100))
+    start_date: Mapped[date]
+
+
+class Crop(Base):
+    __tablename__ = "crops"
+
+    crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    code: Mapped[str] = mapped_column(String(40), unique=True)
+    name: Mapped[str] = mapped_column(String(80))
+    variety: Mapped[str] = mapped_column(String(80))
+
+
+class Orchard(Base):
+    __tablename__ = "orchards"
+
+    orchard_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    name: Mapped[str] = mapped_column(String(120))
+    location_id: Mapped[int] = mapped_column(Integer, unique=True)
+    region: Mapped[str] = mapped_column(String(120))
+    producer_address: Mapped[str] = mapped_column(String(42))
+
+
+class Tree(Base):
+    """Immutable tree traits. Ownership lives on chain (see projections.TreeOwnership)."""
+
+    __tablename__ = "trees"
+
+    tree_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    orchard_id: Mapped[int] = mapped_column(ForeignKey("orchards.orchard_id"))
+    crop_id: Mapped[int] = mapped_column(ForeignKey("crops.crop_id"))
+    planting_year: Mapped[int] = mapped_column(SmallInteger)
+    expected_yield_kg: Mapped[int] = mapped_column(Integer)
+    metadata_version: Mapped[int] = mapped_column(SmallInteger, default=1)
+
+
+class FarmOperation(Base):
+    __tablename__ = "farm_operations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tree_id: Mapped[int] = mapped_column(ForeignKey("trees.tree_id"), index=True)
+    day: Mapped[int] = mapped_column(Integer)
+    operation_type: Mapped[str] = mapped_column(String(40))
+    quantity: Mapped[str | None] = mapped_column(String(80))
+    cost_wei: Mapped[Decimal] = mapped_column(Uint256, default=0)
+    notes: Mapped[str | None] = mapped_column(Text)
+    evidence_ref: Mapped[str | None] = mapped_column(String(200))
+    created_by: Mapped[str] = mapped_column(String(42))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ReportEvidence(Base):
+    """Full harvest report document; its keccak hash is what the producer submits on chain."""
+
+    __tablename__ = "report_evidence"
+
+    report_hash: Mapped[str] = mapped_column(String(66), primary_key=True)
+    payload: Mapped[dict[str, Any]] = mapped_column(JsonB)
+    created_by: Mapped[str] = mapped_column(String(42))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SimulationRun(Base):
+    __tablename__ = "simulation_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    seed: Mapped[int] = mapped_column(Integer)
+    params_hash: Mapped[str] = mapped_column(String(66))
+    summary: Mapped[dict[str, Any] | None] = mapped_column(JsonB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class User(Base):
+    """Identity is the wallet address (SIWE); created on first sign-in."""
+
+    __tablename__ = "users"
+
+    address: Mapped[str] = mapped_column(String(42), primary_key=True)
+    display_name: Mapped[str | None] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AuthNonce(Base):
+    __tablename__ = "auth_nonces"
+
+    nonce: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AuthSession(Base):
+    """Server-side session; the cookie holds the token, the table only its SHA-256."""
+
+    __tablename__ = "sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    address: Mapped[str] = mapped_column(ForeignKey("users.address"), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

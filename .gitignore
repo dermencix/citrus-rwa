@@ -2,7 +2,7 @@
 contracts/out/
 contracts/cache/
 contracts/broadcast/*/31337/
-contracts/deployments/31337.json
+contracts/deployments/*.json
 
 # Secrets
 .env

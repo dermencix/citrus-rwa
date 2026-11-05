@@ -1,0 +1,23 @@
+# Synthetic scenario (design doc §2). Values are examples, not real regional averages.
+name: kumluca-2026
+start_date: 2026-09-01 # SimClock day 0
+
+crops:
+  - { id: 1, code: WASHINGTON, name: Portakal, variety: Washington }
+  - { id: 2, code: VALENCIA, name: Portakal, variety: Valencia }
+  - { id: 3, code: BLOOD_ORANGE, name: Kan portakalı, variety: Moro }
+  - { id: 4, code: LEMON, name: Limon, variety: Interdonato }
+  - { id: 5, code: MANDARIN, name: Mandalina, variety: Satsuma }
+  - { id: 6, code: POMEGRANATE, name: Nar, variety: Hicaz }
+
+orchards:
+  # Producer is Anvil's public test account #1 (see contracts/script/DeployLocal.s.sol).
+  - id: 1
+    name: Kumluca Bahçesi
+    location_id: 7
+    region: Kumluca, Antalya
+    producer: "0x70997970c51812dc3a010c7d01b50e0d17dc79c8"
+
+# M1/M2 vertical slice: a single tree. M4 scales this to 100.
+trees:
+  - { id: 1, orchard: 1, crop: 1, planting_year: 2012, expected_yield_kg: 80 }
