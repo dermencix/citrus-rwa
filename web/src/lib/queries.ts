@@ -1,0 +1,103 @@
+/** TanStack Query hooks for the read API. Every key starts with "api" so one invalidation
+ *  after a transaction refreshes all read models. */
+import { useQuery } from "@tanstack/react-query";
+
+import { api, unwrap } from "./api";
+
+const KEY = "api";
+
+export const useClock = () =>
+  useQuery({ queryKey: [KEY, "clock"], queryFn: () => unwrap(api.GET("/clock")) });
+
+export const useIndexerStatus = () =>
+  useQuery({
+    queryKey: [KEY, "indexer"],
+    queryFn: () => unwrap(api.GET("/indexer/status")),
+    refetchInterval: 3_000,
+  });
+
+export const useMe = () =>
+  useQuery({
+    queryKey: [KEY, "me"],
+    queryFn: async () => {
+      const { data, response } = await api.GET("/auth/me");
+      if (response.status === 401) return null;
+      return data ?? null;
+    },
+  });
+
+export const useTrees = () =>
+  useQuery({ queryKey: [KEY, "trees"], queryFn: () => unwrap(api.GET("/trees")) });
+
+export const useTree = (treeId: number) =>
+  useQuery({
+    queryKey: [KEY, "trees", treeId],
+    queryFn: () => unwrap(api.GET("/trees/{tree_id}", { params: { path: { tree_id: treeId } } })),
+  });
+
+export const useFarmOperations = (treeId: number) =>
+  useQuery({
+    queryKey: [KEY, "trees", treeId, "ops"],
+    queryFn: () =>
+      unwrap(api.GET("/trees/{tree_id}/farm-operations", { params: { path: { tree_id: treeId } } })),
+  });
+
+export const useSeasons = () =>
+  useQuery({ queryKey: [KEY, "seasons"], queryFn: () => unwrap(api.GET("/seasons")) });
+
+export const useSeason = (seasonId: number) =>
+  useQuery({
+    queryKey: [KEY, "seasons", seasonId],
+    queryFn: () => unwrap(api.GET("/seasons/{season_id}", { params: { path: { season_id: seasonId } } })),
+  });
+
+export const useSeasonTrees = (seasonId: number) =>
+  useQuery({
+    queryKey: [KEY, "seasons", seasonId, "trees"],
+    queryFn: () =>
+      unwrap(api.GET("/seasons/{season_id}/trees", { params: { path: { season_id: seasonId } } })),
+  });
+
+export const useSeasonCapacity = (seasonId: number) =>
+  useQuery({
+    queryKey: [KEY, "seasons", seasonId, "capacity"],
+    queryFn: () =>
+      unwrap(api.GET("/seasons/{season_id}/capacity", { params: { path: { season_id: seasonId } } })),
+  });
+
+export const useReports = (query: { season?: number; status?: "Pending" | "Approved" | "Rejected" } = {}) =>
+  useQuery({
+    queryKey: [KEY, "reports", query],
+    queryFn: () => unwrap(api.GET("/reports", { params: { query } })),
+  });
+
+export const useLots = () => useQuery({ queryKey: [KEY, "lots"], queryFn: () => unwrap(api.GET("/lots")) });
+
+export const useLot = (lotId: number) =>
+  useQuery({
+    queryKey: [KEY, "lots", lotId],
+    queryFn: () => unwrap(api.GET("/lots/{lot_id}", { params: { path: { lot_id: lotId } } })),
+  });
+
+export const usePortfolio = (address: string | undefined) =>
+  useQuery({
+    queryKey: [KEY, "portfolio", address],
+    enabled: Boolean(address),
+    queryFn: () =>
+      unwrap(api.GET("/accounts/{address}/portfolio", { params: { path: { address: address ?? "" } } })),
+  });
+
+export const useListings = (active?: boolean) =>
+  useQuery({
+    queryKey: [KEY, "listings", active],
+    queryFn: () => unwrap(api.GET("/listings", { params: { query: { active } } })),
+  });
+
+export const useTrades = () =>
+  useQuery({ queryKey: [KEY, "trades"], queryFn: () => unwrap(api.GET("/trades")) });
+
+export const useCrops = () =>
+  useQuery({ queryKey: [KEY, "crops"], queryFn: () => unwrap(api.GET("/crops")) });
+
+export const useSimSupply = () =>
+  useQuery({ queryKey: [KEY, "sim-supply"], queryFn: () => unwrap(api.GET("/sim/supply")) });

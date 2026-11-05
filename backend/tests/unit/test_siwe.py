@@ -77,6 +77,29 @@ def test_rejects_tampered_message() -> None:
         verify_signed_message(text.replace("Nonce: abcdef", "Nonce: 000000"), signature, now=NOW, **EXPECTED)  # type: ignore[arg-type]
 
 
+def test_parses_message_built_by_web_app() -> None:
+    # Copied verbatim from web/src/lib/siwe.test.ts (WEB_MESSAGE): the browser uses toISOString(),
+    # which has milliseconds; both sides must keep agreeing on the format.
+    text = (
+        "localhost:5173 wants you to sign in with your Ethereum account:\n"
+        "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65\n"
+        "\n"
+        "Citrus simülasyonuna giriş.\n"
+        "\n"
+        "URI: http://localhost:5173\n"
+        "Version: 1\n"
+        "Chain ID: 31337\n"
+        "Nonce: 0123456789abcdef0123456789abcdef\n"
+        "Issued At: 2026-11-05T12:00:00.000Z\n"
+        "Expiration Time: 2026-11-05T12:05:00.000Z"
+    )
+    msg = parse_message(text)
+    assert msg.statement == "Citrus simülasyonuna giriş."
+    assert msg.chain_id == 31337
+    assert msg.issued_at == NOW
+    assert msg.expiration_time == NOW + timedelta(minutes=5)
+
+
 @pytest.mark.parametrize(
     "text", ["hello", "x wants you to sign in with your Ethereum account:\nnot-an-address\n"]
 )

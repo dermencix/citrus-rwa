@@ -1,7 +1,7 @@
 import json
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from web3 import Web3
 
@@ -111,10 +111,16 @@ def _report_out(db: Db, r: HarvestReport) -> schemas.ReportOut:
 
 
 @router.get("/reports")
-def list_reports(db: Db, season: int | None = None) -> list[schemas.ReportOut]:
+def list_reports(
+    db: Db,
+    season: int | None = None,
+    report_status: Annotated[Literal["Pending", "Approved", "Rejected"] | None, Query(alias="status")] = None,
+) -> list[schemas.ReportOut]:
     query = select(HarvestReport).order_by(HarvestReport.report_id)
     if season is not None:
         query = query.where(HarvestReport.season_id == season)
+    if report_status is not None:
+        query = query.where(HarvestReport.status == report_status)
     return [_report_out(db, r) for r in db.scalars(query)]
 
 

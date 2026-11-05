@@ -1,0 +1,174 @@
+import { Link } from "react-router";
+import { useConnection } from "wagmi";
+
+import { ClaimButton, ListForSale } from "../components/actions";
+import { Card, Empty, Kg, QueryView, Sim, Stat, StatusBadge, treeLabel, TableScroll } from "../components/ui";
+import { devAccountFor } from "../lib/connectors";
+import { usePortfolio } from "../lib/queries";
+import { formatKg, formatSimPerKg } from "../lib/units";
+import { useSimCalendar } from "../lib/time";
+
+export function Dashboard() {
+  const { address } = useConnection();
+  const portfolio = usePortfolio(address);
+  const { formatDay } = useSimCalendar();
+
+  if (!address) {
+    return (
+      <Card title="Citrus'a hoş geldiniz">
+        <p className="text-sm text-stone-600">
+          Sağ üstten bir hesap seçin. Yerel ağda her rol için hazır bir hesap var: yönetici sezonları ve saati
+          yönetir, üretici hasat raporu verir, denetçi onaylar; Ayşe, Mehmet ve Alıcı ağaç ve ürün alıp satar.
+        </p>
+      </Card>
+    );
+  }
+
+  const who = devAccountFor(address);
+  return (
+    <>
+      <h1>{who ? `${who.label} · Panel` : "Panel"}</h1>
+      <QueryView query={portfolio}>
+        {(p) => {
+          const lotGrams = p.lots.reduce((sum, l) => sum + l.balance, 0);
+          const claimGrams = p.claimables.reduce((sum, c) => sum + c.claimable, 0);
+          return (
+            <>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <Stat label="SIM bakiyesi" value={<Sim wei={p.sim_balance} />} />
+                <Stat label="Ağaçlar" value={p.trees.length} />
+                <Stat label="Elimdeki ürün" value={<Kg grams={lotGrams} />} hint={`${p.lots.length} parti`} />
+                <Stat
+                  label="Talep edilebilir"
+                  value={<Kg grams={claimGrams} />}
+                  hint="Onaylı hasattan payınız"
+                />
+              </div>
+
+              {p.claimables.length > 0 && (
+                <Card title="Talep edilebilir ürünler">
+                  <p className="mb-4 text-sm text-stone-600">
+                    Hasat onaylandı ama ürün tokenları henüz basılmadı. Talep ettiğinizde seçtiğiniz adrese
+                    gönderilir.
+                  </p>
+                  <div className="grid gap-4 md:grid-cols-2">
+                    {p.claimables.map((c) => (
+                      <div key={c.lot_id} className="rounded-lg border border-stone-200 p-4">
+                        <div className="mb-2 text-sm">
+                          <Link className="font-medium text-brand-700" to={`/lots/${c.lot_id}`}>
+                            Parti #{c.lot_id}
+                          </Link>{" "}
+                          · {formatKg(c.claimable)}
+                        </div>
+                        <ClaimButton lotId={c.lot_id} grams={c.claimable} />
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+              )}
+
+              <div className="grid gap-6 lg:grid-cols-2">
+                <Card title="Ürünlerim">
+                  {p.lots.length === 0 ? (
+                    <Empty>Henüz ürününüz yok.</Empty>
+                  ) : (
+                    <div className="space-y-4">
+                      {p.lots.map((l) => (
+                        <details key={l.lot_id} className="rounded-lg border border-stone-200 p-3">
+                          <summary className="flex cursor-pointer items-center justify-between gap-2 text-sm">
+                            <span>
+                              <Link className="font-medium text-brand-700" to={`/lots/${l.lot_id}`}>
+                                Parti #{l.lot_id}
+                              </Link>{" "}
+                              · <Kg grams={l.balance} />
+                            </span>
+                            <StatusBadge status={l.status} />
+                          </summary>
+                          {l.status === "Active" && (
+                            <div className="mt-3">
+                              <ListForSale assetType="Harvest" tokenId={l.lot_id} maxGrams={l.balance} />
+                            </div>
+                          )}
+                        </details>
+                      ))}
+                    </div>
+                  )}
+                </Card>
+
+                <Card title="Ağaçlarım ve sezon haklarım">
+                  {p.trees.length === 0 && p.beneficiary_of.length === 0 ? (
+                    <Empty>
+                      Ağacınız yok.{" "}
+                      <Link className="text-brand-700" to="/market">
+                        Pazara göz atın.
+                      </Link>
+                    </Empty>
+                  ) : (
+                    <ul className="space-y-2 text-sm">
+                      {p.trees.map((id) => (
+                        <li key={`t${id}`}>
+                          <Link className="font-medium text-brand-700" to={`/trees/${id}`}>
+                            {treeLabel(id)}
+                          </Link>{" "}
+                          <span className="text-stone-500">· sahibi sizsiniz</span>
+                        </li>
+                      ))}
+                      {p.beneficiary_of.map((ts) => (
+                        <li key={`s${ts.season_id}-${ts.tree_id}`}>
+                          <Link className="text-brand-700" to={`/seasons/${ts.season_id}`}>
+                            Sezon #{ts.season_id}
+                          </Link>{" "}
+                          · {treeLabel(ts.tree_id)} hak sahibi ·{" "}
+                          {ts.planned && ts.harvest_day != null ? (
+                            <span>hasat {formatDay(ts.harvest_day)}</span>
+                          ) : (
+                            <span className="text-amber-700">hasat günü seçilmedi</span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </Card>
+              </div>
+
+              {p.listings.length > 0 && (
+                <Card title="Aktif ilanlarım">
+                  <TableScroll>
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>İlan</th>
+                          <th>Varlık</th>
+                          <th>Kalan</th>
+                          <th>Fiyat</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {p.listings.map((l) => (
+                          <tr key={l.listing_id}>
+                            <td>#{l.listing_id}</td>
+                            <td>
+                              {l.asset_type === "Tree" ? treeLabel(l.token_id) : `Parti #${l.token_id}`}
+                            </td>
+                            <td>{l.asset_type === "Tree" ? "1 ağaç" : <Kg grams={l.remaining} />}</td>
+                            <td>
+                              {l.asset_type === "Tree" ? (
+                                <Sim wei={l.price_per_unit} />
+                              ) : (
+                                formatSimPerKg(l.price_per_unit)
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </TableScroll>
+                </Card>
+              )}
+            </>
+          );
+        }}
+      </QueryView>
+    </>
+  );
+}

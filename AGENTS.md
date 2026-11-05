@@ -15,8 +15,25 @@ Citrus, eğitim amaçlı bir tarımsal dijital ikiz + blockchain + emtia piyasas
 | `contracts/` | Foundry projesi (Solidity) | M1 ✅ |
 | `backend/` | FastAPI + indexer + simülasyon (tek Python projesi, uv) | M2 ✅ |
 | `scenarios/` | Senaryo YAML dosyaları (bahçe, ağaçlar, ürün kodları) | — |
-| `web/` | React + Vite | M3 |
+| `web/` | React + Vite arayüz | M3 ✅ |
+| `scripts/` | Geliştirme ortamı script'leri | — |
 | `docs/` | Tasarım dokümanı, ADR'ler | — |
+
+## Her şeyi yerelde çalıştırmak
+
+```powershell
+.\scripts\dev-reset.ps1 -Play   # Postgres + taze Anvil + deploy + (M1 akışı) + migration + seed + index + verify
+```
+
+Ardından her biri ayrı terminalde:
+
+```bash
+cd backend && uv run citrus index --follow
+cd backend && uv run citrus api
+cd web && npm run dev            # http://localhost:5173
+```
+
+`-Play` verilmezse zincir yalnızca deploy edilmiş haliyle (TREE-0001 üreticide) başlar ve akış arayüzden oynanır. Script'i istediğin zaman tekrar çalıştırabilirsin; çalışan indexer yeni zinciri reorg olarak algılayıp kendini sıfırlar.
 
 ## Kontratlar (`contracts/`)
 
@@ -83,6 +100,34 @@ Ayarlar `CITRUS_` önekli ortam değişkenleriyle veya `backend/.env` ile deği�
 ### Bitti tanımı
 
 `ruff check`, `ruff format --check`, `pyright` temiz; `pytest` yeşil (integration testleri Foundry PATH'te veya `~/.foundry/bin`'de yoksa atlanır).
+
+## Web (`web/`)
+
+React 19 + Vite + TypeScript 5.9 (strict) + Tailwind v4, wagmi 3 + viem, TanStack Query, React Router. Komutlar `web/` içinde:
+
+```bash
+npm install
+npm run dev                # /api → 127.0.0.1:8000 proxy
+npm run gen                # kontrat ABI'leri (wagmi cli, contracts/out) + API tipleri (citrus openapi → openapi-typescript)
+npm run typecheck && npm run lint && npm run format:check && npm test
+```
+
+TypeScript 5.9'da sabit: typescript-eslint `<6.1`, openapi-typescript `^5` istiyor.
+
+### Kurallar
+
+- Arayüz metinleri Türkçe; kod İngilizce.
+- `src/generated/` elle düzenlenmez: kontrat veya API değişince `npm run gen` çalıştırılır ve sonuç commit edilir.
+- Kontrat adresleri koda gömülmez; çalışma anında `GET /api/config`'ten gelir (`lib/config.ts`).
+- Her yazma işlemi `txStep` + `TxButton` / `useTx` üzerinden gider: simülasyon → imza → gönderildi → onaylandı → indexlendi. Yeni bir custom error eklenirse `lib/errors.ts`'e Türkçe mesajı eklenir (`errors.test.ts` eksik mesajı yakalar).
+- Miktarlar `bigint` gram / wei; dönüşümler yalnızca `lib/units.ts`'te. Ondalıklı sayı yok.
+- Okuma sorgularının anahtarı `["api", …]` ile başlar; işlem sonrası hepsi yenilenir.
+- Geliştirici hesap seçici (`lib/connectors.ts`) yalnızca chain 31337'de görünür ve Anvil'in kilidi açık hesaplarını RPC üzerinden kullanır; tarayıcıda özel anahtar yoktur.
+- Rol menüleri yalnızca kolaylıktır (`lib/roles.ts` zincirden okur); yetkiyi kontrat ve API uygular.
+
+### Bitti tanımı
+
+`npm run typecheck`, `npm run lint`, `npm run format:check` temiz; `npm test` yeşil; değişen akış tarayıcıda denenmiş.
 
 ## Güvenlik
 

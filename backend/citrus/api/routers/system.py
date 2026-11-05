@@ -2,10 +2,10 @@ from fastapi import APIRouter
 from sqlalchemy import select
 
 from citrus.api import schemas
-from citrus.api.deps import Db, SettingsDep, scenario, today
+from citrus.api.deps import Db, DeploymentDep, SettingsDep, scenario, today
 from citrus.api.views import wei
 from citrus.chain.registry import make_web3
-from citrus.db.models import IndexerState, SimBalance, SimSupplyEvent
+from citrus.db.models import ChainEvent, Crop, IndexerState, SimBalance, SimSupplyEvent
 from citrus.domain.calendar import day_to_date
 
 router = APIRouter(tags=["system"])
@@ -23,6 +23,26 @@ def clock(db: Db) -> schemas.ClockOut:
     return schemas.ClockOut(day=day, date=day_to_date(sc.start_date, day) if sc else None)
 
 
+@router.get("/config")
+def config(settings: SettingsDep, deployment: DeploymentDep) -> schemas.ConfigOut:
+    """What the web app needs to talk to the chain; read at startup so redeploys need no rebuild."""
+    return schemas.ConfigOut(
+        chain_id=deployment.chain_id,
+        rpc_url=settings.rpc_url,
+        contracts={name: address.lower() for name, address in deployment.addresses.items()},
+        siwe_domain=settings.siwe_domain,
+        siwe_uri=settings.siwe_uri,
+    )
+
+
+@router.get("/crops")
+def crops(db: Db) -> list[schemas.CropOut]:
+    return [
+        schemas.CropOut(crop_id=c.crop_id, code=c.code, name=c.name, variety=c.variety)
+        for c in db.scalars(select(Crop).order_by(Crop.crop_id))
+    ]
+
+
 @router.get("/indexer/status")
 def indexer_status(db: Db, settings: SettingsDep) -> schemas.IndexerStatusOut:
     state = db.get(IndexerState, settings.chain_id)
@@ -31,12 +51,22 @@ def indexer_status(db: Db, settings: SettingsDep) -> schemas.IndexerStatusOut:
     except Exception:  # node down: still report the database side
         head = None
     last = state.last_ingested_block if state else None
+    projected = (state.projected_block, state.projected_log_index) if state else (-1, -1)
+    newest_event = db.execute(
+        select(ChainEvent.block_number, ChainEvent.log_index)
+        .where(ChainEvent.chain_id == settings.chain_id)
+        .order_by(ChainEvent.block_number.desc(), ChainEvent.log_index.desc())
+        .limit(1)
+    ).first()
+    # Every ingested event is projected: read models are current up to the last ingested block.
+    caught_up = newest_event is None or tuple(newest_event) == projected
     return schemas.IndexerStatusOut(
         chain_id=settings.chain_id,
         head_block=head,
         last_ingested_block=last,
-        projected_block=state.projected_block if state else -1,
-        projected_log_index=state.projected_log_index if state else -1,
+        projected_block=projected[0],
+        projected_log_index=projected[1],
+        synced_block=(last if caught_up else projected[0]) if last is not None else None,
         lag_blocks=head - last if head is not None and last is not None else None,
     )
 

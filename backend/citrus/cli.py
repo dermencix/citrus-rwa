@@ -92,6 +92,21 @@ def sync_abis() -> None:
 
 
 @app.command()
+def openapi(out: Path | None = typer.Option(None, help="Write to this file instead of stdout.")) -> None:
+    """Print the OpenAPI schema (input for the web app's typed API client)."""
+    import json
+
+    from citrus.api.app import create_app
+
+    text = json.dumps(create_app().openapi(), indent=2, ensure_ascii=False) + "\n"
+    if out is None:
+        typer.echo(text, nl=False)
+    else:
+        out.write_text(text, encoding="utf-8")
+        typer.echo(f"wrote {out}")
+
+
+@app.command()
 def api(host: str = "127.0.0.1", port: int = 8000, reload: bool = False) -> None:
     """Run the HTTP API."""
     import uvicorn

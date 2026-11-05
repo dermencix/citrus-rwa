@@ -1,0 +1,2522 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Citrus API",
+    "description": "Read models of the Citrus simulation chain plus off-chain orchard data.",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Health",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Health Health Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/clock": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Clock",
+        "operationId": "clock_clock_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClockOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/config": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Config",
+        "description": "What the web app needs to talk to the chain; read at startup so redeploys need no rebuild.",
+        "operationId": "config_config_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/crops": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Crops",
+        "operationId": "crops_crops_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CropOut"
+                  },
+                  "type": "array",
+                  "title": "Response Crops Crops Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/indexer/status": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Indexer Status",
+        "operationId": "indexer_status_indexer_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexerStatusOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sim/supply": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Sim Supply",
+        "operationId": "sim_supply_sim_supply_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimSupplyOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/nonce": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Get Nonce",
+        "operationId": "get_nonce_auth_nonce_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NonceOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/verify": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Verify",
+        "operationId": "verify_auth_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignInIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Logout",
+        "operationId": "logout_auth_logout_post",
+        "parameters": [
+          {
+            "name": "citrus_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Citrus Session"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Me",
+        "operationId": "me_auth_me_get",
+        "parameters": [
+          {
+            "name": "citrus_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Citrus Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/trees": {
+      "get": {
+        "tags": [
+          "trees"
+        ],
+        "summary": "List Trees",
+        "operationId": "list_trees_trees_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TreeOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Trees Trees Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/trees/{tree_id}": {
+      "get": {
+        "tags": [
+          "trees"
+        ],
+        "summary": "Get Tree",
+        "operationId": "get_tree_trees__tree_id__get",
+        "parameters": [
+          {
+            "name": "tree_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Tree Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TreeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/trees/{tree_id}/farm-operations": {
+      "get": {
+        "tags": [
+          "trees"
+        ],
+        "summary": "List Operations",
+        "operationId": "list_operations_trees__tree_id__farm_operations_get",
+        "parameters": [
+          {
+            "name": "tree_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Tree Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FarmOperationOut"
+                  },
+                  "title": "Response List Operations Trees  Tree Id  Farm Operations Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "trees"
+        ],
+        "summary": "Add Operation",
+        "operationId": "add_operation_trees__tree_id__farm_operations_post",
+        "parameters": [
+          {
+            "name": "tree_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Tree Id"
+            }
+          },
+          {
+            "name": "citrus_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Citrus Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FarmOperationIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FarmOperationOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/seasons": {
+      "get": {
+        "tags": [
+          "seasons"
+        ],
+        "summary": "List Seasons",
+        "operationId": "list_seasons_seasons_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SeasonOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Seasons Seasons Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/seasons/{season_id}": {
+      "get": {
+        "tags": [
+          "seasons"
+        ],
+        "summary": "Get Season",
+        "operationId": "get_season_seasons__season_id__get",
+        "parameters": [
+          {
+            "name": "season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Season Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeasonOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/seasons/{season_id}/trees": {
+      "get": {
+        "tags": [
+          "seasons"
+        ],
+        "summary": "Season Trees",
+        "operationId": "season_trees_seasons__season_id__trees_get",
+        "parameters": [
+          {
+            "name": "season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Season Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TreeSeasonOut"
+                  },
+                  "title": "Response Season Trees Seasons  Season Id  Trees Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/seasons/{season_id}/capacity": {
+      "get": {
+        "tags": [
+          "seasons"
+        ],
+        "summary": "Season Capacity",
+        "description": "Every day of the harvest window with how many trees are planned on it.",
+        "operationId": "season_capacity_seasons__season_id__capacity_get",
+        "parameters": [
+          {
+            "name": "season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Season Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CapacityDayOut"
+                  },
+                  "title": "Response Season Capacity Seasons  Season Id  Capacity Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/reports": {
+      "get": {
+        "tags": [
+          "seasons"
+        ],
+        "summary": "List Reports",
+        "operationId": "list_reports_reports_get",
+        "parameters": [
+          {
+            "name": "season",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Season"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "Pending",
+                    "Approved",
+                    "Rejected"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReportOut"
+                  },
+                  "title": "Response List Reports Reports Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/reports/{report_id}": {
+      "get": {
+        "tags": [
+          "seasons"
+        ],
+        "summary": "Get Report",
+        "operationId": "get_report_reports__report_id__get",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Report Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/report-evidence": {
+      "post": {
+        "tags": [
+          "seasons"
+        ],
+        "summary": "Add Evidence",
+        "operationId": "add_evidence_report_evidence_post",
+        "parameters": [
+          {
+            "name": "citrus_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Citrus Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvidenceIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/lots": {
+      "get": {
+        "tags": [
+          "lots"
+        ],
+        "summary": "List Lots",
+        "operationId": "list_lots_lots_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LotOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Lots Lots Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/lots/{lot_id}": {
+      "get": {
+        "tags": [
+          "lots"
+        ],
+        "summary": "Get Lot",
+        "operationId": "get_lot_lots__lot_id__get",
+        "parameters": [
+          {
+            "name": "lot_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Lot Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LotDetailOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/listings": {
+      "get": {
+        "tags": [
+          "market"
+        ],
+        "summary": "List Listings",
+        "operationId": "list_listings_listings_get",
+        "parameters": [
+          {
+            "name": "active",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Active"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ListingOut"
+                  },
+                  "title": "Response List Listings Listings Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/listings/{listing_id}": {
+      "get": {
+        "tags": [
+          "market"
+        ],
+        "summary": "Get Listing",
+        "operationId": "get_listing_listings__listing_id__get",
+        "parameters": [
+          {
+            "name": "listing_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Listing Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/trades": {
+      "get": {
+        "tags": [
+          "market"
+        ],
+        "summary": "List Trades",
+        "operationId": "list_trades_trades_get",
+        "parameters": [
+          {
+            "name": "listing",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Listing"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TradeOut"
+                  },
+                  "title": "Response List Trades Trades Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/accounts/{address}/portfolio": {
+      "get": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Portfolio",
+        "operationId": "portfolio_accounts__address__portfolio_get",
+        "parameters": [
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Address"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortfolioOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/metadata/v1/trees/{token}": {
+      "get": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "Tree Metadata",
+        "operationId": "tree_metadata_metadata_v1_trees__token__get",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Tree Metadata Metadata V1 Trees  Token  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/metadata/v1/lots/{token}": {
+      "get": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "Lot Metadata",
+        "operationId": "lot_metadata_metadata_v1_lots__token__get",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Lot Metadata Metadata V1 Lots  Token  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AgreementOut": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "beneficiary_share_bps": {
+            "type": "integer",
+            "title": "Beneficiary Share Bps"
+          },
+          "fixed_fee_wei": {
+            "type": "string",
+            "title": "Fixed Fee Wei"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "beneficiary_share_bps",
+          "fixed_fee_wei"
+        ],
+        "title": "AgreementOut"
+      },
+      "CapacityDayOut": {
+        "properties": {
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "planned": {
+            "type": "integer",
+            "title": "Planned"
+          },
+          "capacity": {
+            "type": "integer",
+            "title": "Capacity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "planned",
+          "capacity"
+        ],
+        "title": "CapacityDayOut"
+      },
+      "ClaimableOut": {
+        "properties": {
+          "lot_id": {
+            "type": "integer",
+            "title": "Lot Id"
+          },
+          "claimable": {
+            "type": "integer",
+            "title": "Claimable"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lot_id",
+          "claimable"
+        ],
+        "title": "ClaimableOut"
+      },
+      "ClockOut": {
+        "properties": {
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "date"
+        ],
+        "title": "ClockOut"
+      },
+      "ConfigOut": {
+        "properties": {
+          "chain_id": {
+            "type": "integer",
+            "title": "Chain Id"
+          },
+          "rpc_url": {
+            "type": "string",
+            "title": "Rpc Url"
+          },
+          "contracts": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Contracts"
+          },
+          "siwe_domain": {
+            "type": "string",
+            "title": "Siwe Domain"
+          },
+          "siwe_uri": {
+            "type": "string",
+            "title": "Siwe Uri"
+          }
+        },
+        "type": "object",
+        "required": [
+          "chain_id",
+          "rpc_url",
+          "contracts",
+          "siwe_domain",
+          "siwe_uri"
+        ],
+        "title": "ConfigOut"
+      },
+      "CropOut": {
+        "properties": {
+          "crop_id": {
+            "type": "integer",
+            "title": "Crop Id"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "variety": {
+            "type": "string",
+            "title": "Variety"
+          }
+        },
+        "type": "object",
+        "required": [
+          "crop_id",
+          "code",
+          "name",
+          "variety"
+        ],
+        "title": "CropOut"
+      },
+      "EvidenceIn": {
+        "properties": {
+          "season_id": {
+            "type": "integer",
+            "title": "Season Id"
+          },
+          "tree_id": {
+            "type": "integer",
+            "title": "Tree Id"
+          },
+          "grams": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Grams"
+          },
+          "grade": {
+            "type": "integer",
+            "maximum": 255.0,
+            "minimum": 1.0,
+            "title": "Grade"
+          },
+          "document": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Document"
+          }
+        },
+        "type": "object",
+        "required": [
+          "season_id",
+          "tree_id",
+          "grams",
+          "grade",
+          "document"
+        ],
+        "title": "EvidenceIn"
+      },
+      "EvidenceOut": {
+        "properties": {
+          "report_hash": {
+            "type": "string",
+            "title": "Report Hash"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_hash"
+        ],
+        "title": "EvidenceOut"
+      },
+      "FarmOperationIn": {
+        "properties": {
+          "day": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Day"
+          },
+          "operation_type": {
+            "type": "string",
+            "enum": [
+              "irrigation",
+              "fertilization",
+              "spraying",
+              "pruning",
+              "inspection",
+              "other"
+            ],
+            "title": "Operation Type"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "cost_wei": {
+            "type": "string",
+            "pattern": "^\\d{1,78}$",
+            "title": "Cost Wei",
+            "default": "0"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "evidence_ref": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Ref"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "operation_type"
+        ],
+        "title": "FarmOperationIn"
+      },
+      "FarmOperationOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "tree_id": {
+            "type": "integer",
+            "title": "Tree Id"
+          },
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "operation_type": {
+            "type": "string",
+            "title": "Operation Type"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "cost_wei": {
+            "type": "string",
+            "title": "Cost Wei"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "evidence_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Ref"
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "tree_id",
+          "day",
+          "operation_type",
+          "quantity",
+          "cost_wei",
+          "notes",
+          "evidence_ref",
+          "created_by",
+          "created_at"
+        ],
+        "title": "FarmOperationOut"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HolderOut": {
+        "properties": {
+          "account": {
+            "type": "string",
+            "title": "Account"
+          },
+          "balance": {
+            "type": "integer",
+            "title": "Balance"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account",
+          "balance"
+        ],
+        "title": "HolderOut"
+      },
+      "IndexerStatusOut": {
+        "properties": {
+          "chain_id": {
+            "type": "integer",
+            "title": "Chain Id"
+          },
+          "head_block": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Block"
+          },
+          "last_ingested_block": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ingested Block"
+          },
+          "projected_block": {
+            "type": "integer",
+            "title": "Projected Block"
+          },
+          "projected_log_index": {
+            "type": "integer",
+            "title": "Projected Log Index"
+          },
+          "synced_block": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced Block"
+          },
+          "lag_blocks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lag Blocks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "chain_id",
+          "head_block",
+          "last_ingested_block",
+          "projected_block",
+          "projected_log_index",
+          "synced_block",
+          "lag_blocks"
+        ],
+        "title": "IndexerStatusOut"
+      },
+      "ListingOut": {
+        "properties": {
+          "listing_id": {
+            "type": "integer",
+            "title": "Listing Id"
+          },
+          "seller": {
+            "type": "string",
+            "title": "Seller"
+          },
+          "asset_type": {
+            "type": "string",
+            "title": "Asset Type"
+          },
+          "token_id": {
+            "type": "integer",
+            "title": "Token Id"
+          },
+          "remaining": {
+            "type": "integer",
+            "title": "Remaining"
+          },
+          "price_per_unit": {
+            "type": "string",
+            "title": "Price Per Unit"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          },
+          "fillable_amount": {
+            "type": "integer",
+            "title": "Fillable Amount"
+          }
+        },
+        "type": "object",
+        "required": [
+          "listing_id",
+          "seller",
+          "asset_type",
+          "token_id",
+          "remaining",
+          "price_per_unit",
+          "active",
+          "fillable_amount"
+        ],
+        "title": "ListingOut"
+      },
+      "LotDetailOut": {
+        "properties": {
+          "lot_id": {
+            "type": "integer",
+            "title": "Lot Id"
+          },
+          "lot_key": {
+            "type": "string",
+            "title": "Lot Key"
+          },
+          "crop_id": {
+            "type": "integer",
+            "title": "Crop Id"
+          },
+          "grade": {
+            "type": "integer",
+            "title": "Grade"
+          },
+          "location_id": {
+            "type": "integer",
+            "title": "Location Id"
+          },
+          "harvest_week": {
+            "type": "integer",
+            "title": "Harvest Week"
+          },
+          "storage_class": {
+            "type": "integer",
+            "title": "Storage Class"
+          },
+          "expiry_day": {
+            "type": "integer",
+            "title": "Expiry Day"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "total_supply": {
+            "type": "integer",
+            "title": "Total Supply"
+          },
+          "approved_grams": {
+            "type": "integer",
+            "title": "Approved Grams"
+          },
+          "claimed_grams": {
+            "type": "integer",
+            "title": "Claimed Grams"
+          },
+          "provenance": {
+            "items": {
+              "$ref": "#/components/schemas/ProvenanceOut"
+            },
+            "type": "array",
+            "title": "Provenance"
+          },
+          "holders": {
+            "items": {
+              "$ref": "#/components/schemas/HolderOut"
+            },
+            "type": "array",
+            "title": "Holders"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lot_id",
+          "lot_key",
+          "crop_id",
+          "grade",
+          "location_id",
+          "harvest_week",
+          "storage_class",
+          "expiry_day",
+          "status",
+          "total_supply",
+          "approved_grams",
+          "claimed_grams",
+          "provenance",
+          "holders"
+        ],
+        "title": "LotDetailOut"
+      },
+      "LotHoldingOut": {
+        "properties": {
+          "lot_id": {
+            "type": "integer",
+            "title": "Lot Id"
+          },
+          "balance": {
+            "type": "integer",
+            "title": "Balance"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lot_id",
+          "balance",
+          "status"
+        ],
+        "title": "LotHoldingOut"
+      },
+      "LotOut": {
+        "properties": {
+          "lot_id": {
+            "type": "integer",
+            "title": "Lot Id"
+          },
+          "lot_key": {
+            "type": "string",
+            "title": "Lot Key"
+          },
+          "crop_id": {
+            "type": "integer",
+            "title": "Crop Id"
+          },
+          "grade": {
+            "type": "integer",
+            "title": "Grade"
+          },
+          "location_id": {
+            "type": "integer",
+            "title": "Location Id"
+          },
+          "harvest_week": {
+            "type": "integer",
+            "title": "Harvest Week"
+          },
+          "storage_class": {
+            "type": "integer",
+            "title": "Storage Class"
+          },
+          "expiry_day": {
+            "type": "integer",
+            "title": "Expiry Day"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "total_supply": {
+            "type": "integer",
+            "title": "Total Supply"
+          },
+          "approved_grams": {
+            "type": "integer",
+            "title": "Approved Grams"
+          },
+          "claimed_grams": {
+            "type": "integer",
+            "title": "Claimed Grams"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lot_id",
+          "lot_key",
+          "crop_id",
+          "grade",
+          "location_id",
+          "harvest_week",
+          "storage_class",
+          "expiry_day",
+          "status",
+          "total_supply",
+          "approved_grams",
+          "claimed_grams"
+        ],
+        "title": "LotOut"
+      },
+      "MeOut": {
+        "properties": {
+          "address": {
+            "type": "string",
+            "title": "Address"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/RoleOut"
+            },
+            "type": "array",
+            "title": "Roles"
+          }
+        },
+        "type": "object",
+        "required": [
+          "address",
+          "roles"
+        ],
+        "title": "MeOut"
+      },
+      "NonceOut": {
+        "properties": {
+          "nonce": {
+            "type": "string",
+            "title": "Nonce"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "domain": {
+            "type": "string",
+            "title": "Domain"
+          },
+          "uri": {
+            "type": "string",
+            "title": "Uri"
+          },
+          "chain_id": {
+            "type": "integer",
+            "title": "Chain Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "nonce",
+          "expires_at",
+          "domain",
+          "uri",
+          "chain_id"
+        ],
+        "title": "NonceOut"
+      },
+      "PortfolioOut": {
+        "properties": {
+          "address": {
+            "type": "string",
+            "title": "Address"
+          },
+          "sim_balance": {
+            "type": "string",
+            "title": "Sim Balance"
+          },
+          "trees": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Trees"
+          },
+          "lots": {
+            "items": {
+              "$ref": "#/components/schemas/LotHoldingOut"
+            },
+            "type": "array",
+            "title": "Lots"
+          },
+          "claimables": {
+            "items": {
+              "$ref": "#/components/schemas/ClaimableOut"
+            },
+            "type": "array",
+            "title": "Claimables"
+          },
+          "beneficiary_of": {
+            "items": {
+              "$ref": "#/components/schemas/TreeSeasonOut"
+            },
+            "type": "array",
+            "title": "Beneficiary Of"
+          },
+          "listings": {
+            "items": {
+              "$ref": "#/components/schemas/ListingOut"
+            },
+            "type": "array",
+            "title": "Listings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "address",
+          "sim_balance",
+          "trees",
+          "lots",
+          "claimables",
+          "beneficiary_of",
+          "listings"
+        ],
+        "title": "PortfolioOut"
+      },
+      "ProvenanceOut": {
+        "properties": {
+          "report_id": {
+            "type": "integer",
+            "title": "Report Id"
+          },
+          "season_id": {
+            "type": "integer",
+            "title": "Season Id"
+          },
+          "tree_id": {
+            "type": "integer",
+            "title": "Tree Id"
+          },
+          "grams": {
+            "type": "integer",
+            "title": "Grams"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_id",
+          "season_id",
+          "tree_id",
+          "grams"
+        ],
+        "title": "ProvenanceOut"
+      },
+      "ReportOut": {
+        "properties": {
+          "report_id": {
+            "type": "integer",
+            "title": "Report Id"
+          },
+          "season_id": {
+            "type": "integer",
+            "title": "Season Id"
+          },
+          "tree_id": {
+            "type": "integer",
+            "title": "Tree Id"
+          },
+          "grams": {
+            "type": "integer",
+            "title": "Grams"
+          },
+          "grade": {
+            "type": "integer",
+            "title": "Grade"
+          },
+          "report_hash": {
+            "type": "string",
+            "title": "Report Hash"
+          },
+          "submitter": {
+            "type": "string",
+            "title": "Submitter"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "auditor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auditor"
+          },
+          "lot_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Id"
+          },
+          "beneficiary_grams": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beneficiary Grams"
+          },
+          "producer_grams": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Producer Grams"
+          },
+          "reject_reason_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reject Reason Hash"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_id",
+          "season_id",
+          "tree_id",
+          "grams",
+          "grade",
+          "report_hash",
+          "submitter",
+          "status",
+          "auditor",
+          "lot_id",
+          "beneficiary_grams",
+          "producer_grams",
+          "reject_reason_hash",
+          "evidence"
+        ],
+        "title": "ReportOut"
+      },
+      "RoleOut": {
+        "properties": {
+          "contract": {
+            "type": "string",
+            "title": "Contract"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          }
+        },
+        "type": "object",
+        "required": [
+          "contract",
+          "role"
+        ],
+        "title": "RoleOut"
+      },
+      "SeasonOut": {
+        "properties": {
+          "season_id": {
+            "type": "integer",
+            "title": "Season Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "crop_id": {
+            "type": "integer",
+            "title": "Crop Id"
+          },
+          "marketing_year": {
+            "type": "integer",
+            "title": "Marketing Year"
+          },
+          "location_id": {
+            "type": "integer",
+            "title": "Location Id"
+          },
+          "producer": {
+            "type": "string",
+            "title": "Producer"
+          },
+          "window_start_day": {
+            "type": "integer",
+            "title": "Window Start Day"
+          },
+          "window_end_day": {
+            "type": "integer",
+            "title": "Window End Day"
+          },
+          "plan_deadline_day": {
+            "type": "integer",
+            "title": "Plan Deadline Day"
+          },
+          "daily_capacity": {
+            "type": "integer",
+            "title": "Daily Capacity"
+          },
+          "shelf_life_days": {
+            "type": "integer",
+            "title": "Shelf Life Days"
+          },
+          "storage_class": {
+            "type": "integer",
+            "title": "Storage Class"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "tree_count": {
+            "type": "integer",
+            "title": "Tree Count"
+          },
+          "snapshotted": {
+            "type": "integer",
+            "title": "Snapshotted"
+          },
+          "planned": {
+            "type": "integer",
+            "title": "Planned"
+          },
+          "approved": {
+            "type": "integer",
+            "title": "Approved"
+          },
+          "agreement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgreementOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "season_id",
+          "label",
+          "crop_id",
+          "marketing_year",
+          "location_id",
+          "producer",
+          "window_start_day",
+          "window_end_day",
+          "plan_deadline_day",
+          "daily_capacity",
+          "shelf_life_days",
+          "storage_class",
+          "state",
+          "tree_count",
+          "snapshotted",
+          "planned",
+          "approved",
+          "agreement"
+        ],
+        "title": "SeasonOut"
+      },
+      "SignInIn": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Message"
+          },
+          "signature": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{130}$",
+            "title": "Signature"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message",
+          "signature"
+        ],
+        "title": "SignInIn"
+      },
+      "SimMintOut": {
+        "properties": {
+          "block_number": {
+            "type": "integer",
+            "title": "Block Number"
+          },
+          "to": {
+            "type": "string",
+            "title": "To"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "block_number",
+          "to",
+          "amount",
+          "reason"
+        ],
+        "title": "SimMintOut"
+      },
+      "SimSupplyOut": {
+        "properties": {
+          "total_supply": {
+            "type": "string",
+            "title": "Total Supply"
+          },
+          "mints": {
+            "items": {
+              "$ref": "#/components/schemas/SimMintOut"
+            },
+            "type": "array",
+            "title": "Mints"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total_supply",
+          "mints"
+        ],
+        "title": "SimSupplyOut"
+      },
+      "TradeOut": {
+        "properties": {
+          "listing_id": {
+            "type": "integer",
+            "title": "Listing Id"
+          },
+          "buyer": {
+            "type": "string",
+            "title": "Buyer"
+          },
+          "seller": {
+            "type": "string",
+            "title": "Seller"
+          },
+          "amount": {
+            "type": "integer",
+            "title": "Amount"
+          },
+          "total_price": {
+            "type": "string",
+            "title": "Total Price"
+          },
+          "fee": {
+            "type": "string",
+            "title": "Fee"
+          },
+          "block_number": {
+            "type": "integer",
+            "title": "Block Number"
+          },
+          "tx_hash": {
+            "type": "string",
+            "title": "Tx Hash"
+          }
+        },
+        "type": "object",
+        "required": [
+          "listing_id",
+          "buyer",
+          "seller",
+          "amount",
+          "total_price",
+          "fee",
+          "block_number",
+          "tx_hash"
+        ],
+        "title": "TradeOut"
+      },
+      "TreeOut": {
+        "properties": {
+          "tree_id": {
+            "type": "integer",
+            "title": "Tree Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "crop": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CropOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "orchard_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orchard Id"
+          },
+          "planting_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planting Year"
+          },
+          "expected_yield_kg": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Yield Kg"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "transfers_frozen": {
+            "type": "boolean",
+            "title": "Transfers Frozen"
+          },
+          "seasons": {
+            "items": {
+              "$ref": "#/components/schemas/TreeSeasonOut"
+            },
+            "type": "array",
+            "title": "Seasons"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tree_id",
+          "label",
+          "crop",
+          "orchard_id",
+          "planting_year",
+          "expected_yield_kg",
+          "owner",
+          "transfers_frozen",
+          "seasons"
+        ],
+        "title": "TreeOut"
+      },
+      "TreeSeasonOut": {
+        "properties": {
+          "season_id": {
+            "type": "integer",
+            "title": "Season Id"
+          },
+          "tree_id": {
+            "type": "integer",
+            "title": "Tree Id"
+          },
+          "beneficiary": {
+            "type": "string",
+            "title": "Beneficiary"
+          },
+          "planned": {
+            "type": "boolean",
+            "title": "Planned"
+          },
+          "harvest_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harvest Day"
+          },
+          "latest_report_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Report Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "season_id",
+          "tree_id",
+          "beneficiary",
+          "planned",
+          "harvest_day",
+          "latest_report_id"
+        ],
+        "title": "TreeSeasonOut"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}

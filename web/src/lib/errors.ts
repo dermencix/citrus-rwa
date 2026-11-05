@@ -1,0 +1,102 @@
+/** Turns wallet/contract errors into short Turkish messages. */
+import { BaseError, ContractFunctionRevertedError, UserRejectedRequestError } from "viem";
+
+const MESSAGES: Record<string, string> = {
+  // CitrusSeasonManager
+  InvalidSeasonConfig: "Sezon ayarları geçersiz",
+  AgreementNotSupported: "Bu üretici sözleşmesi türü henüz desteklenmiyor",
+  SeasonAlreadyExists: "Bu ürün ve yıl için sezon zaten açık",
+  UnknownSeason: "Sezon bulunamadı",
+  WrongSeasonState: "Sezon bu işlem için uygun durumda değil",
+  SnapshotInProgress: "Bu ürün için başka bir snapshot sürüyor",
+  NoTreesForCrop: "Bu ürüne ait ağaç yok",
+  TreeNotInCrop: "Ağaç bu sezonun ürününe ait değil",
+  AlreadySnapshotted: "Ağaç zaten kaydedildi",
+  SnapshotIncomplete: "Bütün ağaçlar kaydedilmeden snapshot tamamlanamaz",
+  NotBeneficiary: "Bu ağacın sezon hak sahibi değilsiniz",
+  TreeNotInSeason: "Ağaç bu sezonda değil",
+  PlanDeadlinePassed: "Hasat günü seçim süresi doldu",
+  PlanDeadlineNotPassed: "Plan son tarihi henüz geçmedi",
+  DayOutsideWindow: "Seçilen gün hasat penceresinin dışında",
+  DayAtCapacity: "Bu günün kapasitesi dolu",
+  HarvestNotPlanned: "Ağacın hasat günü belli değil",
+  UnplannedTrees: "Hasat günü seçilmemiş ağaçlar var",
+  HarvestDayNotReached: "Hasat günü henüz gelmedi",
+  ReportAlreadyOpen: "Bu ağaç için açık veya onaylı bir rapor var",
+  InvalidGrade: "Geçersiz kalite sınıfı",
+  UnknownReport: "Rapor bulunamadı",
+  ReportNotPending: "Rapor onay beklemiyor",
+  SelfApproval: "Kendi gönderdiğiniz raporu onaylayamazsınız",
+  ReportsOutstanding: "Onaylanmamış raporlar var",
+  NothingToClaim: "Talep edilecek ürün yok",
+  ZeroRecipient: "Alıcı adresi boş olamaz",
+  // CitrusHarvestToken
+  UnknownLot: "Parti bulunamadı",
+  InvalidLotSpec: "Parti tanımı geçersiz",
+  LotExpired: "Partinin süresi dolmuş",
+  // CitrusTreeNFT
+  InvalidCrop: "Geçersiz ürün",
+  CropTransfersFrozen: "Snapshot sürerken bu ürünün ağaçları transfer edilemez",
+  // CitrusMarketplace
+  InvalidAmount: "Geçersiz miktar",
+  InvalidPrice: "Geçersiz fiyat",
+  InvalidFee: "Geçersiz komisyon",
+  ZeroAddress: "Adres boş olamaz",
+  NotAssetOwner: "Bu varlığa sahip değilsiniz",
+  MarketplaceNotApproved: "Pazaryerine onay verilmemiş",
+  UnknownListing: "İlan bulunamadı",
+  ListingInactive: "İlan aktif değil",
+  NotSeller: "Bu ilanın satıcısı değilsiniz",
+  SelfPurchase: "Kendi ilanınızı satın alamazsınız",
+  PriceAboveMax: "Fiyat siz bakarken değişti",
+  ListingStale: "Satıcının elinde artık yeterli varlık veya onay yok",
+  // SimClock
+  DayNotInFuture: "Gün yalnızca ileri alınabilir",
+  // OpenZeppelin
+  AccessControlUnauthorizedAccount: "Bu işlem için yetkiniz yok",
+  AccessControlBadConfirmation: "Rol bırakma onayı geçersiz",
+  ERC20InsufficientBalance: "SIM bakiyesi yetersiz",
+  ERC20InsufficientAllowance: "SIM harcama onayı yetersiz",
+  ERC721InsufficientApproval: "Ağaç için onay yok",
+  ERC1155MissingApprovalForAll: "Ürün tokenları için onay yok",
+  ERC1155InsufficientBalance: "Ürün bakiyesi yetersiz",
+  ERC1155InvalidReceiver: "Alıcı adres ürün tokenı kabul etmiyor",
+  ERC721InvalidReceiver: "Alıcı adres NFT kabul etmiyor",
+  ERC721NonexistentToken: "Böyle bir ağaç yok",
+  ERC721IncorrectOwner: "Ağacın sahibi bu adres değil",
+  ERC721InvalidSender: "Bu ağaç zaten mint edilmiş",
+  ERC721InvalidOwner: "Geçersiz ağaç sahibi",
+  ERC721InvalidApprover: "Geçersiz onaylayan adres",
+  ERC721InvalidOperator: "Geçersiz operatör adresi",
+  ERC1155InvalidSender: "Geçersiz gönderen adres",
+  ERC1155InvalidApprover: "Geçersiz onaylayan adres",
+  ERC1155InvalidOperator: "Geçersiz operatör adresi",
+  ERC1155InvalidArrayLength: "Parti ve miktar listeleri uyuşmuyor",
+  ERC20InvalidSender: "Geçersiz gönderen adres",
+  ERC20InvalidReceiver: "Geçersiz alıcı adres",
+  ERC20InvalidApprover: "Geçersiz onaylayan adres",
+  ERC20InvalidSpender: "Geçersiz harcayıcı adres",
+  SafeERC20FailedOperation: "SIM transferi başarısız",
+  ReentrancyGuardReentrantCall: "Yeniden giriş (reentrancy) engellendi",
+};
+
+export type DecodedError = { message: string; errorName?: string };
+
+export function explainError(error: unknown): DecodedError {
+  if (error instanceof BaseError) {
+    if (error.walk((e) => e instanceof UserRejectedRequestError)) {
+      return { message: "İmza reddedildi" };
+    }
+    const reverted = error.walk((e) => e instanceof ContractFunctionRevertedError);
+    if (reverted instanceof ContractFunctionRevertedError) {
+      const errorName = reverted.data?.errorName ?? reverted.reason;
+      if (errorName) return { errorName, message: MESSAGES[errorName] ?? errorName };
+    }
+    return { message: error.shortMessage };
+  }
+  return { message: error instanceof Error ? error.message : String(error) };
+}
+
+export function errorMessage(name: string): string | undefined {
+  return MESSAGES[name];
+}

@@ -14,12 +14,22 @@ class ClockOut(BaseModel):
     date: date | None
 
 
+class ConfigOut(BaseModel):
+    chain_id: int
+    rpc_url: str
+    contracts: dict[str, str]
+    siwe_domain: str
+    siwe_uri: str
+
+
 class IndexerStatusOut(BaseModel):
     chain_id: int
     head_block: int | None
     last_ingested_block: int | None
     projected_block: int
     projected_log_index: int
+    # Read models reflect every block up to and including this one.
+    synced_block: int | None
     lag_blocks: int | None
 
 

@@ -304,8 +304,8 @@ flowchart TB
 
 | Katman | Tercih | Not |
 |---|---|---|
-| Frontend | React + Vite + TypeScript + Tailwind | Dashboard odaklı; SSR gereksiz |
-| Veri çekme | TanStack Query | API ve zincir okumaları için önbellek |
+| Frontend | React 19 + Vite + TypeScript 5.9 + Tailwind v4 + React Router | Dashboard odaklı; SSR gereksiz |
+| Veri çekme | TanStack Query + `openapi-fetch` | API ve zincir okumaları için tek önbellek; tipli API istemcisi |
 | Cüzdan/EVM | wagmi + viem | İşlem gönderme ve kontrat okuma |
 | Backend | Python + FastAPI + Pydantic v2 | İş kuralları, simülasyon, API |
 | Veritabanı | PostgreSQL + SQLAlchemy 2 + Alembic | Migration'lar Alembic ile |
@@ -534,6 +534,12 @@ Ağaç kaydı kalıcıdır; hak sahipliği ve hasat kayıtları sezon bazlıdır
 7. **Analytics:** Verim, maliyet, fiyat senaryoları, para arzı, portföy ve piyasa raporları.
 
 Menüler role göre gösterilir; yetki her zaman backend ve kontratta doğrulanır. Yerel geliştirmede Anvil'in hazır hesapları arasında hızlı geçiş için bir **geliştirici hesap seçici** bulunur (yalnızca yerel ağda).
+
+**v0.1 (M3) durumu:** 1–6 numaralı sayfalar `web/` altında uygulandı (rotalar: `/`, `/trees`, `/seasons/:id`, `/market`, `/lots/:id`, `/producer`, `/auditor`, `/admin`). Henüz yapılmayanlar: bahçe görselleştirmesi, fiyat/verim senaryoları, P&L ve NPC Hal (M4), Analytics (M4).
+
+- **Geliştirici hesap seçici:** Her Anvil hesabı için ayrı bir wagmi `mock` connector kullanılır. İşlemler ve imzalar, Anvil'in kilidi açık hesaplarına RPC üzerinden gider; tarayıcıda özel anahtar tutulmaz. Sayfa yenilendiğinde yalnızca son kullanılan hesap yeniden bağlanır. MetaMask (`injected`) ikinci seçenektir.
+- **İşlem yaşam döngüsü:** Her yazma işlemi önce simüle edilir. Böylece revert sebebi kullanıcı imzalamadan gösterilir; çağrılan kontrattan değil alt bir kontrattan yükselen hatalar da çözülür. Ardından arayüz "imza bekleniyor → zincire gönderildi → onaylandı, indexleniyor → tamamlandı" adımlarını gösterir. "Tamamlandı" yalnızca indexer işlemin bloğuna yetişince (`/indexer/status` → `synced_block`) gösterilir; o ana kadar ekrandaki veriler henüz eski olabilir.
+- **Çok adımlı işlemler:** Onay gerektiren işlemler (`setApprovalForAll` → `list`, `approve` → `buy`) sırayla yürütülür; onay zaten verilmişse o adım atlanır.
 
 ---
 

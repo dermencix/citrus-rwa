@@ -1,0 +1,67 @@
+/**
+ * Unit conversions. On chain and in the API everything is an integer: grams and SIM-wei.
+ * The UI shows kg and SIM. No floating point anywhere: values are bigint and strings.
+ */
+import { formatUnits, parseUnits } from "viem";
+
+export const GRAMS_PER_KG = 1000n;
+export const SIM_DECIMALS = 18;
+
+/** Groups the integer part with dots and uses a comma for decimals (tr-TR). */
+function localize(decimal: string, maxFractionDigits: number): string {
+  const negative = decimal.startsWith("-");
+  const [intPart = "0", fracPart = ""] = (negative ? decimal.slice(1) : decimal).split(".");
+  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  const frac = fracPart.slice(0, maxFractionDigits).replace(/0+$/, "");
+  return `${negative ? "-" : ""}${grouped}${frac ? `,${frac}` : ""}`;
+}
+
+/** Accepts "1.234,5" or "1234.5" style input; returns a plain "1234.5" decimal string. */
+function normalizeDecimal(input: string): string {
+  const trimmed = input.trim().replace(/\s/g, "");
+  if (!/^\d[\d.,]*$/.test(trimmed)) throw new Error("Geçersiz sayı");
+  const lastComma = trimmed.lastIndexOf(",");
+  if (lastComma >= 0) {
+    // Turkish style: dots are thousand separators, the comma is the decimal point.
+    return trimmed.replace(/\./g, "").replace(",", ".");
+  }
+  return trimmed;
+}
+
+export function formatKg(grams: bigint | number): string {
+  return `${localize(formatUnits(BigInt(grams), 3), 3)} kg`;
+}
+
+export function parseKgToGrams(kg: string): bigint {
+  const value = normalizeDecimal(kg);
+  const [, frac = ""] = value.split(".");
+  if (frac.length > 3) throw new Error("En fazla 3 ondalık (gram hassasiyeti)");
+  return parseUnits(value, 3);
+}
+
+export function formatSim(wei: bigint | string, maxFractionDigits = 4): string {
+  return `${localize(formatUnits(BigInt(wei), SIM_DECIMALS), maxFractionDigits)} SIM`;
+}
+
+export function parseSim(sim: string): bigint {
+  return parseUnits(normalizeDecimal(sim), SIM_DECIMALS);
+}
+
+/** "25" SIM/kg -> 25e15 wei/g. Rejects prices that are not a whole number of wei per gram. */
+export function simPerKgToWeiPerGram(simPerKg: string): bigint {
+  const weiPerKg = parseSim(simPerKg);
+  if (weiPerKg % GRAMS_PER_KG !== 0n) throw new Error("Fiyat gram başına tam wei'ye bölünmüyor");
+  return weiPerKg / GRAMS_PER_KG;
+}
+
+export function formatSimPerKg(weiPerGram: bigint | string): string {
+  return `${formatSim(BigInt(weiPerGram) * GRAMS_PER_KG)}/kg`;
+}
+
+export function shortAddress(address: string): string {
+  return `${address.slice(0, 6)}…${address.slice(-4)}`;
+}
+
+export function shortHash(hash: string): string {
+  return `${hash.slice(0, 10)}…${hash.slice(-6)}`;
+}

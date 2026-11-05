@@ -1,0 +1,85 @@
+import { type ReactNode, useState } from "react";
+
+import { shortHash } from "../lib/units";
+import { type TxState, type TxStep, useTx } from "../lib/useTx";
+
+const PHASE_TEXT: Record<TxState["phase"], string> = {
+  idle: "",
+  simulating: "Kontrol ediliyor…",
+  signing: "İmza bekleniyor…",
+  pending: "Zincire gönderildi, onay bekleniyor…",
+  indexing: "Onaylandı, indexleniyor…",
+  done: "Tamamlandı",
+  error: "Hata",
+};
+
+export function TxStatus({ state }: { state: TxState }) {
+  if (state.phase === "idle") return null;
+  const step = state.stepCount > 1 ? `${state.stepIndex + 1}/${state.stepCount} · ${state.stepLabel} · ` : "";
+  const tone =
+    state.phase === "error"
+      ? "text-red-700"
+      : state.phase === "done"
+        ? state.indexerLagging
+          ? "text-amber-700"
+          : "text-leaf-700"
+        : "text-stone-500";
+  return (
+    <div className={`mt-2 text-xs ${tone}`} role="status">
+      <span>
+        {step}
+        {state.phase === "error" ? state.error : PHASE_TEXT[state.phase]}
+        {state.phase === "done" &&
+          state.indexerLagging &&
+          " — zincirde onaylandı ama indexer geride (citrus index --follow çalışıyor mu?)"}
+      </span>
+      {state.hash && <span className="ml-2 font-mono text-stone-400">{shortHash(state.hash)}</span>}
+    </div>
+  );
+}
+
+/** A button that runs one or more contract writes through the full lifecycle and shows progress. */
+export function TxButton({
+  steps,
+  children,
+  disabled,
+  variant = "primary",
+  onDone,
+}: {
+  /** Built on click; may be async (e.g. store evidence in the API first) and return null to abort. */
+  steps: () => TxStep[] | null | Promise<TxStep[] | null>;
+  children: ReactNode;
+  disabled?: boolean;
+  variant?: "primary" | "secondary";
+  onDone?: () => void;
+}) {
+  const { state, run, busy } = useTx();
+  const [prepError, setPrepError] = useState<string>();
+  const [preparing, setPreparing] = useState(false);
+  return (
+    <div>
+      <button
+        type="button"
+        className={`btn ${variant === "primary" ? "btn-primary" : "btn-secondary"}`}
+        disabled={disabled || busy || preparing}
+        onClick={async () => {
+          setPrepError(undefined);
+          setPreparing(true);
+          let list: TxStep[] | null;
+          try {
+            list = await steps();
+          } catch (e) {
+            setPrepError(e instanceof Error ? e.message : String(e));
+            return;
+          } finally {
+            setPreparing(false);
+          }
+          if (list && (await run(list))) onDone?.();
+        }}
+      >
+        {busy || preparing ? "İşleniyor…" : children}
+      </button>
+      {prepError ? <div className="mt-2 text-xs text-red-700">{prepError}</div> : <TxStatus state={state} />}
+    </div>
+  );
+}
