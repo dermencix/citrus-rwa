@@ -2,6 +2,7 @@ import { Route, Routes } from "react-router";
 
 import { Header } from "./components/Header";
 import { Admin } from "./pages/Admin";
+import { Analytics } from "./pages/Analytics";
 import { Auditor } from "./pages/Auditor";
 import { Dashboard } from "./pages/Dashboard";
 import { LotDetail, Lots } from "./pages/Lots";
@@ -24,6 +25,7 @@ export function App() {
           <Route path="market" element={<Market />} />
           <Route path="lots" element={<Lots />} />
           <Route path="lots/:id" element={<LotDetail />} />
+          <Route path="analytics" element={<Analytics />} />
           <Route path="producer" element={<Producer />} />
           <Route path="auditor" element={<Auditor />} />
           <Route path="admin" element={<Admin />} />

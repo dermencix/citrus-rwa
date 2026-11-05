@@ -46,6 +46,9 @@ def index(follow: bool = typer.Option(False, help="Keep polling for new blocks."
     settings = get_settings()
     registry = make_registry(settings)
     if follow:
+        import logging
+
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
         follow_chain(get_engine(), registry, settings)
         return
     run = index_once(get_engine(), registry, settings)
@@ -80,6 +83,77 @@ def verify() -> None:
         typer.echo(f"{len(diffs)} difference(s)")
         raise typer.Exit(1)
     typer.echo("Projections match the chain")
+
+
+@app.command()
+def report(kind: str = typer.Argument("all", help="supply, stock or all")) -> None:
+    """Money supply and stock reports; exit 1 if any consistency check fails."""
+    from citrus.chain.registry import Deployment
+    from citrus.db.session import session_scope
+    from citrus.domain import reports
+    from citrus.domain.units import format_kg, format_sim
+
+    settings = get_settings()
+    hal = Deployment.from_file(settings.deployments_file).addresses.get("HalBuyer", "").lower() or None
+    checks: list[reports.Check] = []
+    with session_scope() as s:
+        if kind in ("supply", "all"):
+            money = reports.money_supply(s, hal)
+            typer.echo("SIM para arzı")
+            for reason, amount in sorted(money.minted_by_reason.items()):
+                typer.echo(f"  mint · {reason:<20} {format_sim(amount):>22}")
+            for group, amount in sorted(money.held_by_group.items()):
+                typer.echo(f"  elde · {group:<20} {format_sim(amount):>22}")
+            checks += money.checks
+        if kind in ("stock", "all"):
+            stock = reports.stock(s)
+            typer.echo("Ürün stoku")
+            for name, grams in vars(stock.total).items():
+                typer.echo(f"  {name:<12} {format_kg(grams):>18}")
+            checks += stock.checks
+    failed = [c for c in checks if not c.ok]
+    for c in checks:
+        typer.echo(f"{'✓' if c.ok else '✗'} {c.name}: {c.detail}")
+    if failed:
+        raise typer.Exit(1)
+
+
+@app.command()
+def simulate(
+    scenario: Path = typer.Option(..., help="Scenario v2 YAML, e.g. ../scenarios/kumluca-100.yaml"),
+    seed: int | None = typer.Option(None, help="Override the scenario seed."),
+    until: int | None = typer.Option(None, help="Stop after this SimClock day (continue in the web app)."),
+) -> None:
+    """Play a scenario on the local chain (deploy with SEED=false first), then index and check reports."""
+    from citrus.db.session import get_engine, session_scope
+    from citrus.domain import reports
+    from citrus.indexer.service import index_once, make_registry
+    from citrus.indexer.verify import verify as verify_db
+    from citrus.simulation.runner import Simulator
+    from citrus.simulation.scenario import load_scenario_v2
+
+    settings = get_settings()
+    spec = load_scenario_v2(scenario)
+    if seed is not None:
+        spec = spec.model_copy(update={"seed": seed})
+    registry = make_registry(settings)
+    engine = get_engine()
+    result = Simulator(registry, engine, spec, log=typer.echo).run(until=until)
+    typer.echo(f"simülasyon #{result.run_id}: gün {result.final_day}, {result.transactions} işlem")
+    typer.echo(f"özet hash: {result.summary_hash}")
+
+    run = index_once(engine, registry, settings)
+    typer.echo(f"index: {run.ingest.inserted} event, {run.projected} projekte edildi")
+    hal = registry.deployment.addresses.get("HalBuyer", "").lower() or None
+    with session_scope(engine) as s:
+        diffs = verify_db(s, registry)
+        checks = [*reports.money_supply(s, hal).checks, *reports.stock(s).checks]
+    for line in diffs:
+        typer.echo(f"verify: {line}")
+    for c in checks:
+        typer.echo(f"{'✓' if c.ok else '✗'} {c.name}: {c.detail}")
+    if diffs or not all(c.ok for c in checks):
+        raise typer.Exit(1)
 
 
 @app.command("sync-abis")

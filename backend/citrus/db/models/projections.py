@@ -154,6 +154,9 @@ class Lot(Base):
     total_supply: Mapped[int] = mapped_column(Grams, default=0)
     approved_grams: Mapped[int] = mapped_column(Grams, default=0)
     claimed_grams: Mapped[int] = mapped_column(Grams, default=0)
+    # Every burn; the Hal-bought part of it is consumption, the rest is waste (expired stock cleared).
+    burned_grams: Mapped[int] = mapped_column(Grams, default=0, server_default="0")
+    consumed_grams: Mapped[int] = mapped_column(Grams, default=0, server_default="0")
 
 
 class LotBalance(Base):
@@ -200,6 +203,39 @@ class Trade(Base):
     fee: Mapped[Decimal] = mapped_column(Uint256)
 
 
+class HalProduct(Base):
+    __tablename__ = "hal_products"
+
+    crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    grade: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    ref_price_per_gram: Mapped[Decimal] = mapped_column(Uint256)
+    daily_limit_grams: Mapped[int] = mapped_column(Grams)
+    slope_bps: Mapped[int] = mapped_column(Integer)
+
+
+class HalDailyFill(Base):
+    __tablename__ = "hal_daily_fills"
+
+    day: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    grade: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    grams: Mapped[int] = mapped_column(Grams, default=0)
+
+
+class HalPurchase(Base):
+    __tablename__ = "hal_purchases"
+
+    block_number: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    log_index: Mapped[int] = mapped_column(Integer, primary_key=True)
+    seller: Mapped[str] = mapped_column(String(42), index=True)
+    lot_id: Mapped[int] = mapped_column(Integer, index=True)
+    crop_id: Mapped[int] = mapped_column(SmallInteger)
+    grade: Mapped[int] = mapped_column(SmallInteger)
+    day: Mapped[int] = mapped_column(Integer)
+    grams: Mapped[int] = mapped_column(Grams)
+    total_price: Mapped[Decimal] = mapped_column(Uint256)
+
+
 PROJECTION_TABLES = [
     RoleAssignment,
     SimClockState,
@@ -218,4 +254,7 @@ PROJECTION_TABLES = [
     Claimable,
     Listing,
     Trade,
+    HalProduct,
+    HalDailyFill,
+    HalPurchase,
 ]

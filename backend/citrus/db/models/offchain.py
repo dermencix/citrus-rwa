@@ -23,6 +23,31 @@ class Scenario(Base):
     start_date: Mapped[date]
 
 
+class Actor(Base):
+    """Named simulation accounts from the scenario (Anvil accounts by index). Drives the web app's
+    local account switcher; carries no permission — roles live on chain."""
+
+    __tablename__ = "actors"
+
+    address: Mapped[str] = mapped_column(String(42), primary_key=True)
+    key: Mapped[str] = mapped_column(String(40), unique=True)
+    label: Mapped[str] = mapped_column(String(60))
+    hint: Mapped[str] = mapped_column(String(80))
+    anvil_index: Mapped[int] = mapped_column(SmallInteger)
+
+
+class PriceObservation(Base):
+    """Reference price series (simulated in M4; later from wholesale market data)."""
+
+    __tablename__ = "price_observations"
+
+    crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    grade: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    day: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    price_per_gram_wei: Mapped[Decimal] = mapped_column(Uint256)
+    source: Mapped[str] = mapped_column(String(40))
+
+
 class Crop(Base):
     __tablename__ = "crops"
 

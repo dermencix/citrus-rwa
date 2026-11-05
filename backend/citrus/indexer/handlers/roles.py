@@ -12,13 +12,15 @@ ROLE_NAMES = [
     "PRODUCER_ROLE",
     "AUDITOR_ROLE",
     "CLOCK_KEEPER_ROLE",
+    "PRICE_SETTER_ROLE",
 ]
 ROLE_BY_HASH = {"0x" + Web3.keccak(text=name).hex().removeprefix("0x"): name for name in ROLE_NAMES}
 ROLE_BY_HASH["0x" + "00" * 32] = "DEFAULT_ADMIN_ROLE"
 
 
 def role_name(role_hash: str) -> str:
-    return ROLE_BY_HASH.get(role_hash, role_hash)
+    # The hash itself is stored in RoleAssignment.role; a missing name must not stop the indexer.
+    return ROLE_BY_HASH.get(role_hash, "UNKNOWN_ROLE")
 
 
 def _granted(s: Session, e: ChainEvent) -> None:

@@ -1,0 +1,187 @@
+/**
+ * The M1 vertical slice played entirely through the UI (design doc §5), then a Hal sale and the
+ * analytics checks. Every role uses the local account switcher; every write goes through the
+ * simulate -> sign -> mined -> indexed lifecycle, so "Tamamlandı" means the read models are fresh.
+ */
+import { type Page, expect, test } from "@playwright/test";
+
+const ADDR = {
+  producer: "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+  ayse: "0x15d34aaf54267db7d7c367839aaf71a00a2c6a65",
+  buyer: "0x976ea74026e726554db657fa54763abd0c3a0aa9",
+};
+
+test.describe.configure({ mode: "serial" });
+
+let page: Page;
+
+test.beforeAll(async ({ browser }) => {
+  page = await browser.newPage();
+});
+
+test.afterAll(async () => {
+  await page.close();
+});
+
+/** Opens `path` as `actor` (dev account switcher) and waits until the account is connected. */
+async function openAs(actor: string, path: string) {
+  await page.goto(path);
+  const switcher = page.getByLabel("Hesap");
+  await expect(switcher).toBeEnabled();
+  if ((await switcher.inputValue()) !== `dev-${actor}`) await switcher.selectOption(`dev-${actor}`);
+  await expect(switcher).toHaveValue(`dev-${actor}`);
+}
+
+/** Waits for the last transaction on the page to be mined and indexed. */
+async function expectDone(scope = page.locator("main")) {
+  await expect(scope.getByRole("status").filter({ hasText: "Tamamlandı" }).last()).toBeVisible();
+}
+
+async function api<T>(path: string): Promise<T> {
+  const response = await page.request.get(`/api${path}`);
+  expect(response.ok()).toBe(true);
+  return (await response.json()) as T;
+}
+
+test("producer lists TREE-0001 for 1,200 SIM", async () => {
+  await openAs("producer", "/trees/1");
+  await page.getByPlaceholder("1200").fill("1200");
+  await page.getByRole("button", { name: "Satışa çıkar" }).click();
+  await expect(page.getByText("İlan #1 · 1.200 SIM")).toBeVisible();
+});
+
+test("Ayşe buys the tree (approve SIM + buy)", async () => {
+  await openAs("ayse", "/trees/1");
+  await page.getByRole("button", { name: "Satın al" }).click();
+  await expect(page.getByRole("button", { name: "Satışa çıkar" })).toBeVisible(); // she owns it now
+  const tree = await api<{ owner: string }>("/trees/1");
+  expect(tree.owner).toBe(ADDR.ayse);
+});
+
+test("admin opens the season and takes the snapshot", async () => {
+  await openAs("admin", "/admin");
+  await page.getByRole("button", { name: "Sezonu aç" }).click();
+  await page.getByRole("button", { name: "Snapshot'ı başlat" }).click();
+  await page.getByRole("button", { name: "Sahipleri kaydet ve tamamla" }).click();
+  await expect(page.getByRole("button", { name: "Hasadı başlat" })).toBeVisible();
+});
+
+test("Ayşe, the season beneficiary, picks day 100", async () => {
+  await openAs("ayse", "/seasons/1");
+  await page.getByTitle("Gün 100").click();
+  await page.getByRole("button", { name: "Hasat gününü kaydet" }).click();
+  await expectDone();
+  await expect(page.getByRole("cell", { name: /Gün 100/ })).toBeVisible();
+});
+
+test("admin moves the clock past the plan deadline, starts harvest, then to day 100", async () => {
+  await openAs("admin", "/admin");
+  const day = page.getByLabel("Hedef gün");
+  await day.fill("81");
+  await page.getByRole("button", { name: "Bu güne git" }).click();
+  await expect(page.getByTitle("Simülasyon günü")).toContainText("81");
+  await page.getByRole("button", { name: "Hasadı başlat" }).click();
+  await expect(page.getByRole("button", { name: "Sezonu kapat" })).toBeVisible();
+  await day.fill("100");
+  await page.getByRole("button", { name: "Bu güne git" }).click();
+  await expect(page.getByTitle("Simülasyon günü")).toContainText("100");
+});
+
+test("producer signs in (SIWE) and reports 73.47 kg with evidence", async () => {
+  await openAs("producer", "/producer");
+  await page.getByRole("button", { name: "Giriş yap (SIWE)" }).click();
+  await expect(page.getByRole("button", { name: /Oturum açık/ })).toBeVisible();
+  await page.getByPlaceholder("73,47").fill("73,47");
+  await page.getByPlaceholder("K-2026-001").fill("K-E2E-001");
+  await page.getByRole("button", { name: "Raporu gönder" }).click();
+  await expect(page.getByText("Bu sezonda raporlanacak ağaç kalmadı.")).toBeVisible();
+});
+
+test("a different auditor approves the report", async () => {
+  await openAs("auditor", "/auditor");
+  await expect(page.getByText("K-E2E-001")).toBeVisible(); // the off-chain evidence behind the hash
+  await page.getByRole("button", { name: "Onayla" }).click();
+  await expect(page.getByText("Bekleyen rapor yok.")).toBeVisible();
+});
+
+test("admin finalizes the season", async () => {
+  await openAs("admin", "/admin");
+  await page.getByRole("button", { name: "Sezonu kapat" }).click();
+  await expect(page.getByText("Bütün sezonlar kapandı.")).toBeVisible();
+});
+
+test("claim to a contract that rejects ERC-1155 is caught before signing, then Ayşe claims", async () => {
+  const config = await api<{ contracts: Record<string, string> }>("/config");
+  await openAs("ayse", "/");
+  const recipient = page.getByLabel("Alıcı adres");
+  await recipient.fill(config.contracts.CitrusMarketplace ?? "");
+  await page.getByRole("button", { name: "51,429 kg talep et" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Alıcı adres ürün tokenı kabul etmiyor" }),
+  ).toBeVisible();
+  await recipient.fill("");
+  await page.getByRole("button", { name: "51,429 kg talep et" }).click();
+  // The claim card (and its status line) unmounts once indexed; the lot shows up in "Ürünlerim".
+  await expect(page.getByRole("button", { name: /talep et$/ })).toHaveCount(0);
+  await expect(page.locator("details summary").filter({ hasText: "Parti #1" })).toBeVisible();
+});
+
+test("Ayşe lists 30 kg at 25 SIM/kg", async () => {
+  await openAs("ayse", "/");
+  // Click the status badge: the summary also holds a link to the lot page.
+  await page.locator("details summary").first().getByText("Geçerli").click();
+  await page.getByLabel("Miktar (kg)").fill("30");
+  await page.getByLabel("Fiyat (SIM/kg)").fill("25");
+  await page.getByRole("button", { name: "Satışa çıkar" }).click();
+  await expect(page.getByRole("heading", { name: "Aktif ilanlarım" })).toBeVisible();
+});
+
+test("the buyer takes all 30 kg; seller gets 742.5 SIM, treasury 1%", async () => {
+  await openAs("buyer", "/market");
+  await page.getByRole("button", { name: "Satın al" }).click();
+  // The filled listing disappears with its status line; the trade row appears once indexed.
+  // exact: the buy cell also says "Toplam: 750 SIM" before the purchase.
+  await expect(page.getByRole("cell", { name: "750 SIM", exact: true })).toBeVisible();
+  const buyer = await api<{ lots: { balance: number }[] }>(`/accounts/${ADDR.buyer}/portfolio`);
+  expect(buyer.lots[0]?.balance).toBe(30_000);
+});
+
+test("admin configures the Hal and funds its budget", async () => {
+  await openAs("admin", "/admin");
+  const hal = page.locator("section", { has: page.getByRole("heading", { name: "Hal ayarları" }) });
+  await hal.getByRole("button", { name: "Kaydet" }).click();
+  await expectDone(hal);
+  const mint = page.locator("section", { has: page.getByRole("heading", { name: "SIM mint" }) });
+  await mint.getByRole("combobox").selectOption({ label: "Hal bütçesi" });
+  await mint.getByPlaceholder("1000").fill("5000");
+  await mint.getByPlaceholder("senaryo dağıtımı").fill("hal budget");
+  await mint.getByRole("button", { name: "Mint et" }).click();
+  await expectDone(mint);
+});
+
+test("producer claims its share and sells 10 kg to the Hal", async () => {
+  await openAs("producer", "/");
+  await page.getByRole("button", { name: "22,041 kg talep et" }).click();
+  await expect(page.getByText("Parti #1 · 22,041 kg")).toBeVisible();
+  // Click the status badge: the summary also holds a link to the lot page.
+  await page.locator("details summary").first().getByText("Geçerli").click();
+  await page.getByLabel("Hal'e satılacak kg").fill("10");
+  await expect(page.getByText(/Hal teklifi: 245 SIM/)).toBeVisible();
+  await page.getByRole("button", { name: "Hal'e sat" }).click();
+  await expect(page.getByText("Parti #1 · 12,041 kg")).toBeVisible();
+});
+
+test("analytics: money and stock reports are consistent", async () => {
+  await page.goto("/analytics");
+  await expect(page.getByText(/^Tutarlı:/)).toHaveCount(3);
+  await expect(page.getByText(/^Tutarsız:/)).toHaveCount(0);
+  const stock = await api<{ total: Record<string, number> }>("/analytics/stock");
+  expect(stock.total).toMatchObject({
+    approved: 73_470,
+    claimed: 73_470,
+    consumed: 10_000,
+    circulating: 63_470,
+  });
+  const ayse = await api<{ lots: { balance: number }[] }>(`/accounts/${ADDR.ayse}/portfolio`);
+  expect(ayse.lots[0]?.balance).toBe(21_429);
+});

@@ -1,8 +1,12 @@
-import { Link, useParams } from "react-router";
+import { useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
 import { useConnection } from "wagmi";
 
 import { BuyListing, ListForSale } from "../components/actions";
+import { Legend, seriesColor } from "../components/charts";
 import { Address, Badge, Card, Empty, QueryView, Row, Sim, TableScroll } from "../components/ui";
+import type { S } from "../lib/api";
+import { devAccountByKey } from "../lib/connectors";
 import { useFarmOperations, useListings, useTree, useTrees } from "../lib/queries";
 import { formatSim } from "../lib/units";
 import { useSimCalendar } from "../lib/time";
@@ -16,6 +20,60 @@ const OPERATION_LABELS: Record<string, string> = {
   other: "Diğer",
 };
 
+// Ownership, not crop, drives color: a grid puts every tile next to every other, and only the first
+// three palette slots stay distinguishable in that case (dataviz all-pairs cap). Crop is a filter.
+const OWNER_GROUPS = [
+  { key: "mine", label: "Sizin" },
+  { key: "producer", label: "Üreticide" },
+  { key: "others", label: "Diğer sahipler" },
+] as const;
+
+function OrchardGrid({ trees, address }: { trees: S["TreeOut"][]; address?: string }) {
+  const navigate = useNavigate();
+  const [crop, setCrop] = useState<number>(0);
+  const producer = devAccountByKey("producer")?.address.toLowerCase();
+  const crops = [
+    ...new Map(trees.flatMap((t) => (t.crop ? [[t.crop.crop_id, t.crop] as const] : []))).values(),
+  ];
+  const shown = trees.filter((t) => crop === 0 || t.crop?.crop_id === crop);
+  const groupOf = (owner: string | null) =>
+    owner && address && owner === address.toLowerCase() ? 0 : owner === producer ? 1 : 2;
+  const counts = OWNER_GROUPS.map((_, i) => shown.filter((t) => groupOf(t.owner) === i).length);
+  return (
+    <Card
+      title="Bahçe"
+      actions={
+        <select className="input w-auto" value={crop} onChange={(e) => setCrop(Number(e.target.value))}>
+          <option value={0}>Bütün ürünler ({trees.length})</option>
+          {crops.map((c) => (
+            <option key={c.crop_id} value={c.crop_id}>
+              {c.name} · {c.variety}
+            </option>
+          ))}
+        </select>
+      }
+    >
+      <Legend
+        items={OWNER_GROUPS.map((g, i) => ({ label: `${g.label} (${counts[i]})`, color: seriesColor(i) }))}
+      />
+      <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(2.25rem,1fr))] gap-1">
+        {shown.map((t) => (
+          <button
+            key={t.tree_id}
+            type="button"
+            onClick={() => navigate(`/trees/${t.tree_id}`)}
+            title={`${t.label} · ${t.crop ? `${t.crop.name} ${t.crop.variety}` : ""} · ${OWNER_GROUPS[groupOf(t.owner)]?.label}`}
+            className="aspect-square rounded-md text-[10px] font-medium text-white tabular-nums ring-brand-500 hover:ring-2"
+            style={{ background: seriesColor(groupOf(t.owner)) }}
+          >
+            {t.tree_id}
+          </button>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 export function Trees() {
   const trees = useTrees();
   const listings = useListings(true);
@@ -23,6 +81,7 @@ export function Trees() {
   return (
     <>
       <h1>Ağaçlar</h1>
+      {trees.data && trees.data.length > 0 && <OrchardGrid trees={trees.data} address={address} />}
       <Card>
         <QueryView query={trees}>
           {(rows) =>

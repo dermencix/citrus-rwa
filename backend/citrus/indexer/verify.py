@@ -9,6 +9,8 @@ from web3 import Web3
 from citrus.chain.registry import Registry
 from citrus.db.models import (
     Claimable,
+    HalDailyFill,
+    HalProduct,
     HarvestReport,
     Listing,
     Lot,
@@ -136,5 +138,17 @@ def verify(s: Session, registry: Registry) -> list[str]:
             ),
             (seller.lower(), ASSET_TYPES[asset_type], token_id, remaining, price, active),
         )
+
+    hal = registry.contract("HalBuyer")
+    for product in s.scalars(select(HalProduct)):
+        ref, limit, slope = hal.functions.product(product.crop_id, product.grade).call()
+        check(
+            f"hal product {product.crop_id}/{product.grade}",
+            (int(product.ref_price_per_gram), product.daily_limit_grams, product.slope_bps),
+            (ref, limit, slope),
+        )
+    for fill in s.scalars(select(HalDailyFill)):
+        chain = hal.functions.boughtOn(fill.day, fill.crop_id, fill.grade).call()
+        check(f"hal day {fill.day} {fill.crop_id}/{fill.grade}", fill.grams, chain)
 
     return diffs

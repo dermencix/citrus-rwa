@@ -2532,6 +2532,400 @@ export const citrusTreeNftAbi = [
 ] as const;
 
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// HalBuyer
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+export const halBuyerAbi = [
+  {
+    type: "constructor",
+    inputs: [
+      { name: "admin", internalType: "address", type: "address" },
+      { name: "sim_", internalType: "contract IERC20", type: "address" },
+      {
+        name: "harvest_",
+        internalType: "contract CitrusHarvestToken",
+        type: "address",
+      },
+      { name: "clock_", internalType: "contract ISimClock", type: "address" },
+    ],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    inputs: [],
+    name: "BPS_DENOMINATOR",
+    outputs: [{ name: "", internalType: "uint16", type: "uint16" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [],
+    name: "DEFAULT_ADMIN_ROLE",
+    outputs: [{ name: "", internalType: "bytes32", type: "bytes32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [],
+    name: "PRICE_SETTER_ROLE",
+    outputs: [{ name: "", internalType: "bytes32", type: "bytes32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "day", internalType: "uint32", type: "uint32" },
+      { name: "cropId", internalType: "uint16", type: "uint16" },
+      { name: "grade", internalType: "uint8", type: "uint8" },
+    ],
+    name: "boughtOn",
+    outputs: [{ name: "grams", internalType: "uint64", type: "uint64" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [],
+    name: "budget",
+    outputs: [{ name: "", internalType: "uint256", type: "uint256" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [],
+    name: "clock",
+    outputs: [{ name: "", internalType: "contract ISimClock", type: "address" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "cropId", internalType: "uint16", type: "uint16" },
+      { name: "grade", internalType: "uint8", type: "uint8" },
+      { name: "refPricePerGram", internalType: "uint256", type: "uint256" },
+      { name: "dailyLimitGrams", internalType: "uint64", type: "uint64" },
+      { name: "slopeBps", internalType: "uint16", type: "uint16" },
+    ],
+    name: "configureProduct",
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    inputs: [{ name: "role", internalType: "bytes32", type: "bytes32" }],
+    name: "getRoleAdmin",
+    outputs: [{ name: "", internalType: "bytes32", type: "bytes32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "role", internalType: "bytes32", type: "bytes32" },
+      { name: "account", internalType: "address", type: "address" },
+    ],
+    name: "grantRole",
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    inputs: [],
+    name: "harvest",
+    outputs: [
+      {
+        name: "",
+        internalType: "contract CitrusHarvestToken",
+        type: "address",
+      },
+    ],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "role", internalType: "bytes32", type: "bytes32" },
+      { name: "account", internalType: "address", type: "address" },
+    ],
+    name: "hasRole",
+    outputs: [{ name: "", internalType: "bool", type: "bool" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "cropId", internalType: "uint16", type: "uint16" },
+      { name: "grade", internalType: "uint8", type: "uint8" },
+    ],
+    name: "product",
+    outputs: [
+      {
+        name: "",
+        internalType: "struct HalBuyer.Product",
+        type: "tuple",
+        components: [
+          { name: "refPricePerGram", internalType: "uint256", type: "uint256" },
+          { name: "dailyLimitGrams", internalType: "uint64", type: "uint64" },
+          { name: "slopeBps", internalType: "uint16", type: "uint16" },
+        ],
+      },
+    ],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "lotId", internalType: "uint256", type: "uint256" },
+      { name: "grams", internalType: "uint256", type: "uint256" },
+    ],
+    name: "quote",
+    outputs: [{ name: "totalPrice", internalType: "uint256", type: "uint256" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "cropId", internalType: "uint16", type: "uint16" },
+      { name: "grade", internalType: "uint8", type: "uint8" },
+    ],
+    name: "remainingToday",
+    outputs: [{ name: "", internalType: "uint256", type: "uint256" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "role", internalType: "bytes32", type: "bytes32" },
+      { name: "callerConfirmation", internalType: "address", type: "address" },
+    ],
+    name: "renounceRole",
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "role", internalType: "bytes32", type: "bytes32" },
+      { name: "account", internalType: "address", type: "address" },
+    ],
+    name: "revokeRole",
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "lotId", internalType: "uint256", type: "uint256" },
+      { name: "grams", internalType: "uint256", type: "uint256" },
+      { name: "minPricePerGram", internalType: "uint256", type: "uint256" },
+    ],
+    name: "sellToHal",
+    outputs: [{ name: "totalPrice", internalType: "uint256", type: "uint256" }],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    inputs: [],
+    name: "sim",
+    outputs: [{ name: "", internalType: "contract IERC20", type: "address" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [{ name: "interfaceId", internalType: "bytes4", type: "bytes4" }],
+    name: "supportsInterface",
+    outputs: [{ name: "", internalType: "bool", type: "bool" }],
+    stateMutability: "view",
+  },
+  {
+    type: "event",
+    anonymous: false,
+    inputs: [
+      {
+        name: "seller",
+        internalType: "address",
+        type: "address",
+        indexed: true,
+      },
+      {
+        name: "lotId",
+        internalType: "uint256",
+        type: "uint256",
+        indexed: true,
+      },
+      {
+        name: "cropId",
+        internalType: "uint16",
+        type: "uint16",
+        indexed: false,
+      },
+      { name: "grade", internalType: "uint8", type: "uint8", indexed: false },
+      { name: "day", internalType: "uint32", type: "uint32", indexed: false },
+      {
+        name: "grams",
+        internalType: "uint256",
+        type: "uint256",
+        indexed: false,
+      },
+      {
+        name: "totalPrice",
+        internalType: "uint256",
+        type: "uint256",
+        indexed: false,
+      },
+    ],
+    name: "HalPurchase",
+  },
+  {
+    type: "event",
+    anonymous: false,
+    inputs: [
+      { name: "cropId", internalType: "uint16", type: "uint16", indexed: true },
+      { name: "grade", internalType: "uint8", type: "uint8", indexed: true },
+      {
+        name: "refPricePerGram",
+        internalType: "uint256",
+        type: "uint256",
+        indexed: false,
+      },
+      {
+        name: "dailyLimitGrams",
+        internalType: "uint64",
+        type: "uint64",
+        indexed: false,
+      },
+      {
+        name: "slopeBps",
+        internalType: "uint16",
+        type: "uint16",
+        indexed: false,
+      },
+    ],
+    name: "ProductConfigured",
+  },
+  {
+    type: "event",
+    anonymous: false,
+    inputs: [
+      { name: "role", internalType: "bytes32", type: "bytes32", indexed: true },
+      {
+        name: "previousAdminRole",
+        internalType: "bytes32",
+        type: "bytes32",
+        indexed: true,
+      },
+      {
+        name: "newAdminRole",
+        internalType: "bytes32",
+        type: "bytes32",
+        indexed: true,
+      },
+    ],
+    name: "RoleAdminChanged",
+  },
+  {
+    type: "event",
+    anonymous: false,
+    inputs: [
+      { name: "role", internalType: "bytes32", type: "bytes32", indexed: true },
+      {
+        name: "account",
+        internalType: "address",
+        type: "address",
+        indexed: true,
+      },
+      {
+        name: "sender",
+        internalType: "address",
+        type: "address",
+        indexed: true,
+      },
+    ],
+    name: "RoleGranted",
+  },
+  {
+    type: "event",
+    anonymous: false,
+    inputs: [
+      { name: "role", internalType: "bytes32", type: "bytes32", indexed: true },
+      {
+        name: "account",
+        internalType: "address",
+        type: "address",
+        indexed: true,
+      },
+      {
+        name: "sender",
+        internalType: "address",
+        type: "address",
+        indexed: true,
+      },
+    ],
+    name: "RoleRevoked",
+  },
+  { type: "error", inputs: [], name: "AccessControlBadConfirmation" },
+  {
+    type: "error",
+    inputs: [
+      { name: "account", internalType: "address", type: "address" },
+      { name: "neededRole", internalType: "bytes32", type: "bytes32" },
+    ],
+    name: "AccessControlUnauthorizedAccount",
+  },
+  {
+    type: "error",
+    inputs: [
+      { name: "totalPrice", internalType: "uint256", type: "uint256" },
+      { name: "budget", internalType: "uint256", type: "uint256" },
+    ],
+    name: "BudgetExceeded",
+  },
+  {
+    type: "error",
+    inputs: [
+      { name: "requested", internalType: "uint256", type: "uint256" },
+      { name: "remaining", internalType: "uint256", type: "uint256" },
+    ],
+    name: "DailyLimitExceeded",
+  },
+  { type: "error", inputs: [], name: "InvalidProduct" },
+  {
+    type: "error",
+    inputs: [{ name: "lotId", internalType: "uint256", type: "uint256" }],
+    name: "LotNotActive",
+  },
+  {
+    type: "error",
+    inputs: [
+      { name: "totalPrice", internalType: "uint256", type: "uint256" },
+      { name: "minTotal", internalType: "uint256", type: "uint256" },
+    ],
+    name: "PriceBelowMin",
+  },
+  {
+    type: "error",
+    inputs: [
+      { name: "cropId", internalType: "uint16", type: "uint16" },
+      { name: "grade", internalType: "uint8", type: "uint8" },
+    ],
+    name: "ProductNotConfigured",
+  },
+  { type: "error", inputs: [], name: "ReentrancyGuardReentrantCall" },
+  {
+    type: "error",
+    inputs: [
+      { name: "bits", internalType: "uint8", type: "uint8" },
+      { name: "value", internalType: "uint256", type: "uint256" },
+    ],
+    name: "SafeCastOverflowedUintDowncast",
+  },
+  {
+    type: "error",
+    inputs: [{ name: "token", internalType: "address", type: "address" }],
+    name: "SafeERC20FailedOperation",
+  },
+  { type: "error", inputs: [], name: "ZeroAmount" },
+] as const;
+
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // MockSIM
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 

@@ -12,10 +12,10 @@ Citrus, eğitim amaçlı bir tarımsal dijital ikiz + blockchain + emtia piyasas
 
 | Klasör | İçerik | Durum |
 |---|---|---|
-| `contracts/` | Foundry projesi (Solidity) | M1 ✅ |
-| `backend/` | FastAPI + indexer + simülasyon (tek Python projesi, uv) | M2 ✅ |
-| `scenarios/` | Senaryo YAML dosyaları (bahçe, ağaçlar, ürün kodları) | — |
-| `web/` | React + Vite arayüz | M3 ✅ |
+| `contracts/` | Foundry projesi (Solidity) | M1 ✅ · `HalBuyer` M4 ✅ |
+| `backend/` | FastAPI + indexer + simülasyon (tek Python projesi, uv) | M2 ✅ · simülasyon ve raporlar M4 ✅ |
+| `scenarios/` | Senaryo YAML dosyaları: `kumluca-2026` (M1 akışı, tek ağaç), `kumluca-100` (M4 simülasyonu) | — |
+| `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ |
 | `scripts/` | Geliştirme ortamı script'leri | — |
 | `docs/` | Tasarım dokümanı, ADR'ler | — |
 
@@ -33,7 +33,15 @@ cd backend && uv run citrus api
 cd web && npm run dev            # http://localhost:5173
 ```
 
-`-Play` verilmezse zincir yalnızca deploy edilmiş haliyle (TREE-0001 üreticide) başlar ve akış arayüzden oynanır. Script'i istediğin zaman tekrar çalıştırabilirsin; çalışan indexer yeni zinciri reorg olarak algılayıp kendini sıfırlar.
+`-Play` verilmezse zincir yalnızca deploy edilmiş haliyle (TREE-0001 üreticide) başlar ve akış arayüzden oynanır.
+
+```powershell
+.scriptsdev-reset.ps1 -Scenario kumluca-100            # boş deploy + citrus simulate (100 ağaç, 7 sezon; birkaç dakika)
+.scriptsdev-reset.ps1 -Scenario kumluca-100 -Until 120 # simülasyonu 120. günde bırak, arayüzden devam et
+.scriptsdev-reset.ps1 -Stop                             # arka plandaki Anvil'i durdur
+```
+
+Anvil terminalden bağımsız bir süreç olarak 20 hesapla başlar. Script'i istediğin zaman tekrar çalıştırabilirsin; çalışan indexer yeni zinciri reorg olarak algılayıp kendini sıfırlar.
 
 ## Kontratlar (`contracts/`)
 
@@ -81,6 +89,9 @@ uv run citrus index [--follow]       # zincir event'lerini al ve projekte et
 uv run citrus verify                 # projeksiyonları zincirle karşılaştır (fark varsa exit 1)
 uv run citrus index-rebuild          # projeksiyonları ham event'lerden yeniden üret
 uv run citrus sync-abis              # forge build sonrası ABI'leri kopyala
+uv run citrus simulate --scenario ../scenarios/kumluca-100.yaml [--seed N] [--until GÜN]  # boş yerel zincirde
+uv run citrus report [supply|stock|all]   # para arzı / stok raporu (tutarsızlıkta exit 1)
+uv run citrus openapi                # OpenAPI şemasını yazdır (web `npm run gen` kullanır)
 uv run citrus api                    # http://127.0.0.1:8000/docs
 uv run pytest                        # unit + api + integration (anvil 8546'da kendi zincirini kurar)
 uv run ruff check && uv run ruff format --check && uv run pyright
@@ -94,7 +105,9 @@ Ayarlar `CITRUS_` önekli ortam değişkenleriyle veya `backend/.env` ile deği�
 - Handler'lar yalnızca event'i ve projeksiyon tablolarını okur, zinciri asla okumaz (rebuild deterministik kalmalı).
 - Kontrata yeni bir event eklenirse handler'ı ve `verify` kapsamı da eklenir; ardından `citrus sync-abis` çalıştırılır.
 - Şema değişikliği = yeni Alembic migration (`uv run alembic revision --autogenerate -m "..."`).
-- Backend özel anahtar tutmaz ve işlem göndermez; yetki zincirdeki rollerden (`role_assignments`) okunur.
+- Backend özel anahtar tutmaz ve API işlem göndermez; yetki zincirdeki rollerden (`role_assignments`) okunur.
+- Tek istisna `citrus simulate`: yerel bir aktör aracıdır, Anvil'in kilidi açık hesaplarından `eth_sendTransaction` ile işlem gönderir (anahtar yok). Yalnızca chain 31337'de ve boş (senaryo modunda deploy edilmiş) zincirde çalışır. Rastgelelik senaryo seed'i + NumPy PCG64; aynı seed aynı özet hash'ini vermelidir. Kararlar: [ADR-0002](docs/adr/0002-m4-simulasyon-kararlari.md).
+- API okumaları istek başına tek snapshot görür (`REPEATABLE READ`); birden çok SELECT yapan uçlar indexer commit'inin ortasına düşmez.
 - API'de SIM-wei değerleri decimal **string**, gramlar `int`, adresler küçük harfli hex.
 
 ### Bitti tanımı
@@ -110,9 +123,10 @@ npm install
 npm run dev                # /api → 127.0.0.1:8000 proxy
 npm run gen                # kontrat ABI'leri (wagmi cli, contracts/out) + API tipleri (citrus openapi → openapi-typescript)
 npm run typecheck && npm run lint && npm run format:check && npm test
+npm run e2e                # Playwright: kendi Anvil (8550), citrus_e2e DB, API (8001) ve Vite (5174) yığınını kurar
 ```
 
-TypeScript 5.9'da sabit: typescript-eslint `<6.1`, openapi-typescript `^5` istiyor.
+TypeScript 5.9'da sabit: typescript-eslint `<6.1`, openapi-typescript `^5` istiyor. `@playwright/test` 1.64.1'de sabit (1.65.0'ın `playwright-core` paketi npm'de yok); ilk kurulumda `npx playwright install chromium`. E2E Docker'daki Postgres'i ve Foundry'yi (`~/.foundry/bin`) kullanır; geliştirme yığınına (8545/8000/5173) dokunmaz.
 
 ### Kurallar
 
@@ -122,12 +136,12 @@ TypeScript 5.9'da sabit: typescript-eslint `<6.1`, openapi-typescript `^5` istiy
 - Her yazma işlemi `txStep` + `TxButton` / `useTx` üzerinden gider: simülasyon → imza → gönderildi → onaylandı → indexlendi. Yeni bir custom error eklenirse `lib/errors.ts`'e Türkçe mesajı eklenir (`errors.test.ts` eksik mesajı yakalar).
 - Miktarlar `bigint` gram / wei; dönüşümler yalnızca `lib/units.ts`'te. Ondalıklı sayı yok.
 - Okuma sorgularının anahtarı `["api", …]` ile başlar; işlem sonrası hepsi yenilenir.
-- Geliştirici hesap seçici (`lib/connectors.ts`) yalnızca chain 31337'de görünür ve Anvil'in kilidi açık hesaplarını RPC üzerinden kullanır; tarayıcıda özel anahtar yoktur.
+- Geliştirici hesap seçici (`lib/connectors.ts`) yalnızca chain 31337'de görünür; hesap listesi `/config`'teki senaryo aktörlerinden gelir ve Anvil'in kilidi açık hesaplarını RPC üzerinden kullanır; tarayıcıda özel anahtar yoktur.
 - Rol menüleri yalnızca kolaylıktır (`lib/roles.ts` zincirden okur); yetkiyi kontrat ve API uygular.
 
 ### Bitti tanımı
 
-`npm run typecheck`, `npm run lint`, `npm run format:check` temiz; `npm test` yeşil; değişen akış tarayıcıda denenmiş.
+`npm run typecheck`, `npm run lint`, `npm run format:check` temiz; `npm test` ve `npm run e2e` yeşil; değişen akış tarayıcıda denenmiş.
 
 ## Güvenlik
 

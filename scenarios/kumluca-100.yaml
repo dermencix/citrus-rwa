@@ -1,0 +1,176 @@
+# M4 senaryosu: 100 ağaç, 6 ürün, çok sezon (tasarım dokümanı §2, ADR-0002).
+# Değerler sentetiktir; gerçek bölge ortalaması değildir.
+#
+# Birimler:
+# - Gün indeksleri SimClock günüdür. `harvest_window` ve `plan_deadline_offset` pazarlama yılının
+#   başına (o yılın 1 Eylül'ü) göredir; 2026/27 için doğrudan SimClock günüdür (gün 0 = 1 Eylül 2026).
+#   2026/27 referansı: Eki 1 = 30, Kas 1 = 61, Ara 1 = 91, Oca 1 = 122, Şub 1 = 153, Mar 1 = 181,
+#   Nis 1 = 212, May 1 = 242, Haz 1 = 273, Tem 1 = 303.
+# - `*_sim` alanları tam SIM (zincire 10^18 ile çarpılarak yazılır); `*_bps` alanları 10.000 tabanlıdır.
+# - Olasılık, genlik ve oynaklık gibi model parametreleri ondalıklıdır; çıktılar (gram, wei) her zaman tamsayıdır.
+name: kumluca-100
+seed: 42
+start_date: 2026-09-01 # SimClock day 0
+
+crops:
+  - id: 1
+    code: WASHINGTON
+    name: Portakal
+    variety: Washington
+    tree_count: 40
+    expected_yield_kg: 80 # olgun ağaç (8-25 yaş) beklenen verimi
+    planting_year_range: [2004, 2018]
+    list_price_sim: 1200 # ağaç NFT liste fiyatı (üretici belirler)
+    harvest_window: [61, 152] # Kasım – Ocak
+    plan_deadline_offset: 14
+    daily_capacity: 3 # günde hasat edilebilecek ağaç
+    shelf_life_days: 30
+    storage_class: 1 # 1 = soğuk depo, 2 = ortam
+    alternate_bearing: false
+    reference_price: { base_sim_per_kg: 25, seasonal_amplitude: 0.15, daily_volatility: 0.02 }
+
+  - id: 2
+    code: VALENCIA
+    name: Portakal
+    variety: Valencia
+    tree_count: 20
+    expected_yield_kg: 90
+    planting_year_range: [2006, 2020]
+    list_price_sim: 1300
+    harvest_window: [181, 302] # Mart – Haziran
+    plan_deadline_offset: 30
+    daily_capacity: 2
+    shelf_life_days: 30
+    storage_class: 1
+    alternate_bearing: false
+    reference_price: { base_sim_per_kg: 22, seasonal_amplitude: 0.12, daily_volatility: 0.02 }
+
+  - id: 3
+    code: BLOOD_ORANGE
+    name: Kan portakalı
+    variety: Moro
+    tree_count: 10
+    expected_yield_kg: 65
+    planting_year_range: [2010, 2021]
+    list_price_sim: 1000
+    harvest_window: [122, 211] # Ocak – Mart
+    plan_deadline_offset: 21
+    daily_capacity: 2
+    shelf_life_days: 25
+    storage_class: 1
+    alternate_bearing: false
+    reference_price: { base_sim_per_kg: 30, seasonal_amplitude: 0.15, daily_volatility: 0.025 }
+
+  - id: 4
+    code: LEMON
+    name: Limon
+    variety: Interdonato
+    tree_count: 10
+    expected_yield_kg: 75
+    planting_year_range: [2008, 2020]
+    list_price_sim: 1100
+    harvest_window: [30, 211] # Ekim – Mart
+    plan_deadline_offset: 14
+    daily_capacity: 1
+    shelf_life_days: 45
+    storage_class: 1
+    alternate_bearing: false
+    reference_price: { base_sim_per_kg: 18, seasonal_amplitude: 0.2, daily_volatility: 0.02 }
+
+  - id: 5
+    code: MANDARIN
+    name: Mandalina
+    variety: Satsuma
+    tree_count: 10
+    expected_yield_kg: 60
+    planting_year_range: [2012, 2022]
+    list_price_sim: 900
+    harvest_window: [30, 180] # Ekim – Şubat
+    plan_deadline_offset: 14
+    daily_capacity: 1
+    shelf_life_days: 20
+    storage_class: 1
+    alternate_bearing: true # periyodisite: bir yıl bol (x1,25), bir yıl az (x0,75)
+    reference_price: { base_sim_per_kg: 20, seasonal_amplitude: 0.15, daily_volatility: 0.03 }
+
+  - id: 6
+    code: POMEGRANATE
+    name: Nar
+    variety: Hicaz
+    tree_count: 10
+    expected_yield_kg: 50
+    planting_year_range: [2014, 2022]
+    list_price_sim: 800
+    # Eylül – Kasım. Pencere 15 Eylül'de açılır: sezonu açma, snapshot ve planlama için ilk iki hafta.
+    harvest_window: [14, 90]
+    plan_deadline_offset: 7
+    daily_capacity: 1
+    shelf_life_days: 60
+    storage_class: 2
+    alternate_bearing: false
+    reference_price: { base_sim_per_kg: 28, seasonal_amplitude: 0.1, daily_volatility: 0.02 }
+
+orchard:
+  id: 1
+  name: Kumluca Bahçesi
+  location_id: 7
+  region: Kumluca, Antalya
+  producer: "0x70997970c51812dc3a010c7d01b50e0d17dc79c8" # Anvil #1
+
+# Anvil'in herkese açık test mnemonic'inden hesaplar (index'e göre). dev-reset.ps1 Anvil'i
+# `--accounts 20` ile başlatır. `sim_genesis_sim` senaryo başlangıç dağıtımıdır (citrus simulate
+# mint eder). Senaryo modu boş zincirle başlar (DeployLocal SEED=false), bu yüzden herkesin
+# başlangıç SIM'i burada tanımlıdır.
+actors:
+  - { index: 0, key: admin, kind: admin, label: Yönetici, hint: "Sezonlar, saat, mint", address: "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266" }
+  - { index: 1, key: producer, kind: producer, label: Üretici, hint: "Bahçe, raporlar", address: "0x70997970c51812dc3a010c7d01b50e0d17dc79c8" }
+  - { index: 2, key: auditor, kind: auditor, label: Denetçi, hint: "Rapor onayı", address: "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc" }
+  - { index: 3, key: treasury, kind: treasury, label: Hazine, hint: "Pazar komisyonu", address: "0x90f79bf6eb2c4f870365e785982e1f101e93b906" }
+  - { index: 4, key: ayse, kind: investor, label: Ayşe, hint: "Yatırımcı", sim_genesis_sim: 10000, address: "0x15d34aaf54267db7d7c367839aaf71a00a2c6a65" }
+  - { index: 5, key: mehmet, kind: investor, label: Mehmet, hint: "Yatırımcı", sim_genesis_sim: 10000, address: "0x9965507d1a55bcc2695c58ba16fb37d819b0a4dc" }
+  - { index: 6, key: buyer, kind: trader, label: Alıcı, hint: "Trader", sim_genesis_sim: 10000, address: "0x976ea74026e726554db657fa54763abd0c3a0aa9" }
+  - { index: 7, key: ali, kind: investor, label: Ali, hint: "Yatırımcı", sim_genesis_sim: 20000, address: "0x14dc79964da2c08b23698b3d3cc7ca32193d9955" }
+  - { index: 8, key: zeynep, kind: investor, label: Zeynep, hint: "Yatırımcı", sim_genesis_sim: 15000, address: "0x23618e81e3f5cdf7f54c3d65f7fbc0abf5b21e8f" }
+  - { index: 9, key: mustafa, kind: investor, label: Mustafa, hint: "Yatırımcı", sim_genesis_sim: 12000, address: "0xa0ee7a142d267c1f36714e4a8f75612f20a79720" }
+  - { index: 10, key: elif, kind: investor, label: Elif, hint: "Yatırımcı", sim_genesis_sim: 18000, address: "0xbcd4042de499d14e55001ccbb24a551f3b954096" }
+  - { index: 11, key: hasan, kind: investor, label: Hasan, hint: "Yatırımcı", sim_genesis_sim: 8000, address: "0x71be63f3384f5fb98995898a86b02fb2426c5788" }
+  - { index: 12, key: fatma, kind: investor, label: Fatma, hint: "Yatırımcı", sim_genesis_sim: 10000, address: "0xfabb0ac9d68b0b445fb7357272ff202c5651694a" }
+  - { index: 13, key: emre, kind: investor, label: Emre, hint: "Yatırımcı", sim_genesis_sim: 5000, address: "0x1cbd3b2770909d4e10f157cabc84c7264073c9ec" }
+  - { index: 14, key: selin, kind: investor, label: Selin, hint: "Yatırımcı", sim_genesis_sim: 14000, address: "0xdf3e18d64bc6a983f673ab319ccae4f1a57c7097" }
+  - { index: 15, key: burak, kind: investor, label: Burak, hint: "Yatırımcı", sim_genesis_sim: 7000, address: "0xcd3b766ccdd6ae721141f452c550ca635964ce71" }
+  - { index: 16, key: deniz, kind: investor, label: Deniz, hint: "Yatırımcı", sim_genesis_sim: 16000, address: "0x2546bcd3c84621e976d8185a91a922ae77ecec30" }
+
+# NPC Hal alıcısı (§4.10, ADR-0002): p = p_ref(ürün) × f_kalite × (1 − k · alınan / limit)
+hal:
+  budget_sim: 100000 # yöneticinin "hal budget" gerekçeli mint'i
+  slope_bps: 4000 # k = 0,4
+  grade_factors_bps: { 1: 10000, 2: 8000, 3: 5500 } # A / B / C
+  daily_limit_multiplier: 1.5 # L ≈ ortalama günlük hasadın 1,5 katı
+
+# Referans fiyat senaryosu: bolluk fiyatı düşürür, kıtlık yükseltir.
+price_scenario: normal
+price_scenarios:
+  normal: 1.0
+  bolluk: 0.8
+  kitlik: 1.3
+
+# Üretici sözleşmesi (§4.6); sezon bazında `agreement` ile değiştirilebilir.
+default_agreement: { kind: harvest_share, beneficiary_share_bps: 7000 }
+
+seasons:
+  - { crop: 1, marketing_year: 2026 }
+  - { crop: 2, marketing_year: 2026 }
+  - { crop: 3, marketing_year: 2026 }
+  - { crop: 4, marketing_year: 2026 }
+  - { crop: 5, marketing_year: 2026 }
+  - { crop: 6, marketing_year: 2026 }
+  - { crop: 1, marketing_year: 2027 }
+
+# Simüle edilen yatırımcı davranışı (olasılıklar).
+behavior:
+  no_plan_probability: 0.2 # gün seçmez → üretici varsayılan günü atar
+  report_rejected_probability: 0.05 # denetçi reddeder, üretici yeniden gönderir
+  no_claim_probability: 0.1 # payını claim etmez (raf ömrü dolunca kaybolur)
+  sell_to_hal_share: 0.6 # claim edilen ürünün Hal'e satılan payı
+  list_on_market_share: 0.3 # pazarda ilana çıkan payı (geri kalanı elde tutulur)
+  listing_markup: 1.1 # ilan fiyatı = o günün referans fiyatı × markup

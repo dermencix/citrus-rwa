@@ -4,32 +4,26 @@ This is M2's definition of done: projections match the chain, re-indexing change
 reorg is rolled back cleanly.
 """
 
-import os
-import shutil
-import socket
-import subprocess
-import time
 from collections.abc import Iterator
-from pathlib import Path
 from typing import Any
 
 import pytest
 from sqlalchemy import Engine, inspect, select
 from web3 import Web3
 
-from citrus.chain.registry import Deployment, Registry, make_web3
-from citrus.config import REPO_ROOT, Settings
+from citrus.chain.registry import Registry
+from citrus.config import Settings
 from citrus.db.models import PROJECTION_TABLES, Lot, LotBalance, Season, SimBalance, TreeSeason
 from citrus.db.session import session_scope
+from citrus.domain import reports
 from citrus.indexer.service import index_once, rebuild
 from citrus.indexer.verify import verify
 from tests.conftest import truncate_all
+from tests.integration.anvil import local_chain
 
 pytestmark = pytest.mark.integration
 
 PORT = 8546
-CONTRACTS_DIR = REPO_ROOT / "contracts"
-DEPLOYMENTS_FILE = "./deployments/test-8546.json"  # relative to contracts/ (forge fs_permissions)
 
 ADMIN = "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
 PRODUCER = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8"
@@ -40,57 +34,12 @@ BUYER = "0x976ea74026e726554db657fa54763abd0c3a0aa9"
 SIM = 10**18
 
 
-def _foundry_bin(name: str) -> str | None:
-    found = shutil.which(name)
-    if found:
-        return found
-    candidate = Path.home() / ".foundry" / "bin" / (name + (".exe" if os.name == "nt" else ""))
-    return str(candidate) if candidate.exists() else None
-
-
-def _wait_for_port(port: int, timeout: float = 15) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        with socket.socket() as sock:
-            if sock.connect_ex(("127.0.0.1", port)) == 0:
-                return
-        time.sleep(0.1)
-    raise TimeoutError(f"anvil did not open port {port}")
-
-
-def _forge_script(forge: str, script: str, rpc_url: str) -> None:
-    env = {**os.environ, "DEPLOYMENTS_FILE": DEPLOYMENTS_FILE}
-    subprocess.run(
-        [forge, "script", script, "--rpc-url", rpc_url, "--broadcast", "--quiet"],
-        cwd=CONTRACTS_DIR,
-        env=env,
-        check=True,
-        capture_output=True,
-    )
-
-
 @pytest.fixture(scope="module")
 def chain(engine: Engine, settings: Settings) -> Iterator[tuple[Registry, Settings]]:
-    anvil, forge = _foundry_bin("anvil"), _foundry_bin("forge")
-    if anvil is None or forge is None:
-        pytest.skip("Foundry (anvil, forge) not found")
-    process = subprocess.Popen([anvil, "--port", str(PORT), "--silent"])
-    try:
-        _wait_for_port(PORT)
-        rpc_url = f"http://127.0.0.1:{PORT}"
-        _forge_script(forge, "script/DeployLocal.s.sol", rpc_url)
-        _forge_script(forge, "script/PlayLifecycle.s.sol", rpc_url)
-
-        test_settings = settings.model_copy(
-            update={"rpc_url": rpc_url, "deployments_file": CONTRACTS_DIR / DEPLOYMENTS_FILE}
-        )
-        registry = Registry(make_web3(rpc_url), Deployment.from_file(test_settings.deployments_file))
+    with local_chain(PORT, settings) as lc:
+        lc.forge_script("script/PlayLifecycle.s.sol")
         truncate_all(engine)
-        yield registry, test_settings
-    finally:
-        process.terminate()
-        process.wait(timeout=10)
-        (CONTRACTS_DIR / DEPLOYMENTS_FILE).unlink(missing_ok=True)
+        yield lc.registry, lc.settings
 
 
 def projection_snapshot(engine: Engine) -> dict[str, list[tuple[Any, ...]]]:
@@ -137,6 +86,34 @@ def test_reindexing_and_rebuild_change_nothing(chain: tuple[Registry, Settings],
 
     rebuild(engine, registry)
     assert projection_snapshot(engine) == before
+
+
+def test_hal_sale_and_waste_keep_reports_consistent(chain: tuple[Registry, Settings], engine: Engine) -> None:
+    registry, settings = chain
+    hal, sim, harvest = (registry.contract(n) for n in ("HalBuyer", "MockSIM", "CitrusHarvestToken"))
+    cs = Web3.to_checksum_address
+    hal.functions.configureProduct(1, 1, 25 * 10**15, 100_000, 4_000).transact({"from": cs(ADMIN)})
+    sim.functions.mint(hal.address, 5_000 * SIM, "hal budget").transact({"from": cs(ADMIN)})
+    harvest.functions.setApprovalForAll(hal.address, True).transact({"from": cs(AYSE)})
+    hal.functions.sellToHal(1, 10_000, 0).transact({"from": cs(AYSE)})
+    # Waste: the buyer throws away 1 kg (a burn that is not a Hal purchase).
+    harvest.functions.burn(cs(BUYER), 1, 1_000).transact({"from": cs(BUYER)})
+
+    index_once(engine, registry, settings)
+    with session_scope(engine) as s:
+        assert verify(s, registry) == []
+        lot = s.get(Lot, 1)
+        assert lot is not None
+        assert (lot.consumed_grams, lot.burned_grams - lot.consumed_grams) == (10_000, 1_000)
+
+        stock = reports.stock(s)
+        assert all(c.ok for c in stock.checks), stock.checks
+        assert (stock.total.consumed, stock.total.wasted, stock.total.circulating) == (10_000, 1_000, 62_470)
+
+        money = reports.money_supply(s, hal.address.lower())
+        assert all(c.ok for c in money.checks), money.checks
+        assert money.minted_by_reason["hal budget"] == 5_000 * SIM
+        assert money.held_by_group["hal"] == 5_000 * SIM - 245 * SIM  # 10 kg at 25 SIM/kg minus slope
 
 
 def test_reorg_is_rolled_back(chain: tuple[Registry, Settings], engine: Engine) -> None:

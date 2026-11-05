@@ -18,6 +18,17 @@ orchards:
     region: Kumluca, Antalya
     producer: "0x70997970c51812dc3a010c7d01b50e0d17dc79c8"
 
+# Named local accounts (Anvil's public test mnemonic, by index). Only labels for the web app's
+# account switcher: permissions come from on-chain roles.
+actors:
+  - { index: 0, key: admin, label: Yönetici, hint: "Sezonlar, saat, mint", address: "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266" }
+  - { index: 1, key: producer, label: Üretici, hint: "Bahçe, raporlar", address: "0x70997970c51812dc3a010c7d01b50e0d17dc79c8" }
+  - { index: 2, key: auditor, label: Denetçi, hint: "Rapor onayı", address: "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc" }
+  - { index: 3, key: treasury, label: Hazine, hint: "Pazar komisyonu", address: "0x90f79bf6eb2c4f870365e785982e1f101e93b906" }
+  - { index: 4, key: ayse, label: Ayşe, hint: "Yatırımcı", address: "0x15d34aaf54267db7d7c367839aaf71a00a2c6a65" }
+  - { index: 5, key: mehmet, label: Mehmet, hint: "Yatırımcı", address: "0x9965507d1a55bcc2695c58ba16fb37d819b0a4dc" }
+  - { index: 6, key: buyer, label: Alıcı, hint: "Trader", address: "0x976ea74026e726554db657fa54763abd0c3a0aa9" }
+
 # M1/M2 vertical slice: a single tree. M4 scales this to 100.
 trees:
   - { id: 1, orchard: 1, crop: 1, planting_year: 2012, expected_yield_kg: 80 }

@@ -21,6 +21,8 @@ def lot_created(s: Session, e: ChainEvent) -> None:
             total_supply=0,
             approved_grams=0,
             claimed_grams=0,
+            burned_grams=0,
+            consumed_grams=0,
         )
     )
 
@@ -38,7 +40,9 @@ def _move(s: Session, sender: str, receiver: str, lot_id: int, grams: int) -> No
     else:
         get_or_create(s, LotBalance, {"balance": 0}, lot_id=lot_id, account=sender).balance -= grams
     if receiver == ZERO_ADDRESS:
-        require_lot(s, lot_id).total_supply -= grams
+        lot = require_lot(s, lot_id)
+        lot.total_supply -= grams
+        lot.burned_grams += grams
     else:
         get_or_create(s, LotBalance, {"balance": 0}, lot_id=lot_id, account=receiver).balance += grams
 

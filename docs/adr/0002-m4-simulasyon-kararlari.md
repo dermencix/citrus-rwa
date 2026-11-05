@@ -1,0 +1,33 @@
+# ADR-0002: M4 simülasyon ve ekonomi kararları
+
+- **Durum:** Kabul edildi
+- **Tarih:** 5 Kasım 2026
+- **Milestone:** M4
+
+## Bağlam
+
+Tasarım dokümanı §19'da M1 ve M4'e bırakılmış açık kararlar vardı. M4'te 100 ağaçlık, çok ürünlü ve çok sezonlu bir senaryo simüle edileceği için bu kararların kesinleşmesi gerekiyor. Sayısal değerler kodda değil, senaryo dosyasında (`scenarios/kumluca-100.yaml`) parametre olarak durur.
+
+## Kararlar
+
+| Konu | Karar |
+|---|---|
+| Komisyon | `feeBps = 100` (%1), hazine adresine. Kontrat parametresi; yönetici değiştirebilir |
+| Parti standardı | Ürün + kalite + bölge + **hasat haftası** + depolama sınıfı. Geçerlilik süresi haftanın son gününden sayılır |
+| Raf ömrü | Ürün başına, senaryo parametresi (`shelf_life_days`) |
+| Süresi dolan partide claim edilmemiş bakiye | **Kaybolur.** Süresi dolmuş partiye mint yapılamaz (mevcut kontrat davranışı). Stok raporunda "talep edilmeden süresi doldu" kalemi olarak görünür |
+| Reddedilen rapor | Onaylanana kadar yeniden gönderilebilir; sayı sınırı yok. Her ret, gerekçe hash'iyle zincirde kalır |
+| Varsayılan hasat günü | Plan son tarihinden sonra üretici, hasat penceresinde kapasitesi olan **ilk günü** atar |
+| SIM başlangıç dağıtımı | Senaryoda kişi başı tanımlanır (yatırımcılar 5.000–20.000 SIM). Üretici sıfırla başlar ve geliri ağaç ve ürün satışından gelir |
+| Ağaç başlangıç fiyatı | Üretici belirler: senaryoda ürün başına liste fiyatı. Model tabanlı değerleme v0.3'e kalır |
+| Hal bütçesi | Hal kontratının SIM bakiyesidir. Yalnızca yöneticinin `"hal budget"` gerekçeli açık mint'iyle artar |
+| Hal fiyatı | `p(x) = p_ref(ürün, kalite) × (1 − k · x / L)`; x o gün alınmış miktar, L günlük limit. Bir satışın tutarı, eğrinin `[b, b+g]` aralığındaki alanıdır (aşağı yuvarlanır). Böylece satışı parçalara bölmek kazandırmaz. Varsayılanlar: `k = 0,4`; kalite çarpanı A 1,0 / B 0,8 / C 0,55; L ≈ ortalama günlük hasadın 1,5 katı |
+| Hal'in aldığı ürün | Satıcıdan doğrudan yakılır (tüketim). Hal stok tutmaz |
+| Rastgelelik | Senaryo `seed`'i + NumPy `PCG64`. `simulation_runs` tablosuna seed, senaryo hash'i ve sonuç özeti yazılır. Hasat raporunun kanıt belgesi run id ve model girdilerini içerir; böylece zincirdeki `reportHash` simülasyon çalıştırmasına bağlanır |
+| Simülasyon aktörleri | `citrus simulate` yerel bir aktör aracıdır. İşlemleri Anvil'in kilidi açık hesaplarından gönderir (özel anahtar tutmaz) ve yalnızca chain 31337'de çalışır. **API işlem göndermez** kuralı aynen geçerlidir |
+
+## Sonuçlar
+
+- Para arzı, yalnızca gerekçeli mint'lerden oluşur: `toplam mint = toplam arz = bakiyelerin toplamı` her an kontrol edilebilir.
+- Ürün yaşam döngüsü kapalı bir hesap oluşturur: `onaylanan = claim edilen + talep edilebilir + kaybolan`, `claim edilen = dolaşımda + Hal'de tüketilen + imha edilen`. Bu iki eşitlik M4'ün "stok raporu tutarlıdır" kontrolüdür.
+- Senaryo parametreleri değiştirilerek farklı ekonomiler (bolluk, kıtlık, yüksek komisyon) karşılaştırılabilir; her çalıştırma seed'i sayesinde tekrar üretilebilir.

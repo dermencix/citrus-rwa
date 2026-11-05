@@ -15,6 +15,7 @@ export default defineConfig({
         "CitrusHarvestToken.sol/**",
         "CitrusSeasonManager.sol/**",
         "CitrusMarketplace.sol/**",
+        "HalBuyer.sol/**",
       ],
     }),
   ],

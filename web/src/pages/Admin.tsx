@@ -7,15 +7,15 @@ import { TxButton } from "../components/TxButton";
 import { Card, Empty, Field, QueryView, StatusBadge } from "../components/ui";
 import type { S } from "../lib/api";
 import { useContracts } from "../lib/config";
-import { DEV_ACCOUNTS } from "../lib/connectors";
+import { devAccountByKey, getDevAccounts } from "../lib/connectors";
 import { useCrops, useSeasonTrees, useSeasons, useTrees } from "../lib/queries";
 import { useSimCalendar } from "../lib/time";
-import { parseSim } from "../lib/units";
+import { parseKgToGrams, parseSim, simPerKgToWeiPerGram } from "../lib/units";
 import { type TxStep, txStep } from "../lib/useTx";
 import { SeasonStepper, useCropName } from "./Seasons";
 
 const SNAPSHOT_BATCH = 50;
-const PRODUCER = DEV_ACCOUNTS.find((a) => a.key === "producer")?.address ?? "";
+const producerAddress = () => devAccountByKey("producer")?.address ?? "";
 
 function ClockControl() {
   const contracts = useContracts();
@@ -156,7 +156,7 @@ function OpenSeasonForm() {
     cropId: 1,
     marketingYear: 2026,
     locationId: 7,
-    producer: PRODUCER,
+    producer: producerAddress(),
     windowStartDay: 90,
     windowEndDay: 120,
     planDeadlineDay: 80,
@@ -279,7 +279,7 @@ function MintForms() {
   const crops = useCrops();
   const [treeId, setTreeId] = useState("");
   const [cropId, setCropId] = useState(1);
-  const [treeTo, setTreeTo] = useState(PRODUCER);
+  const [treeTo, setTreeTo] = useState(producerAddress);
   const [simTo, setSimTo] = useState("");
   const [simAmount, setSimAmount] = useState("");
   const [reason, setReason] = useState("");
@@ -342,7 +342,8 @@ function MintForms() {
           <Field label="Alıcı">
             <select className="input" value={simTo} onChange={(e) => setSimTo(e.target.value)}>
               <option value="">Seçin…</option>
-              {DEV_ACCOUNTS.map((a) => (
+              <option value={contracts.hal.address}>Hal bütçesi</option>
+              {getDevAccounts().map((a) => (
                 <option key={a.key} value={a.address}>
                   {a.label}
                 </option>
@@ -392,6 +393,77 @@ function MintForms() {
   );
 }
 
+/** PRICE_SETTER: the Hal's reference price, daily quota and slope for one crop + grade. The budget
+ *  is the Hal's SIM balance: fund it with a "hal budget" SIM mint below. */
+function HalConfigForm() {
+  const contracts = useContracts();
+  const crops = useCrops();
+  const [cropId, setCropId] = useState(1);
+  const [grade, setGrade] = useState(1);
+  const [price, setPrice] = useState("25");
+  const [limitKg, setLimitKg] = useState("100");
+  const [slope, setSlope] = useState("40");
+  let ref: bigint | undefined;
+  let limit: bigint | undefined;
+  try {
+    ref = simPerKgToWeiPerGram(price);
+    limit = parseKgToGrams(limitKg);
+  } catch {
+    ref = undefined;
+  }
+  const slopeBps = Math.round(Number(slope) * 100);
+  const valid = Boolean(ref && limit && ref > 0n && limit > 0n) && slopeBps >= 0 && slopeBps <= 10_000;
+  return (
+    <Card title="Hal ayarları">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <Field label="Ürün">
+          <select className="input" value={cropId} onChange={(e) => setCropId(Number(e.target.value))}>
+            {(crops.data ?? []).map((c) => (
+              <option key={c.crop_id} value={c.crop_id}>
+                {c.name} · {c.variety}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Kalite">
+          <select className="input" value={grade} onChange={(e) => setGrade(Number(e.target.value))}>
+            <option value={1}>A</option>
+            <option value={2}>B</option>
+            <option value={3}>C</option>
+          </select>
+        </Field>
+        <Field label="Referans fiyat (SIM/kg)">
+          <input className="input" value={price} onChange={(e) => setPrice(e.target.value)} />
+        </Field>
+        <Field label="Günlük kota (kg)">
+          <input className="input" value={limitKg} onChange={(e) => setLimitKg(e.target.value)} />
+        </Field>
+        <Field label="Kota dolunca düşüş (%)" hint="ADR-0002 varsayılanı: 40">
+          <input className="input" value={slope} onChange={(e) => setSlope(e.target.value)} />
+        </Field>
+      </div>
+      <div className="mt-3">
+        <TxButton
+          disabled={!valid}
+          steps={() =>
+            ref && limit
+              ? [
+                  txStep("Hal ayarı", {
+                    ...contracts.hal,
+                    functionName: "configureProduct",
+                    args: [cropId, grade, ref, limit, slopeBps],
+                  }),
+                ]
+              : null
+          }
+        >
+          Kaydet
+        </TxButton>
+      </div>
+    </Card>
+  );
+}
+
 export function Admin() {
   const seasons = useSeasons();
   return (
@@ -417,6 +489,7 @@ export function Admin() {
         </QueryView>
       </Card>
       <OpenSeasonForm />
+      <HalConfigForm />
       <MintForms />
     </RoleGate>
   );

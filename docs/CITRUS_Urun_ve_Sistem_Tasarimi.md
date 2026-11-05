@@ -1,7 +1,7 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.2 (revize taslak)  
-**Tarih:** 3 Kasım 2026  
+**Sürüm:** 0.3 (v0.1 tamamlandı)  
+**Tarih:** 5 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
 
@@ -467,7 +467,7 @@ Parti durumu saklanmaz; `SimClock` ve arz bilgisinden okunduğu anda hesaplanır
 12. Yetkisiz adresler ağaç/SIM mint edemez, sezon geçişi yapamaz, rapor onaylayamaz, saati ilerletemez.
 13. Rapor gönderen adres aynı raporu onaylayamaz.
 14. `SimClock.today()` hiçbir zaman azalmaz.
-15. (M4) Hal'in harcadığı SIM bütçesini, günlük alımı da günlük limiti aşamaz.
+15. Hal'in harcadığı SIM bütçesini, günlük alımı da günlük limiti aşamaz. Bir satışı parçalara bölmek tek satıştan fazla ödeme getirmez (`HalBuyer.t.sol`: fuzz + invariant).
 
 **Test stratejisi:** Normal akış testleri, yetkisiz işlem testleri, uç durumlar (0 g hasat, hiç gün seçmeyen hak sahibi, ERC-1155 kabul etmeyen alıcı, bayat ilan), Foundry fuzz ve invariant testleri, Playwright E2E.
 
@@ -504,7 +504,9 @@ Tablolar `backend/citrus/db/models/` altındadır; şema Alembic migration'ları
 | `lots`, `lot_balances`, `claimables` | `LotSpec`, arz, onaylanan/claim edilen gram; bakiyeler; talep edilebilir | P |
 | `listings`, `trades` | ilanlar; satışlar (`total_price`, `fee`) | P |
 
-İleride eklenecekler: `hal_purchases` (M4), `weather_observations`, `price_observations`, `prediction_runs`.
+M4 ile eklenenler: `hal_products`, `hal_daily_fills`, `hal_purchases` (P); `lots.burned_grams` / `consumed_grams` (P); `actors` (senaryodaki hesaplar ve rol ipuçları), `price_observations` (simülasyonun referans fiyat serisi), `simulation_runs` (seed, senaryo hash'i, özet).
+
+İleride eklenecekler: `weather_observations`, `prediction_runs`.
 
 ```mermaid
 flowchart LR
@@ -535,7 +537,9 @@ Ağaç kaydı kalıcıdır; hak sahipliği ve hasat kayıtları sezon bazlıdır
 
 Menüler role göre gösterilir; yetki her zaman backend ve kontratta doğrulanır. Yerel geliştirmede Anvil'in hazır hesapları arasında hızlı geçiş için bir **geliştirici hesap seçici** bulunur (yalnızca yerel ağda).
 
-**v0.1 (M3) durumu:** 1–6 numaralı sayfalar `web/` altında uygulandı (rotalar: `/`, `/trees`, `/seasons/:id`, `/market`, `/lots/:id`, `/producer`, `/auditor`, `/admin`). Henüz yapılmayanlar: bahçe görselleştirmesi, fiyat/verim senaryoları, P&L ve NPC Hal (M4), Analytics (M4).
+**v0.1 (M3) durumu:** 1–6 numaralı sayfalar `web/` altında uygulandı (rotalar: `/`, `/trees`, `/seasons/:id`, `/market`, `/lots/:id`, `/producer`, `/auditor`, `/admin`). Henüz yapılmayanlar: P&L ve verim senaryolarının arayüzü (v0.3).
+
+**M4 durumu:** Ağaçlar sayfasında 100 ağaçlık bahçe ızgarası (sahibe göre renk, ürün filtresi). Panelde ve parti sayfasında canlı teklifli "Hal'e sat". Admin panelinde "Hal ayarları" ve SIM mint'te "Hal bütçesi" seçeneği. `/analytics`: tutarlılık kontrolleri, ürün bazında stok akışı, SIM para arzı, referans fiyat serisi ve Hal'in günlük alımları. Hesap seçici `/config`'teki senaryo aktörlerinden beslenir.
 
 - **Geliştirici hesap seçici:** Her Anvil hesabı için ayrı bir wagmi `mock` connector kullanılır. İşlemler ve imzalar, Anvil'in kilidi açık hesaplarına RPC üzerinden gider; tarayıcıda özel anahtar tutulmaz. Sayfa yenilendiğinde yalnızca son kullanılan hesap yeniden bağlanır. MetaMask (`injected`) ikinci seçenektir.
 - **İşlem yaşam döngüsü:** Her yazma işlemi önce simüle edilir. Böylece revert sebebi kullanıcı imzalamadan gösterilir; çağrılan kontrattan değil alt bir kontrattan yükselen hatalar da çözülür. Ardından arayüz "imza bekleniyor → zincire gönderildi → onaylandı, indexleniyor → tamamlandı" adımlarını gösterir. "Tamamlandı" yalnızca indexer işlemin bloğuna yetişince (`/indexer/status` → `synced_block`) gösterilir; o ana kadar ekrandaki veriler henüz eski olabilir.
@@ -671,7 +675,8 @@ React + Vite, cüzdan bağlantısı, ağaç ekranları, hasat planlama, claim, p
 
 **M4 — Gerçekçi simülasyon ve testler**  
 100 ağaç, çoklu ürün ve sezon, fiyat senaryoları, `HalBuyer`, Playwright E2E.  
-*Bitti sayılır:* Bir senaryo dosyası 100 ağaçlık bir sezonu baştan sona simüle eder; para arzı ve stok raporları tutarlıdır; E2E testleri geçer.
+*Bitti sayılır:* Bir senaryo dosyası 100 ağaçlık bir sezonu baştan sona simüle eder; para arzı ve stok raporları tutarlıdır; E2E testleri geçer.  
+*Durum:* ✅ `scripts/dev-reset.ps1 -Scenario kumluca-100` (seed 42) altı ürün ve iki pazarlama yılında yedi sezonu yaklaşık 3.500 işlemle oynatır; `verify` ve üç rapor kontrolü temiz. Aynı seed aynı özet hash'ini verir. Playwright E2E izole bir yığında (Anvil 8550, API 8001, web 5174) M1 akışını ve Hal satışını arayüzden oynatır. Kararlar: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 
 **Bonus:** Arkadaşlara göstermek için bir testnet'e (ör. Base Sepolia) deploy.
 
@@ -810,19 +815,21 @@ Gerçek dünyaya geçiş ayrı bir hukuk, lisans, saklama, teslim, denetim, fina
 
 Bunlar ilgili milestone'a gelindiğinde küçük ADR'lerle kapatılır.
 
-| Konu | Ne zaman | Not |
+| Konu | Durum | Karar |
 |---|---|---|
-| Komisyon oranı (`feeBps` değeri) | M1 | Testlerde sıfırdan farklı değerle denenecek |
-| Parti standardının ayrıntısı (hasat haftası mı, ay mı? depolama sınıfları?) | M1 | Ne kadar ince, o kadar az likidite |
-| Geçerlilik süresi ürün başına kaç gün? | M1 | Senaryo parametresi |
-| Süresi dolan partide claim edilmemiş bakiye ne olur? | M1 | Kayıp mı, hurda değerle Hal'e mi? |
-| Reddedilen raporun yeniden gönderim kuralı | M1 | Kaç kez, hangi durumda |
-| Varsayılan gün atama kuralı | M1 | İlk boş gün mü, kapasiteye göre dağıtım mı? |
-| SIM başlangıç dağıtımı miktarları | M4 | Senaryo dosyasında |
-| Ağaç başlangıç fiyatı | M4 | v0.1'de üretici belirler; v0.3'te model önerir |
-| Hal fiyat fonksiyonu parametreleri (`k`, kalite çarpanları, limitler) | M4 | Senaryo parametresi |
-| Rastgelelik ve tekrar üretilebilirlik | M4 | Seed ve parametre hash'i `simulation_runs`'a ve rapor hash'ine |
-| Testnet'e deploy | v0.1 sonu | İsteğe bağlı |
+| Komisyon oranı (`feeBps` değeri) | ✅ ADR-0002 | %1, hazineye |
+| Parti standardının ayrıntısı | ✅ ADR-0002 | Hasat haftası; geçerlilik haftanın son gününden sayılır |
+| Geçerlilik süresi ürün başına kaç gün? | ✅ ADR-0002 | Senaryo parametresi (`shelf_life_days`) |
+| Süresi dolan partide claim edilmemiş bakiye ne olur? | ✅ ADR-0002 | Kaybolur; stok raporunda ayrı kalem |
+| Reddedilen raporun yeniden gönderim kuralı | ✅ ADR-0002 | Onaylanana kadar sınırsız |
+| Varsayılan gün atama kuralı | ✅ ADR-0002 | Kapasitesi olan ilk gün |
+| SIM başlangıç dağıtımı miktarları | ✅ ADR-0002 | Senaryoda kişi başı |
+| Ağaç başlangıç fiyatı | ✅ ADR-0002 | Üretici belirler (senaryo); model v0.3 |
+| Hal fiyat fonksiyonu parametreleri | ✅ ADR-0002 | `k = 0,4`, A/B/C = 1,0/0,8/0,55, limit ≈ 1,5 × günlük ortalama |
+| Rastgelelik ve tekrar üretilebilirlik | ✅ ADR-0002 | Seed + PCG64; `simulation_runs` ve rapor kanıt belgesi |
+| Testnet'e deploy | Açık | v0.1 sonrası, isteğe bağlı |
+
+Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 
 ---
 
@@ -840,3 +847,4 @@ Bunlar ilgili milestone'a gelindiğinde küçük ADR'lerle kapatılır.
 |---|---|---|
 | 0.1 | 3 Kasım 2026 | İlk taslak |
 | 0.2 | 3 Kasım 2026 | İnceleme sonrası revizyon: snapshot sırası ve yöntemi, claim modeli, standart partiler, gram birimi, lazy expiry, SimClock ve durum makineleri, üretici sözleşmesi, NPC Hal, SIWE, oracle'ın v0.1'den çıkarılması, Vite + React, tek Python backend, M1–M4 planı, karar ve açık konu listeleri |
+| 0.3 | 5 Kasım 2026 | M4: `HalBuyer`, senaryo v2 ve simülasyon koşucusu, para arzı ve stok raporları, Analytics, bahçe ızgarası, Playwright E2E; §19 kararları ADR-0002 ile kapatıldı |

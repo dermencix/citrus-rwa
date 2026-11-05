@@ -101,3 +101,18 @@ export const useCrops = () =>
 
 export const useSimSupply = () =>
   useQuery({ queryKey: [KEY, "sim-supply"], queryFn: () => unwrap(api.GET("/sim/supply")) });
+
+export const useMoneySupply = () =>
+  useQuery({
+    queryKey: [KEY, "analytics", "money"],
+    queryFn: () => unwrap(api.GET("/analytics/money-supply")),
+  });
+
+export const useStock = () =>
+  useQuery({ queryKey: [KEY, "analytics", "stock"], queryFn: () => unwrap(api.GET("/analytics/stock")) });
+
+export const usePrices = () =>
+  useQuery({ queryKey: [KEY, "analytics", "prices"], queryFn: () => unwrap(api.GET("/analytics/prices")) });
+
+export const useHalProducts = () =>
+  useQuery({ queryKey: [KEY, "hal", "products"], queryFn: () => unwrap(api.GET("/hal/products")) });

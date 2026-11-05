@@ -43,13 +43,14 @@ def handler_for(contract: str, event: str) -> Handler | None:
 
 
 # Import modules for their @on registrations.
-from citrus.indexer.handlers import clock, harvest, market, roles, seasons, sim, trees  # noqa: E402
+from citrus.indexer.handlers import clock, hal, harvest, market, roles, seasons, sim, trees  # noqa: E402
 
 __all__ = [
     "HANDLERS",
     "ZERO_ADDRESS",
     "clock",
     "get_or_create",
+    "hal",
     "handler_for",
     "harvest",
     "market",

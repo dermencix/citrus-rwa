@@ -6,9 +6,10 @@ from typing import Any
 
 import yaml
 from pydantic import BaseModel
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
-from citrus.db.models import Crop, Orchard, Scenario, Tree
+from citrus.db.models import Actor, Crop, Orchard, Scenario, Tree
 
 
 class CropSpec(BaseModel):
@@ -34,12 +35,21 @@ class TreeSpec(BaseModel):
     expected_yield_kg: int
 
 
+class ActorSpec(BaseModel):
+    index: int
+    key: str
+    label: str
+    hint: str
+    address: str
+
+
 class ScenarioSpec(BaseModel):
     name: str
     start_date: date
     crops: list[CropSpec]
     orchards: list[OrchardSpec]
     trees: list[TreeSpec]
+    actors: list[ActorSpec] = []
 
 
 def load_scenario(path: Path) -> ScenarioSpec:
@@ -47,8 +57,17 @@ def load_scenario(path: Path) -> ScenarioSpec:
     return ScenarioSpec.model_validate(data)
 
 
+def seed_actors(s: Session, actors: list[ActorSpec]) -> None:
+    """Replaces the actor list: a different scenario may name the same Anvil accounts differently."""
+    s.execute(delete(Actor))
+    for a in actors:
+        s.add(Actor(address=a.address.lower(), key=a.key, label=a.label, hint=a.hint, anvil_index=a.index))
+    s.flush()
+
+
 def seed(s: Session, spec: ScenarioSpec) -> None:
     s.merge(Scenario(id=1, name=spec.name, start_date=spec.start_date))
+    seed_actors(s, spec.actors)
     for c in spec.crops:
         s.merge(Crop(crop_id=c.id, code=c.code, name=c.name, variety=c.variety))
     for o in spec.orchards:

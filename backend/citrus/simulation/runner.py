@@ -1,0 +1,660 @@
+"""`citrus simulate`: plays a v2 scenario on a local chain (ADR-0002).
+
+A local actor harness, not part of the API: it sends transactions from Anvil's unlocked accounts
+(`eth_sendTransaction`, no private keys) and refuses any chain but 31337. All randomness comes from
+the scenario seed through named streams, and the run summary is built from the simulation's own
+records (never from tx hashes or timestamps), so the same seed gives the same summary hash.
+
+Day loop: the SimClock only advances to days that have work. Per day, in order: genesis and tree
+sales, season openings (snapshot + harvest-day choices), plan deadlines (default days + start
+harvest), Hal price updates, harvest reports/approvals/claims, sales, trader buys, expired-stock
+clean-up, season finalization.
+"""
+
+import hashlib
+import json
+import math
+from collections import defaultdict
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import Engine, delete
+from sqlalchemy.dialects.postgresql import insert
+from web3 import Web3
+from web3.contract.contract import ContractFunction
+
+from citrus.chain.registry import Registry
+from citrus.db.models import (
+    Actor,
+    Crop,
+    Orchard,
+    PriceObservation,
+    ReportEvidence,
+    Scenario,
+    SimulationRun,
+    Tree,
+)
+from citrus.db.session import session_scope
+from citrus.domain.evidence import evidence_hash
+from citrus.simulation import model
+from citrus.simulation.scenario import (
+    STREAM_BEHAVIOR,
+    STREAM_GRADE,
+    STREAM_PRICE,
+    STREAM_WEATHER,
+    STREAM_YIELD,
+    WEI_PER_SIM,
+    ScenarioV2,
+    SeasonSchedule,
+    TreeSpec,
+    expand_trees,
+    make_rng,
+    scenario_hash,
+    season_schedule,
+)
+
+ANVIL_CHAIN_ID = 31337
+ASSET_TREE, ASSET_HARVEST = 0, 1
+AGREEMENT_HARVEST_SHARE = 1
+INVESTOR_SPEND_CAP = 0.7  # investors keep part of their SIM for later trades
+TREE_BUY_PROBABILITY = 0.85
+SNAPSHOT_LEAD_DAYS = 7  # a season opens (and snapshots) this many days before its plan deadline
+RESALES_BEFORE_SNAPSHOT = 3  # trees changing hands before a later season's snapshot
+HAL_PRICE_PERIOD = 7
+TRADER_PERIOD = 7
+TRADER_PRICE_TOLERANCE = 1.15  # traders buy listings up to 15% above the reference price
+TRADER_MAX_SHARE = 0.5  # of a listing per visit
+
+
+class SimulationError(RuntimeError):
+    pass
+
+
+@dataclass
+class SeasonRun:
+    spec: SeasonSchedule
+    season_id: int = 0
+    open_day: int = 0
+    trees: list[int] = field(default_factory=list)
+    beneficiaries: dict[int, str] = field(default_factory=dict)
+    harvest_day: dict[int, int] = field(default_factory=dict)
+    planned_per_day: dict[int, int] = field(default_factory=lambda: defaultdict(int))
+    weather: float = 1.0
+    started: bool = False
+    finalized: bool = False
+    approved: int = 0
+
+
+@dataclass
+class RunResult:
+    run_id: int
+    seed: int
+    scenario_hash: str
+    summary: dict[str, Any]
+    summary_hash: str
+    final_day: int
+    transactions: int
+
+
+class Simulator:
+    def __init__(
+        self, registry: Registry, engine: Engine, scenario: ScenarioV2, *, log: Callable[[str], None]
+    ):
+        if registry.deployment.chain_id != ANVIL_CHAIN_ID or registry.w3.eth.chain_id != ANVIL_CHAIN_ID:
+            raise SimulationError("citrus simulate only runs on a local Anvil chain (31337)")
+        self.registry = registry
+        self.w3: Web3 = registry.w3
+        self.engine = engine
+        self.sc = scenario
+        self.log = log
+        self.c = {name: registry.contract(name) for name in registry.contracts}
+        self.trees = expand_trees(scenario)
+        self.tree_by_id = {t.tree_id: t for t in self.trees}
+        self.addr = {a.key: Web3.to_checksum_address(a.address) for a in scenario.actors}
+        self.investors = [a.key for a in scenario.investors]
+        self.behavior_rng = make_rng(scenario.seed, STREAM_BEHAVIOR)
+        self.today = 0
+        self.tx_count = 0
+        self.seasons: list[SeasonRun] = []
+        self.prices: dict[int, dict[tuple[int, int], int]] = {}
+        self.lots: dict[int, dict[str, int]] = {}  # lot -> crop, grade, expiry
+        self.no_claim: dict[tuple[str, int], bool] = {}
+        self.hal_queue: dict[tuple[str, int], int] = defaultdict(int)  # (actor, lot) -> grams
+        self.cleaned_lots: set[int] = set()
+        self.records: dict[str, list[Any]] = defaultdict(list)
+        self.report_seq = 0
+
+    # ------------------------------------------------------------------ chain helpers
+
+    def send(self, fn: ContractFunction, sender: str) -> Any:
+        tx = fn.transact({"from": self.addr[sender]})
+        receipt = self.w3.eth.wait_for_transaction_receipt(tx)
+        if receipt["status"] != 1:
+            raise SimulationError(f"tx reverted: {fn.fn_name} from {sender}")
+        self.tx_count += 1
+        return receipt
+
+    def advance_to(self, day: int) -> None:
+        if day > self.today:
+            self.send(self.c["SimClock"].functions.advanceTo(day), "admin")
+            self.today = day
+
+    def balance(self, actor: str, lot: int) -> int:
+        return self.c["CitrusHarvestToken"].functions.balanceOf(self.addr[actor], lot).call()
+
+    def sim_balance(self, actor: str) -> int:
+        return self.c["MockSIM"].functions.balanceOf(self.addr[actor]).call()
+
+    def actor_of(self, address: str) -> str:
+        for key, a in self.addr.items():
+            if a.lower() == address.lower():
+                return key
+        raise SimulationError(f"unknown account {address}")
+
+    def ref_price(self, crop: int, grade: int, day: int) -> int:
+        return self.prices[crop][(day, grade)]
+
+    def random(self) -> float:
+        return float(self.behavior_rng.random())
+
+    # ------------------------------------------------------------------ setup
+
+    def seed_offchain(self) -> None:
+        sc = self.sc
+        with session_scope(self.engine) as s:
+            s.merge(Scenario(id=1, name=sc.name, start_date=sc.start_date))
+            s.execute(delete(Actor))
+            for a in sc.actors:
+                s.add(
+                    Actor(
+                        address=a.address.lower(), key=a.key, label=a.label, hint=a.hint, anvil_index=a.index
+                    )
+                )
+            for c in sc.crops:
+                s.merge(Crop(crop_id=c.id, code=c.code, name=c.name, variety=c.variety))
+            o = sc.orchard
+            s.merge(
+                Orchard(
+                    orchard_id=o.id,
+                    name=o.name,
+                    location_id=o.location_id,
+                    region=o.region,
+                    producer_address=o.producer.lower(),
+                )
+            )
+            s.flush()
+            for t in self.trees:
+                s.merge(
+                    Tree(
+                        tree_id=t.tree_id,
+                        orchard_id=t.orchard_id,
+                        crop_id=t.crop_id,
+                        planting_year=t.planting_year,
+                        expected_yield_kg=t.expected_yield_kg,
+                        metadata_version=1,
+                    )
+                )
+
+    def plan(self) -> int:
+        """Season calendars and the reference price series; returns the last simulated day."""
+        end = 0
+        for spec in self.sc.seasons:
+            schedule = season_schedule(self.sc, spec)
+            run = SeasonRun(spec=schedule)
+            run.open_day = max(1, schedule.plan_deadline_day - SNAPSHOT_LEAD_DAYS)
+            run.trees = [t.tree_id for t in self.trees if t.crop_id == schedule.crop_id]
+            run.weather = model.season_weather(
+                make_rng(self.sc.seed, STREAM_WEATHER, schedule.crop_id, schedule.marketing_year),
+                self.sc.crop(schedule.crop_id),
+            )
+            self.seasons.append(run)
+            # Last harvest week end + shelf life + one day to clear expired stock.
+            end = max(end, schedule.window_end_day + 7 + schedule.shelf_life_days + 1)
+        for crop in self.sc.crops:
+            self.prices[crop.id] = model.reference_price_series(
+                make_rng(self.sc.seed, STREAM_PRICE, crop.id), crop, self.sc, range(0, end + 1)
+            )
+        with session_scope(self.engine) as s:
+            s.execute(delete(PriceObservation))
+            rows = [
+                {
+                    "crop_id": crop_id,
+                    "grade": grade,
+                    "day": day,
+                    "price_per_gram_wei": Decimal(price),
+                    "source": f"sim:{self.sc.name}",
+                }
+                for crop_id, series in self.prices.items()
+                for (day, grade), price in series.items()
+            ]
+            for i in range(0, len(rows), 2_000):
+                s.execute(insert(PriceObservation).values(rows[i : i + 2_000]))
+        return end
+
+    # ------------------------------------------------------------------ day 0
+
+    def genesis(self) -> None:
+        sim, trees_c = self.c["MockSIM"], self.c["CitrusTreeNFT"]
+        for a in self.sc.actors:
+            if a.sim_genesis_wei:
+                self.send(sim.functions.mint(self.addr[a.key], a.sim_genesis_wei, "genesis"), "admin")
+        self.send(
+            sim.functions.mint(self.c["HalBuyer"].address, self.sc.hal.budget_wei, "hal budget"), "admin"
+        )
+        for t in self.trees:
+            self.send(trees_c.functions.mint(self.addr["producer"], t.tree_id, t.crop_id), "admin")
+        market = self.c["CitrusMarketplace"].address
+        for key in ["producer", *self.investors, "buyer"]:
+            self.send(trees_c.functions.setApprovalForAll(market, True), key)
+            self.send(self.c["CitrusHarvestToken"].functions.setApprovalForAll(market, True), key)
+            self.send(
+                self.c["CitrusHarvestToken"].functions.setApprovalForAll(self.c["HalBuyer"].address, True),
+                key,
+            )
+            self.send(sim.functions.approve(market, 2**256 - 1), key)
+        self.log(f"genesis: {len(self.trees)} ağaç, {len(self.sc.actors)} aktör")
+
+    def sell_trees(self) -> None:
+        """The producer lists every tree; investors buy some, the rest stays with the producer."""
+        market = self.c["CitrusMarketplace"]
+        order = [int(i) for i in self.behavior_rng.permutation([t.tree_id for t in self.trees])]
+        budget = {k: int(self.sim_balance(k) * INVESTOR_SPEND_CAP) for k in self.investors}
+        listing: dict[int, int] = {}
+        for tree_id in order:
+            price = self.sc.crop(self.tree_by_id[tree_id].crop_id).list_price_sim * WEI_PER_SIM
+            self.send(market.functions.list(ASSET_TREE, tree_id, 1, price), "producer")
+            listing[tree_id] = market.functions.listingCount().call()
+        sold = 0
+        for i, tree_id in enumerate(order):
+            price = self.sc.crop(self.tree_by_id[tree_id].crop_id).list_price_sim * WEI_PER_SIM
+            buyer = self.investors[i % len(self.investors)]
+            if budget[buyer] >= price and self.random() < TREE_BUY_PROBABILITY:
+                self.send(market.functions.buy(listing[tree_id], 1, price), buyer)
+                budget[buyer] -= price
+                sold += 1
+                self.records["tree_sales"].append([tree_id, buyer, price])
+            else:
+                self.send(market.functions.cancel(listing[tree_id]), "producer")
+        self.log(f"ağaç satışı: {sold}/{len(order)} ağaç yatırımcılara geçti")
+
+    def resell_trees(self, crop_id: int) -> None:
+        """A few trees change hands before a later season's snapshot (§4.4: rights follow the snapshot)."""
+        market, trees_c = self.c["CitrusMarketplace"], self.c["CitrusTreeNFT"]
+        owned = [
+            (t, self.actor_of(trees_c.functions.ownerOf(t).call()))
+            for t in sorted(x.tree_id for x in self.trees if x.crop_id == crop_id)
+        ]
+        candidates = [(t, o) for t, o in owned if o in self.investors]
+        for tree_id, seller in candidates[:RESALES_BEFORE_SNAPSHOT]:
+            buyer = next(k for k in self.investors if k != seller)
+            price = self.sc.crop(crop_id).list_price_sim * WEI_PER_SIM * 11 // 10
+            if self.sim_balance(buyer) < price:
+                continue
+            self.send(market.functions.list(ASSET_TREE, tree_id, 1, price), seller)
+            self.send(market.functions.buy(market.functions.listingCount().call(), 1, price), buyer)
+            self.records["tree_resales"].append([self.today, tree_id, seller, buyer])
+
+    # ------------------------------------------------------------------ seasons
+
+    def open_season(self, run: SeasonRun) -> None:
+        seasons, spec = self.c["CitrusSeasonManager"], run.spec
+        later = any(
+            r.spec.crop_id == spec.crop_id and r.spec.marketing_year < spec.marketing_year
+            for r in self.seasons
+        )
+        if later:
+            self.resell_trees(spec.crop_id)
+        cfg = (
+            spec.crop_id,
+            spec.marketing_year,
+            self.sc.orchard.location_id,
+            self.addr["producer"],
+            spec.window_start_day,
+            spec.window_end_day,
+            spec.plan_deadline_day,
+            spec.daily_capacity,
+            spec.shelf_life_days,
+            spec.storage_class,
+            (AGREEMENT_HARVEST_SHARE, spec.beneficiary_share_bps, 0),
+        )
+        self.send(seasons.functions.openSeason(cfg), "admin")
+        run.season_id = seasons.functions.seasonCount().call()
+        self.send(seasons.functions.beginSnapshot(run.season_id), "admin")
+        self.send(seasons.functions.snapshotBatch(run.season_id, run.trees), "admin")
+        self.send(seasons.functions.finalizeSnapshot(run.season_id), "admin")
+        for tree_id in run.trees:
+            run.beneficiaries[tree_id] = self.actor_of(
+                seasons.functions.getTreeSeason(run.season_id, tree_id).call()[0]
+            )
+
+        crop = self.sc.crop(spec.crop_id)
+        window = range(spec.window_start_day, spec.window_end_day + 1)
+        for tree_id in run.trees:
+            if self.random() < self.sc.behavior.no_plan_probability:
+                continue  # forgets: the producer assigns a default day after the deadline
+            free = [d for d in window if run.planned_per_day[d] < spec.daily_capacity]
+            expected = model.expected_tree_grams(self.tree_by_id[tree_id], spec.marketing_year)
+            day = model.best_harvest_day(free, expected, self.sc, crop)
+            self.send(
+                seasons.functions.chooseHarvestDay(run.season_id, tree_id, day), run.beneficiaries[tree_id]
+            )
+            run.harvest_day[tree_id] = day
+            run.planned_per_day[day] += 1
+        label = f"{spec.marketing_year}/{(spec.marketing_year + 1) % 100:02d}"
+        self.log(
+            f"sezon #{run.season_id} {crop.code} {label}: "
+            f"{len(run.trees)} ağaç, {len(run.harvest_day)} gün seçti"
+        )
+
+    def start_harvest(self, run: SeasonRun) -> None:
+        seasons, spec = self.c["CitrusSeasonManager"], run.spec
+        for tree_id in run.trees:
+            if tree_id in run.harvest_day:
+                continue
+            day = next(
+                d
+                for d in range(spec.window_start_day, spec.window_end_day + 1)
+                if run.planned_per_day[d] < spec.daily_capacity
+            )  # ADR-0002: first day with capacity
+            self.send(seasons.functions.producerSetHarvestDay(run.season_id, tree_id, day), "producer")
+            run.harvest_day[tree_id] = day
+            run.planned_per_day[day] += 1
+        self.send(seasons.functions.startHarvest(run.season_id), "admin")
+        run.started = True
+
+    def harvest(self, run: SeasonRun, run_id: int) -> None:
+        seasons = self.c["CitrusSeasonManager"]
+        spec, crop = run.spec, self.sc.crop(run.spec.crop_id)
+        todays = sorted(t for t, d in run.harvest_day.items() if d == self.today)
+        touched: set[tuple[str, int]] = set()
+        for tree_id in todays:
+            tree = self.tree_by_id[tree_id]
+            stream = (spec.crop_id, spec.marketing_year, tree_id)
+            grams = model.tree_yield_grams(
+                make_rng(self.sc.seed, STREAM_YIELD, *stream), tree, spec.marketing_year, run.weather
+            )
+            grade = model.grade_for(make_rng(self.sc.seed, STREAM_GRADE, *stream), run.weather)
+            rejected_first = self.random() < self.sc.behavior.report_rejected_probability
+            if rejected_first:
+                # A miskeyed scale reading (+10%), caught by the auditor and corrected.
+                self.submit(run, tree, grams * 11 // 10, grade, run_id, reject=True)
+            report_id = self.submit(run, tree, grams, grade, run_id, reject=False)
+            self.send(seasons.functions.approveReport(report_id), "auditor")
+            run.approved += 1
+            lot_id = seasons.functions.getReport(report_id).call()[8]
+            if lot_id:
+                spec_onchain = self.c["CitrusHarvestToken"].functions.lotSpec(lot_id).call()
+                self.lots[lot_id] = {
+                    "crop": spec_onchain[0],
+                    "grade": spec_onchain[1],
+                    "expiry": spec_onchain[5],
+                }
+                touched.add((run.beneficiaries[tree_id], lot_id))
+                touched.add(("producer", lot_id))
+            self.records["harvests"].append(
+                [run.season_id, tree_id, self.today, grams, grade, int(rejected_first)]
+            )
+        for account, lot_id in sorted(touched):
+            self.claim_and_allocate(account, lot_id)
+        if todays:
+            self.log(f"gün {self.today}: {crop.code} {len(todays)} ağaç hasat edildi")
+
+    def submit(
+        self, run: SeasonRun, tree: TreeSpec, grams: int, grade: int, run_id: int, *, reject: bool
+    ) -> int:
+        seasons = self.c["CitrusSeasonManager"]
+        self.report_seq += 1
+        payload = {
+            "simulation_run": run_id,
+            "seed": self.sc.seed,
+            "scenario": self.sc.name,
+            "season_id": run.season_id,
+            "tree_id": tree.tree_id,
+            "day": self.today,
+            "grams": grams,
+            "grade": grade,
+            "weather": round(run.weather, 6),
+            "slip": f"S{run_id}-{self.report_seq:05d}",
+        }
+        report_hash = evidence_hash(payload)
+        with session_scope(self.engine) as s:
+            s.merge(
+                ReportEvidence(
+                    report_hash=report_hash, payload=payload, created_by=self.addr["producer"].lower()
+                )
+            )
+        self.send(
+            seasons.functions.submitReport(
+                run.season_id, tree.tree_id, grams, grade, bytes.fromhex(report_hash[2:])
+            ),
+            "producer",
+        )
+        report_id = seasons.functions.reportCount().call()
+        if reject:
+            reason = Web3.keccak(text="tartı kaydı düzeltildi")
+            self.send(seasons.functions.rejectReport(report_id, reason), "auditor")
+        return report_id
+
+    def claim_and_allocate(self, account: str, lot_id: int) -> None:
+        seasons = self.c["CitrusSeasonManager"]
+        key = (account, lot_id)
+        if account != "producer" and key not in self.no_claim:
+            self.no_claim[key] = self.random() < self.sc.behavior.no_claim_probability
+        if self.no_claim.get(key):
+            return
+        grams = seasons.functions.claimable(lot_id, self.addr[account]).call()
+        if grams == 0:
+            return
+        self.send(seasons.functions.claim(lot_id, self.addr[account]), account)
+        b = self.sc.behavior
+        to_hal = math.floor(grams * b.sell_to_hal_share)
+        to_market = math.floor(grams * b.list_on_market_share)
+        self.hal_queue[key] += to_hal
+        if to_market > 0:
+            lot = self.lots[lot_id]
+            price = math.floor(self.ref_price(lot["crop"], lot["grade"], self.today) * b.listing_markup)
+            self.send(
+                self.c["CitrusMarketplace"].functions.list(ASSET_HARVEST, lot_id, to_market, price), account
+            )
+            self.records["listings"].append([self.today, account, lot_id, to_market, price])
+
+    # ------------------------------------------------------------------ markets
+
+    def update_hal_prices(self) -> None:
+        """PRICE_SETTER: weekly reference prices for crops that are being harvested or still in stock."""
+        hal = self.c["HalBuyer"]
+        active = {
+            r.spec.crop_id: r.spec.marketing_year for r in self.seasons if r.started and not r.finalized
+        }
+        for lot in self.lots.values():
+            if lot["expiry"] >= self.today:
+                active.setdefault(
+                    lot["crop"],
+                    max(r.spec.marketing_year for r in self.seasons if r.spec.crop_id == lot["crop"]),
+                )
+        for crop_id, year in sorted(active.items()):
+            crop = self.sc.crop(crop_id)
+            limit = model.hal_daily_limit_grams(self.sc, crop, self.trees, year)
+            for grade in model.GRADES:
+                ref = self.ref_price(crop_id, grade, self.today)
+                self.send(
+                    hal.functions.configureProduct(crop_id, grade, ref, limit, self.sc.hal.slope_bps), "admin"
+                )
+        self.records["hal_price_days"].append(self.today)
+
+    def sell_to_hal(self) -> None:
+        hal = self.c["HalBuyer"]
+        for (account, lot_id), grams in sorted(self.hal_queue.items()):
+            lot = self.lots[lot_id]
+            if grams <= 0 or lot["expiry"] < self.today:
+                continue
+            product = hal.functions.product(lot["crop"], lot["grade"]).call()
+            if product[1] == 0:
+                continue  # Hal not buying this product yet
+            room = hal.functions.remainingToday(lot["crop"], lot["grade"]).call()
+            amount = min(grams, room, self.balance(account, lot_id))
+            if amount <= 0:
+                continue
+            total = hal.functions.quote(lot_id, amount).call()
+            if total > hal.functions.budget().call():
+                continue
+            self.send(hal.functions.sellToHal(lot_id, amount, total * 99 // 100 // amount), account)
+            self.hal_queue[(account, lot_id)] -= amount
+            self.records["hal_sales"].append([self.today, account, lot_id, amount, total])
+
+    def trader_buys(self) -> None:
+        market = self.c["CitrusMarketplace"]
+        count = market.functions.listingCount().call()
+        for listing_id in range(1, count + 1):
+            seller, asset_type, lot_id, remaining, price, active = market.functions.getListing(
+                listing_id
+            ).call()
+            if not active or asset_type != ASSET_HARVEST or lot_id not in self.lots:
+                continue
+            lot = self.lots[lot_id]
+            if lot["expiry"] < self.today:
+                continue
+            if price > self.ref_price(lot["crop"], lot["grade"], self.today) * TRADER_PRICE_TOLERANCE:
+                continue
+            available = min(
+                remaining, self.c["CitrusHarvestToken"].functions.balanceOf(seller, lot_id).call()
+            )
+            amount = min(math.floor(available * TRADER_MAX_SHARE), self.sim_balance("buyer") // price)
+            if amount <= 0:
+                continue
+            self.send(market.functions.buy(listing_id, amount, price), "buyer")
+            self.hal_queue[("buyer", lot_id)] += amount  # the trader resells to the Hal
+            self.records["trades"].append([self.today, listing_id, amount, price])
+
+    def clear_expired(self) -> None:
+        """Expired stock can only be burned: sellers cancel their listings and throw it away."""
+        market, harvest = self.c["CitrusMarketplace"], self.c["CitrusHarvestToken"]
+        expired = sorted(
+            lot for lot, v in self.lots.items() if v["expiry"] < self.today and lot not in self.cleaned_lots
+        )
+        if not expired:
+            return
+        count = market.functions.listingCount().call()
+        for listing_id in range(1, count + 1):
+            seller, asset_type, lot_id, _, _, active = market.functions.getListing(listing_id).call()
+            if active and asset_type == ASSET_HARVEST and lot_id in expired:
+                self.send(market.functions.cancel(listing_id), self.actor_of(seller))
+        for lot_id in expired:
+            for key in sorted(self.addr):
+                grams = self.balance(key, lot_id)
+                if grams > 0:
+                    self.send(harvest.functions.burn(self.addr[key], lot_id, grams), key)
+                    self.records["waste"].append([self.today, key, lot_id, grams])
+            self.cleaned_lots.add(lot_id)
+
+    def finalize(self, run: SeasonRun) -> None:
+        self.send(self.c["CitrusSeasonManager"].functions.finalizeSeason(run.season_id), "admin")
+        run.finalized = True
+
+    # ------------------------------------------------------------------ main loop
+
+    def run(self, *, until: int | None = None) -> RunResult:
+        if (
+            self.c["CitrusTreeNFT"].functions.balanceOf(self.addr["producer"]).call() > 0
+            or self.c["CitrusSeasonManager"].functions.seasonCount().call() > 0
+        ):
+            raise SimulationError("chain is not empty: deploy with SEED=false (dev-reset.ps1 -Scenario)")
+        self.today = self.c["SimClock"].functions.today().call()
+        with session_scope(self.engine) as s:
+            sim_run = SimulationRun(
+                seed=self.sc.seed, params_hash="0x" + scenario_hash(self.sc), summary=None
+            )
+            s.add(sim_run)
+            s.flush()
+            run_id = sim_run.id
+        self.seed_offchain()
+        end = self.plan()
+        last = min(end, until) if until is not None else end
+
+        self.genesis()
+        self.sell_trees()
+        for day in range(self.today, last + 1):
+            opening = [r for r in self.seasons if r.season_id == 0 and r.open_day == day]
+            deadline = [
+                r for r in self.seasons if r.season_id and not r.started and day > r.spec.plan_deadline_day
+            ]
+            harvesting = [r for r in self.seasons if r.started and day in r.harvest_day.values()]
+            hal_day = day % HAL_PRICE_PERIOD == 0 and any(r.started for r in self.seasons)
+            trader_day = day % TRADER_PERIOD == 3 and bool(self.lots)
+            hal_pending = any(g > 0 for g in self.hal_queue.values())
+            expiring = any(v["expiry"] < day and lot not in self.cleaned_lots for lot, v in self.lots.items())
+            finishing = [
+                r
+                for r in self.seasons
+                if r.started
+                and not r.finalized
+                and day > r.spec.window_end_day
+                and r.approved == len(r.trees)
+            ]
+            if not (
+                opening
+                or deadline
+                or harvesting
+                or hal_day
+                or trader_day
+                or hal_pending
+                or expiring
+                or finishing
+            ):
+                continue
+            self.advance_to(day)
+            for r in opening:
+                self.open_season(r)
+            for r in deadline:
+                self.start_harvest(r)
+                self.update_hal_prices()
+            if hal_day:
+                self.update_hal_prices()
+            for r in harvesting:
+                self.harvest(r, run_id)
+            self.sell_to_hal()
+            if trader_day:
+                self.trader_buys()
+            self.clear_expired()
+            for r in finishing:
+                self.finalize(r)
+
+        summary = {
+            "scenario": self.sc.name,
+            "seed": self.sc.seed,
+            "scenario_hash": scenario_hash(self.sc),
+            "final_day": self.today,
+            "records": {k: v for k, v in sorted(self.records.items())},
+            "totals": {
+                "harvested_grams": sum(r[3] for r in self.records["harvests"]),
+                "hal_grams": sum(r[3] for r in self.records["hal_sales"]),
+                "hal_paid_wei": str(sum(r[4] for r in self.records["hal_sales"])),
+                "wasted_grams": sum(r[3] for r in self.records["waste"]),
+                "trees_sold": len(self.records["tree_sales"]),
+                "seasons": len(self.seasons),
+            },
+        }
+        canonical = json.dumps(summary, sort_keys=True, separators=(",", ":"), default=str)
+        summary_hash = hashlib.sha256(canonical.encode()).hexdigest()
+        with session_scope(self.engine) as s:
+            row = s.get(SimulationRun, run_id)
+            assert row is not None
+            row.summary = {
+                "summary_hash": summary_hash,
+                "finished_at": datetime.now(UTC).isoformat(),
+                "transactions": self.tx_count,
+                **summary["totals"],
+                "final_day": self.today,
+            }
+        return RunResult(
+            run_id=run_id,
+            seed=self.sc.seed,
+            scenario_hash=summary["scenario_hash"],
+            summary=summary,
+            summary_hash=summary_hash,
+            final_day=self.today,
+            transactions=self.tx_count,
+        )

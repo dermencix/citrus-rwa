@@ -52,6 +52,14 @@ const MESSAGES: Record<string, string> = {
   ListingStale: "Satıcının elinde artık yeterli varlık veya onay yok",
   // SimClock
   DayNotInFuture: "Gün yalnızca ileri alınabilir",
+  // HalBuyer
+  InvalidProduct: "Hal ürün ayarı geçersiz",
+  ProductNotConfigured: "Hal bu ürün ve kaliteyi almıyor",
+  ZeroAmount: "Miktar sıfır olamaz",
+  LotNotActive: "Hal süresi dolmuş partiyi almaz",
+  DailyLimitExceeded: "Hal'in bugünkü alım kotası yetmiyor",
+  PriceBelowMin: "Hal fiyatı siz bakarken düştü",
+  BudgetExceeded: "Hal'in bütçesi yetmiyor",
   // OpenZeppelin
   AccessControlUnauthorizedAccount: "Bu işlem için yetkiniz yok",
   AccessControlBadConfirmation: "Rol bırakma onayı geçersiz",

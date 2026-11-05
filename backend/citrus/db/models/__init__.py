@@ -1,10 +1,12 @@
 from citrus.db.models.chain import ChainEvent, IndexerState
 from citrus.db.models.offchain import (
+    Actor,
     AuthNonce,
     AuthSession,
     Crop,
     FarmOperation,
     Orchard,
+    PriceObservation,
     ReportEvidence,
     Scenario,
     SimulationRun,
@@ -15,6 +17,9 @@ from citrus.db.models.projections import (
     PROJECTION_TABLES,
     Claimable,
     CropFreeze,
+    HalDailyFill,
+    HalProduct,
+    HalPurchase,
     HarvestReport,
     Listing,
     Lot,
@@ -34,6 +39,7 @@ from citrus.db.models.projections import (
 
 __all__ = [
     "PROJECTION_TABLES",
+    "Actor",
     "AuthNonce",
     "AuthSession",
     "ChainEvent",
@@ -41,6 +47,9 @@ __all__ = [
     "Crop",
     "CropFreeze",
     "FarmOperation",
+    "HalDailyFill",
+    "HalProduct",
+    "HalPurchase",
     "HarvestReport",
     "IndexerState",
     "Listing",
@@ -48,6 +57,7 @@ __all__ = [
     "LotBalance",
     "OperatorApproval",
     "Orchard",
+    "PriceObservation",
     "ProducerAgreement",
     "ReportEvidence",
     "RoleAssignment",

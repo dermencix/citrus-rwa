@@ -1,7 +1,7 @@
 import { NavLink } from "react-router";
 import { useConnect, useConnection, useConnectors, useDisconnect } from "wagmi";
 
-import { DEV_ACCOUNTS, devAccountFor, devConnectorId } from "../lib/connectors";
+import { devAccountFor, devConnectorId, getDevAccounts } from "../lib/connectors";
 import { useClock, useIndexerStatus, useMe } from "../lib/queries";
 import { shortAddress } from "../lib/units";
 import { useSignIn } from "../lib/useSignIn";
@@ -13,6 +13,7 @@ const NAV = [
   { to: "/seasons", label: "Sezonlar" },
   { to: "/market", label: "Pazar" },
   { to: "/lots", label: "Partiler" },
+  { to: "/analytics", label: "Analiz" },
 ];
 
 const ROLE_NAV = [
@@ -63,6 +64,7 @@ function AccountSwitcher() {
 
   return (
     <select
+      aria-label="Hesap"
       className="input w-auto py-1.5"
       value={connector?.id ?? ""}
       onChange={(e) => {
@@ -77,11 +79,13 @@ function AccountSwitcher() {
       title={address}
     >
       <option value="">Hesap seçin…</option>
-      {DEV_ACCOUNTS.filter((a) => devById.has(devConnectorId(a))).map((a) => (
-        <option key={a.key} value={devConnectorId(a)}>
-          {a.label} · {a.hint}
-        </option>
-      ))}
+      {getDevAccounts()
+        .filter((a) => devById.has(devConnectorId(a)))
+        .map((a) => (
+          <option key={a.key} value={devConnectorId(a)}>
+            {a.label} · {a.hint}
+          </option>
+        ))}
       {injected && <option value={injected.id}>Tarayıcı cüzdanı (MetaMask)</option>}
       {address && !current && connector?.type === "injected" && (
         <option value={connector.id} disabled>

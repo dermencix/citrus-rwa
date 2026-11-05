@@ -11,6 +11,19 @@
   --color-brand-600: #ea580c;
   --color-brand-700: #c2410c;
 
+  /* Chart categorical slots (dataviz reference palette, validated light: adjacent CVD ΔE ≥ 9.1).
+     Fixed order, never cycled; three slots are below 3:1 on the surface, so every chart ships
+     direct labels or a table view. */
+  --color-series-1: #2a78d6;
+  --color-series-2: #eb6834;
+  --color-series-3: #1baf7a;
+  --color-series-4: #eda100;
+  --color-series-5: #e87ba4;
+  --color-chart-grid: #e1e0d9;
+  --color-chart-axis: #c3c2b7;
+  --color-status-good: #0ca30c;
+  --color-status-critical: #d03b3b;
+
   --color-leaf-50: #f0fdf4;
   --color-leaf-100: #dcfce7;
   --color-leaf-600: #16a34a;

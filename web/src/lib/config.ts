@@ -9,10 +9,11 @@ import {
   citrusSeasonManagerAbi,
   citrusTreeNftAbi,
   mockSimAbi,
+  halBuyerAbi,
   simClockAbi,
 } from "../generated/contracts";
 import { type S, api, unwrap } from "./api";
-import { DEV_CHAIN_ID, devConnectors } from "./connectors";
+import { DEV_CHAIN_ID, devConnectors, setDevAccounts } from "./connectors";
 
 export type AppConfig = S["ConfigOut"];
 
@@ -31,6 +32,7 @@ export function makeChain(cfg: AppConfig): Chain {
 
 export function makeWagmiConfig(cfg: AppConfig) {
   const chain = makeChain(cfg);
+  setDevAccounts(chain.id === DEV_CHAIN_ID ? cfg.actors : []);
   return createConfig({
     chains: [chain],
     connectors: [...(chain.id === DEV_CHAIN_ID ? devConnectors() : []), injected()],
@@ -52,6 +54,7 @@ export function makeContracts(cfg: AppConfig) {
     harvest: { address: at("CitrusHarvestToken"), abi: citrusHarvestTokenAbi },
     seasons: { address: at("CitrusSeasonManager"), abi: citrusSeasonManagerAbi },
     market: { address: at("CitrusMarketplace"), abi: citrusMarketplaceAbi },
+    hal: { address: at("HalBuyer"), abi: halBuyerAbi },
   } as const;
 }
 

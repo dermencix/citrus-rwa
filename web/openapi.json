@@ -1065,6 +1065,157 @@
         }
       }
     },
+    "/analytics/money-supply": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Money Supply",
+        "operationId": "money_supply_analytics_money_supply_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoneySupplyOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/analytics/stock": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Stock",
+        "operationId": "stock_analytics_stock_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/analytics/prices": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Prices",
+        "operationId": "prices_analytics_prices_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricesOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/hal/products": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Hal Products",
+        "operationId": "hal_products_hal_products_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/HalProductOut"
+                  },
+                  "type": "array",
+                  "title": "Response Hal Products Hal Products Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/hal/purchases": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Hal Purchases",
+        "operationId": "hal_purchases_hal_purchases_get",
+        "parameters": [
+          {
+            "name": "seller",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Seller"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 200,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HalPurchaseOut"
+                  },
+                  "title": "Response Hal Purchases Hal Purchases Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/metadata/v1/trees/{token}": {
       "get": {
         "tags": [
@@ -1156,6 +1307,34 @@
   },
   "components": {
     "schemas": {
+      "ActorOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "hint": {
+            "type": "string",
+            "title": "Hint"
+          },
+          "address": {
+            "type": "string",
+            "title": "Address"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "hint",
+          "address"
+        ],
+        "title": "ActorOut"
+      },
       "AgreementOut": {
         "properties": {
           "kind": {
@@ -1201,6 +1380,29 @@
           "capacity"
         ],
         "title": "CapacityDayOut"
+      },
+      "CheckOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "ok",
+          "detail"
+        ],
+        "title": "CheckOut"
       },
       "ClaimableOut": {
         "properties": {
@@ -1270,6 +1472,13 @@
           "siwe_uri": {
             "type": "string",
             "title": "Siwe Uri"
+          },
+          "actors": {
+            "items": {
+              "$ref": "#/components/schemas/ActorOut"
+            },
+            "type": "array",
+            "title": "Actors"
           }
         },
         "type": "object",
@@ -1278,7 +1487,8 @@
           "rpc_url",
           "contracts",
           "siwe_domain",
-          "siwe_uri"
+          "siwe_uri",
+          "actors"
         ],
         "title": "ConfigOut"
       },
@@ -1309,6 +1519,23 @@
           "variety"
         ],
         "title": "CropOut"
+      },
+      "CropStockOut": {
+        "properties": {
+          "crop_id": {
+            "type": "integer",
+            "title": "Crop Id"
+          },
+          "stock": {
+            "$ref": "#/components/schemas/StockRowOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "crop_id",
+          "stock"
+        ],
+        "title": "CropStockOut"
       },
       "EvidenceIn": {
         "properties": {
@@ -1521,6 +1748,120 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "HalDayOut": {
+        "properties": {
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "crop_id": {
+            "type": "integer",
+            "title": "Crop Id"
+          },
+          "grams": {
+            "type": "integer",
+            "title": "Grams"
+          },
+          "total_price": {
+            "type": "string",
+            "title": "Total Price"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "crop_id",
+          "grams",
+          "total_price"
+        ],
+        "title": "HalDayOut"
+      },
+      "HalProductOut": {
+        "properties": {
+          "crop_id": {
+            "type": "integer",
+            "title": "Crop Id"
+          },
+          "grade": {
+            "type": "integer",
+            "title": "Grade"
+          },
+          "ref_price_per_gram": {
+            "type": "string",
+            "title": "Ref Price Per Gram"
+          },
+          "daily_limit_grams": {
+            "type": "integer",
+            "title": "Daily Limit Grams"
+          },
+          "slope_bps": {
+            "type": "integer",
+            "title": "Slope Bps"
+          },
+          "bought_today": {
+            "type": "integer",
+            "title": "Bought Today"
+          }
+        },
+        "type": "object",
+        "required": [
+          "crop_id",
+          "grade",
+          "ref_price_per_gram",
+          "daily_limit_grams",
+          "slope_bps",
+          "bought_today"
+        ],
+        "title": "HalProductOut"
+      },
+      "HalPurchaseOut": {
+        "properties": {
+          "seller": {
+            "type": "string",
+            "title": "Seller"
+          },
+          "lot_id": {
+            "type": "integer",
+            "title": "Lot Id"
+          },
+          "crop_id": {
+            "type": "integer",
+            "title": "Crop Id"
+          },
+          "grade": {
+            "type": "integer",
+            "title": "Grade"
+          },
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "grams": {
+            "type": "integer",
+            "title": "Grams"
+          },
+          "total_price": {
+            "type": "string",
+            "title": "Total Price"
+          },
+          "block_number": {
+            "type": "integer",
+            "title": "Block Number"
+          }
+        },
+        "type": "object",
+        "required": [
+          "seller",
+          "lot_id",
+          "crop_id",
+          "grade",
+          "day",
+          "grams",
+          "total_price",
+          "block_number"
+        ],
+        "title": "HalPurchaseOut"
       },
       "HolderOut": {
         "properties": {
@@ -1855,6 +2196,48 @@
         ],
         "title": "MeOut"
       },
+      "MoneySupplyOut": {
+        "properties": {
+          "total_minted": {
+            "type": "string",
+            "title": "Total Minted"
+          },
+          "total_held": {
+            "type": "string",
+            "title": "Total Held"
+          },
+          "minted_by_reason": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Minted By Reason"
+          },
+          "held_by_group": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Held By Group"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/CheckOut"
+            },
+            "type": "array",
+            "title": "Checks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total_minted",
+          "total_held",
+          "minted_by_reason",
+          "held_by_group",
+          "checks"
+        ],
+        "title": "MoneySupplyOut"
+      },
       "NonceOut": {
         "properties": {
           "nonce": {
@@ -1946,6 +2329,74 @@
           "listings"
         ],
         "title": "PortfolioOut"
+      },
+      "PricePointOut": {
+        "properties": {
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "price_per_gram": {
+            "type": "string",
+            "title": "Price Per Gram"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "price_per_gram"
+        ],
+        "title": "PricePointOut"
+      },
+      "PriceSeriesOut": {
+        "properties": {
+          "crop_id": {
+            "type": "integer",
+            "title": "Crop Id"
+          },
+          "grade": {
+            "type": "integer",
+            "title": "Grade"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/PricePointOut"
+            },
+            "type": "array",
+            "title": "Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "crop_id",
+          "grade",
+          "points"
+        ],
+        "title": "PriceSeriesOut"
+      },
+      "PricesOut": {
+        "properties": {
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/PriceSeriesOut"
+            },
+            "type": "array",
+            "title": "Series"
+          },
+          "hal_daily": {
+            "items": {
+              "$ref": "#/components/schemas/HalDayOut"
+            },
+            "type": "array",
+            "title": "Hal Daily"
+          }
+        },
+        "type": "object",
+        "required": [
+          "series",
+          "hal_daily"
+        ],
+        "title": "PricesOut"
       },
       "ProvenanceOut": {
         "properties": {
@@ -2286,6 +2737,77 @@
           "mints"
         ],
         "title": "SimSupplyOut"
+      },
+      "StockOut": {
+        "properties": {
+          "total": {
+            "$ref": "#/components/schemas/StockRowOut"
+          },
+          "by_crop": {
+            "items": {
+              "$ref": "#/components/schemas/CropStockOut"
+            },
+            "type": "array",
+            "title": "By Crop"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/CheckOut"
+            },
+            "type": "array",
+            "title": "Checks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "by_crop",
+          "checks"
+        ],
+        "title": "StockOut"
+      },
+      "StockRowOut": {
+        "properties": {
+          "approved": {
+            "type": "integer",
+            "title": "Approved"
+          },
+          "claimed": {
+            "type": "integer",
+            "title": "Claimed"
+          },
+          "claimable": {
+            "type": "integer",
+            "title": "Claimable"
+          },
+          "lost": {
+            "type": "integer",
+            "title": "Lost"
+          },
+          "circulating": {
+            "type": "integer",
+            "title": "Circulating"
+          },
+          "consumed": {
+            "type": "integer",
+            "title": "Consumed"
+          },
+          "wasted": {
+            "type": "integer",
+            "title": "Wasted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "approved",
+          "claimed",
+          "claimable",
+          "lost",
+          "circulating",
+          "consumed",
+          "wasted"
+        ],
+        "title": "StockRowOut"
       },
       "TradeOut": {
         "properties": {

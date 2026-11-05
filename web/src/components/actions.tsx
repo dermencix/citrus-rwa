@@ -5,7 +5,15 @@ import { useConnection, useReadContract } from "wagmi";
 
 import type { S } from "../lib/api";
 import { useContracts } from "../lib/config";
-import { formatKg, formatSim, parseKgToGrams, parseSim, simPerKgToWeiPerGram } from "../lib/units";
+import { explainError } from "../lib/errors";
+import {
+  GRAMS_PER_KG,
+  formatKg,
+  formatSim,
+  parseKgToGrams,
+  parseSim,
+  simPerKgToWeiPerGram,
+} from "../lib/units";
 import { txStep } from "../lib/useTx";
 import { TxButton } from "./TxButton";
 import { Field } from "./ui";
@@ -208,6 +216,82 @@ export function ClaimButton({ lotId, grams }: { lotId: number; grams: number }) 
         }
       >
         {formatKg(grams)} talep et
+      </TxButton>
+    </div>
+  );
+}
+
+const HAL_SLIPPAGE_BPS = 100n; // accept up to 1% below the quote (the quota may fill meanwhile)
+
+/** Sell to the NPC Hal: live quote, then (approval once) + sellToHal. The produce is consumed. */
+export function SellToHal({ lotId, maxGrams }: { lotId: number; maxGrams: number }) {
+  const { address } = useConnection();
+  const contracts = useContracts();
+  const [kg, setKg] = useState(String(maxGrams / 1000).replace(".", ","));
+  const [grams, kgError] = tryParse(() => parseKgToGrams(kg));
+  const valid = grams !== undefined && grams > 0n && grams <= BigInt(maxGrams);
+
+  const quote = useReadContract({
+    ...contracts.hal,
+    functionName: "quote",
+    args: [BigInt(lotId), grams ?? 0n],
+    query: { enabled: valid, refetchInterval: 5_000 },
+  });
+  const approval = useReadContract({
+    ...contracts.harvest,
+    functionName: "isApprovedForAll",
+    args: [address ?? ZERO, contracts.hal.address],
+    query: { enabled: Boolean(address) },
+  });
+  const total = quote.data;
+  const quoteError = quote.error ? explainError(quote.error).message : undefined;
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-2">
+        <input
+          className="input w-28"
+          value={kg}
+          onChange={(e) => setKg(e.target.value)}
+          aria-label="Hal'e satılacak kg"
+        />
+        <span className="text-sm text-stone-500">kg</span>
+      </div>
+      {kg && kgError && <p className="text-xs text-red-600">{kgError}</p>}
+      {grams !== undefined && grams > BigInt(maxGrams) && (
+        <p className="text-xs text-red-600">Elinizdeki miktardan fazla</p>
+      )}
+      {valid && (
+        <p className="text-xs text-stone-500">
+          {total !== undefined
+            ? `Hal teklifi: ${formatSim(total)} (ortalama ${formatSim((total * GRAMS_PER_KG) / grams)}/kg)`
+            : (quoteError ?? "Teklif alınıyor…")}
+        </p>
+      )}
+      <TxButton
+        disabled={!valid || total === undefined}
+        steps={() =>
+          valid && total !== undefined
+            ? [
+                txStep(
+                  "Hal'e onay",
+                  {
+                    ...contracts.harvest,
+                    functionName: "setApprovalForAll",
+                    args: [contracts.hal.address, true],
+                  },
+                  approval.data === true,
+                ),
+                txStep("Hal'e sat", {
+                  ...contracts.hal,
+                  functionName: "sellToHal",
+                  args: [BigInt(lotId), grams, (total * (10_000n - HAL_SLIPPAGE_BPS)) / 10_000n / grams],
+                }),
+              ]
+            : null
+        }
+      >
+        Hal'e sat
       </TxButton>
     </div>
   );

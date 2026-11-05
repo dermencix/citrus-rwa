@@ -14,8 +14,18 @@
 
 .PARAMETER Play
   Also play the M1 lifecycle (contracts/script/PlayLifecycle.s.sol) so every screen has data.
+
+.PARAMETER Scenario
+  Simulate a scenario v2 instead of the M1 single-tree setup: deploys an empty chain (SEED=false)
+  and runs `citrus simulate`, e.g. -Scenario kumluca-100 (a name in scenarios/) or a YAML path.
+
+.PARAMETER Until
+  With -Scenario: stop the simulation after this SimClock day, to continue in the web app.
+
+.PARAMETER Stop
+  Only stop the background Anvil node and exit.
 #>
-param([switch]$Play)
+param([switch]$Play, [string]$Scenario, [int]$Until = -1, [switch]$Stop)
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -40,17 +50,42 @@ function Invoke-Step([string]$title, [scriptblock]$block) {
   if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw "$title failed (exit $LASTEXITCODE)" }
 }
 
+if ($Stop) {
+  Get-Process anvil -ErrorAction SilentlyContinue | Stop-Process -Force
+  Write-Host "Anvil stopped."
+  return
+}
+
 Invoke-Step "Postgres" { docker compose -f (Join-Path $root "docker-compose.yml") up -d --wait }
 
 Invoke-Step "Anvil (restart)" {
   Get-Process anvil -ErrorAction SilentlyContinue | Stop-Process -Force
-  Start-Process -FilePath "anvil" -ArgumentList "--port", "8545", "--silent" -WindowStyle Minimized
+  $anvil = (Get-Command anvil).Source
+  # Created through WMI so Anvil is not tied to this terminal: a process started with Start-Process
+  # stays in the caller's job object and dies when that terminal (or tool) closes.
+  # 20 accounts: role accounts 0-6 plus the scenario investors 7-16.
+  $created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+    CommandLine = "`"$anvil`" --port 8545 --accounts 20 --silent"
+  }
+  if ($created.ReturnValue -ne 0) { throw "Could not start Anvil (WMI return value $($created.ReturnValue))" }
   Wait-Port 8545
+  Write-Host "    Anvil runs in the background; stop it with .\scripts\dev-reset.ps1 -Stop"
+}
+
+if ($Scenario -and $Play) { throw "-Play and -Scenario are alternatives; pick one" }
+$scenarioFile = $null
+if ($Scenario) {
+  $scenarioFile = if (Test-Path $Scenario) { (Resolve-Path $Scenario).Path } else { Join-Path $root "scenarios\$Scenario.yaml" }
+  if (-not (Test-Path $scenarioFile)) { throw "Scenario not found: $Scenario" }
 }
 
 Push-Location (Join-Path $root "contracts")
 try {
-  Invoke-Step "Deploy + seed contracts" { forge script script/DeployLocal.s.sol --rpc-url $rpc --broadcast --quiet }
+  # A scenario mints its own trees and SIM (ids 1..N), so its chain starts empty.
+  $env:SEED = if ($scenarioFile) { "false" } else { "true" }
+  try {
+    Invoke-Step "Deploy contracts" { forge script script/DeployLocal.s.sol --rpc-url $rpc --broadcast --quiet }
+  } finally { Remove-Item Env:SEED }
   if ($Play) {
     Invoke-Step "Play M1 lifecycle" { forge script script/PlayLifecycle.s.sol --rpc-url $rpc --broadcast --quiet }
   }
@@ -59,9 +94,16 @@ try {
 Push-Location (Join-Path $root "backend")
 try {
   Invoke-Step "Database migrations" { uv run citrus db-upgrade }
-  Invoke-Step "Scenario seed" { uv run citrus seed }
-  Invoke-Step "Index" { uv run citrus index }
-  Invoke-Step "Verify" { uv run citrus verify }
+  if ($scenarioFile) {
+    $simArgs = @("run", "citrus", "simulate", "--scenario", $scenarioFile)
+    if ($Until -ge 0) { $simArgs += @("--until", "$Until") }
+    # simulate also indexes, verifies and checks the money/stock reports.
+    Invoke-Step "Simulate $(Split-Path -Leaf $scenarioFile)" { & uv @simArgs }
+  } else {
+    Invoke-Step "Scenario seed" { uv run citrus seed }
+    Invoke-Step "Index" { uv run citrus index }
+    Invoke-Step "Verify" { uv run citrus verify }
+  }
 } finally { Pop-Location }
 
 Write-Host ""

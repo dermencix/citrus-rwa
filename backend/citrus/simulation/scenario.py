@@ -1,0 +1,316 @@
+"""M4 scenario format (scenarios/kumluca-100.yaml): typed models, loader, tree expansion and hash.
+
+Pure: no web3 or database imports, so the simulation runner and tests can use it anywhere.
+"""
+
+import hashlib
+import json
+from dataclasses import dataclass
+from datetime import date
+from enum import IntEnum
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from numpy.random import PCG64, Generator, SeedSequence
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+WEI_PER_SIM = 10**18
+GRAMS_PER_KG = 1000
+BPS = 10_000
+
+# Independent random streams, so adding draws to one never shifts another (see `make_rng`).
+STREAM_TREES = 1
+STREAM_WEATHER = 2
+STREAM_YIELD = 3
+STREAM_GRADE = 4
+STREAM_PRICE = 5
+STREAM_BEHAVIOR = 6
+
+
+class Grade(IntEnum):
+    A = 1
+    B = 2
+    C = 3
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class ReferencePriceSpec(_Model):
+    base_sim_per_kg: int = Field(gt=0)
+    seasonal_amplitude: float = Field(ge=0, lt=1)
+    daily_volatility: float = Field(ge=0, lt=1)
+    mean_reversion: float = Field(default=0.95, ge=0, lt=1)
+
+    @property
+    def base_wei_per_gram(self) -> int:
+        return self.base_sim_per_kg * WEI_PER_SIM // GRAMS_PER_KG
+
+
+class CropSpecV2(_Model):
+    id: int = Field(gt=0)
+    code: str
+    name: str
+    variety: str
+    tree_count: int = Field(gt=0)
+    expected_yield_kg: int = Field(gt=0)
+    planting_year_range: tuple[int, int]
+    list_price_sim: int = Field(gt=0)
+    harvest_window: tuple[int, int]  # days from 1 Sep of the marketing year, inclusive
+    plan_deadline_offset: int = Field(gt=0)
+    daily_capacity: int = Field(gt=0)
+    shelf_life_days: int = Field(gt=0)
+    storage_class: int = Field(ge=0, le=255)
+    alternate_bearing: bool = False
+    weather_sigma: float = Field(default=0.1, gt=0)
+    reference_price: ReferencePriceSpec
+
+    @model_validator(mode="after")
+    def _check(self) -> CropSpecV2:
+        lo, hi = self.planting_year_range
+        if lo > hi:
+            raise ValueError(f"{self.code}: planting_year_range is empty")
+        start, end = self.harvest_window
+        if start > end:
+            raise ValueError(f"{self.code}: harvest_window start > end")
+        if self.window_days * self.daily_capacity < self.tree_count:
+            raise ValueError(f"{self.code}: daily_capacity * window is smaller than tree_count")
+        return self
+
+    @property
+    def window_days(self) -> int:
+        return self.harvest_window[1] - self.harvest_window[0] + 1
+
+
+class OrchardSpecV2(_Model):
+    id: int
+    name: str
+    location_id: int
+    region: str
+    producer: str
+
+
+ActorKind = Literal["admin", "producer", "auditor", "treasury", "investor", "trader"]
+
+
+class ActorSpecV2(_Model):
+    index: int = Field(ge=0)
+    key: str
+    kind: ActorKind
+    label: str
+    hint: str
+    address: str
+    sim_genesis_sim: int = Field(default=0, ge=0)
+
+    @property
+    def sim_genesis_wei(self) -> int:
+        return self.sim_genesis_sim * WEI_PER_SIM
+
+
+class HalSpec(_Model):
+    budget_sim: int = Field(gt=0)
+    slope_bps: int = Field(ge=0, le=BPS)
+    grade_factors_bps: dict[int, int]
+    daily_limit_multiplier: float = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _check(self) -> HalSpec:
+        if set(self.grade_factors_bps) != {g.value for g in Grade}:
+            raise ValueError("hal.grade_factors_bps must define grades 1, 2 and 3")
+        if any(f <= 0 for f in self.grade_factors_bps.values()):
+            raise ValueError("hal.grade_factors_bps must be positive")
+        return self
+
+    @property
+    def budget_wei(self) -> int:
+        return self.budget_sim * WEI_PER_SIM
+
+
+class AgreementSpec(_Model):
+    kind: Literal["harvest_share"]  # the only kind implemented on-chain in v0.1
+    beneficiary_share_bps: int = Field(ge=0, le=BPS)
+
+
+class SeasonSpecV2(_Model):
+    crop: int
+    marketing_year: int  # 2026 => "2026/27"
+    agreement: AgreementSpec | None = None
+
+
+class BehaviorSpec(_Model):
+    no_plan_probability: float = Field(ge=0, le=1)
+    report_rejected_probability: float = Field(ge=0, le=1)
+    no_claim_probability: float = Field(ge=0, le=1)
+    sell_to_hal_share: float = Field(ge=0, le=1)
+    list_on_market_share: float = Field(ge=0, le=1)
+    listing_markup: float = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _check(self) -> BehaviorSpec:
+        if self.sell_to_hal_share + self.list_on_market_share > 1:
+            raise ValueError("behavior: sell_to_hal_share + list_on_market_share must be <= 1")
+        return self
+
+
+class ScenarioV2(_Model):
+    name: str
+    seed: int = Field(ge=0)
+    start_date: date
+    crops: list[CropSpecV2]
+    orchard: OrchardSpecV2
+    actors: list[ActorSpecV2]
+    hal: HalSpec
+    price_scenario: str
+    price_scenarios: dict[str, float]
+    default_agreement: AgreementSpec
+    seasons: list[SeasonSpecV2]
+    behavior: BehaviorSpec
+
+    @model_validator(mode="after")
+    def _check(self) -> ScenarioV2:
+        crop_ids = [c.id for c in self.crops]
+        if len(set(crop_ids)) != len(crop_ids):
+            raise ValueError("duplicate crop id")
+        if self.price_scenario not in self.price_scenarios:
+            raise ValueError(f"price_scenario {self.price_scenario!r} is not in price_scenarios")
+        if any(m <= 0 for m in self.price_scenarios.values()):
+            raise ValueError("price_scenarios multipliers must be positive")
+        for field in ("index", "key", "address"):
+            values = [getattr(a, field) for a in self.actors]
+            if len(set(values)) != len(values):
+                raise ValueError(f"duplicate actor {field}")
+        seen: set[tuple[int, int]] = set()
+        for s in self.seasons:
+            if (s.crop, s.marketing_year) in seen:
+                raise ValueError(f"duplicate season crop={s.crop} marketing_year={s.marketing_year}")
+            seen.add((s.crop, s.marketing_year))
+            if s.crop not in crop_ids:
+                raise ValueError(f"season refers to unknown crop {s.crop}")
+            # Raises if the plan deadline would fall before day 1.
+            season_schedule(self, s)
+        return self
+
+    def crop(self, crop_id: int) -> CropSpecV2:
+        for c in self.crops:
+            if c.id == crop_id:
+                return c
+        raise KeyError(f"unknown crop {crop_id}")
+
+    def actor(self, key: str) -> ActorSpecV2:
+        for a in self.actors:
+            if a.key == key:
+                return a
+        raise KeyError(f"unknown actor {key}")
+
+    @property
+    def investors(self) -> list[ActorSpecV2]:
+        return [a for a in self.actors if a.kind == "investor"]
+
+    @property
+    def price_multiplier(self) -> float:
+        return self.price_scenarios[self.price_scenario]
+
+
+@dataclass(frozen=True, slots=True)
+class TreeSpec:
+    tree_id: int
+    orchard_id: int
+    crop_id: int
+    planting_year: int
+    expected_yield_kg: int  # peak-age expectation for this tree
+    bearing_phase: int | None  # 0/1 for alternate-bearing crops, None otherwise
+
+
+@dataclass(frozen=True, slots=True)
+class SeasonSchedule:
+    """Absolute SimClock days and capacities of one crop season, ready for `SeasonConfig`."""
+
+    crop_id: int
+    marketing_year: int
+    window_start_day: int
+    window_end_day: int
+    plan_deadline_day: int
+    daily_capacity: int
+    shelf_life_days: int
+    storage_class: int
+    beneficiary_share_bps: int
+
+
+def load_scenario_v2(path: Path) -> ScenarioV2:
+    data: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return ScenarioV2.model_validate(data)
+
+
+def make_rng(seed: int, *stream: int) -> Generator:
+    """A `Generator(PCG64)` for one named stream of the scenario seed, e.g. `(STREAM_YIELD, crop, year)`."""
+    return Generator(PCG64(SeedSequence([seed, *stream])))
+
+
+def marketing_year_start_day(scenario: ScenarioV2, marketing_year: int) -> int:
+    """SimClock day of 1 September of `marketing_year`."""
+    return (date(marketing_year, 9, 1) - scenario.start_date).days
+
+
+def marketing_year_of_day(scenario: ScenarioV2, day: int) -> tuple[int, int]:
+    """(marketing year, day offset within it) for a SimClock day."""
+    d = date.fromordinal(scenario.start_date.toordinal() + day)
+    year = d.year if d.month >= 9 else d.year - 1
+    return year, (d - date(year, 9, 1)).days
+
+
+def season_schedule(scenario: ScenarioV2, season: SeasonSpecV2) -> SeasonSchedule:
+    crop = scenario.crop(season.crop)
+    base = marketing_year_start_day(scenario, season.marketing_year)
+    start = base + crop.harvest_window[0]
+    deadline = start - crop.plan_deadline_offset
+    if deadline < 1:
+        raise ValueError(f"{crop.code} {season.marketing_year}: plan deadline day {deadline} is before day 1")
+    agreement = season.agreement or scenario.default_agreement
+    return SeasonSchedule(
+        crop_id=crop.id,
+        marketing_year=season.marketing_year,
+        window_start_day=start,
+        window_end_day=base + crop.harvest_window[1],
+        plan_deadline_day=deadline,
+        daily_capacity=crop.daily_capacity,
+        shelf_life_days=crop.shelf_life_days,
+        storage_class=crop.storage_class,
+        beneficiary_share_bps=agreement.beneficiary_share_bps,
+    )
+
+
+def expand_trees(scenario: ScenarioV2) -> list[TreeSpec]:
+    """Generates the orchard's trees from the seed: ids 1..N in crop order.
+
+    Per tree: planting year uniform in the crop's range, expected yield = crop yield * U(0.9, 1.1)
+    rounded to whole kg, and a random 0/1 bearing phase for alternate-bearing crops.
+    """
+    rng = make_rng(scenario.seed, STREAM_TREES)
+    trees: list[TreeSpec] = []
+    for crop in scenario.crops:
+        lo, hi = crop.planting_year_range
+        for _ in range(crop.tree_count):
+            planting_year = int(rng.integers(lo, hi, endpoint=True))
+            variation = float(rng.uniform(0.9, 1.1))
+            phase = int(rng.integers(0, 2))  # drawn for every tree to keep the stream aligned
+            trees.append(
+                TreeSpec(
+                    tree_id=len(trees) + 1,
+                    orchard_id=scenario.orchard.id,
+                    crop_id=crop.id,
+                    planting_year=planting_year,
+                    expected_yield_kg=max(1, round(crop.expected_yield_kg * variation)),
+                    bearing_phase=phase if crop.alternate_bearing else None,
+                )
+            )
+    return trees
+
+
+def scenario_hash(scenario: ScenarioV2) -> str:
+    """sha256 hex of the scenario's canonical JSON (sorted keys, no whitespace)."""
+    canonical = json.dumps(
+        scenario.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

@@ -23,3 +23,7 @@ dist/
 Thumbs.db
 .vscode/
 .idea/
+
+# Playwright
+web/test-results/
+web/playwright-report/

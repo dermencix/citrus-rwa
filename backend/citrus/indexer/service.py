@@ -1,15 +1,21 @@
 """Indexer entry points used by the CLI and tests."""
 
+import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
+from requests.exceptions import RequestException
 from sqlalchemy import Engine
+from sqlalchemy.exc import OperationalError
 
 from citrus.chain.registry import Deployment, Registry, make_web3
 from citrus.config import Settings
 from citrus.db.session import session_scope
 from citrus.indexer.ingest import IngestResult, ingest
 from citrus.indexer.projector import project, reset_projections
+
+log = logging.getLogger("citrus.indexer")
 
 
 @dataclass
@@ -41,7 +47,34 @@ def rebuild(engine: Engine, registry: Registry) -> int:
         return project(s, chain_id)
 
 
-def follow(engine: Engine, registry: Registry, settings: Settings) -> None:
-    while True:
-        index_once(engine, registry, settings)
-        time.sleep(settings.poll_interval_seconds)
+# Node or database temporarily unreachable (e.g. Anvil restarted). Anything else is a bug and
+# should crash loudly instead of being retried forever.
+TRANSIENT_ERRORS: tuple[type[BaseException], ...] = (RequestException, OperationalError, OSError)
+MAX_BACKOFF_SECONDS = 30.0
+
+
+def follow(
+    engine: Engine,
+    registry: Registry,
+    settings: Settings,
+    *,
+    index: Callable[[Engine, Registry, Settings], IndexRun] = index_once,
+    sleep: Callable[[float], None] = time.sleep,
+    max_rounds: int | None = None,
+) -> None:
+    """Polls for new blocks. Survives node/database outages with exponential backoff."""
+    delay = settings.poll_interval_seconds
+    rounds = 0
+    while max_rounds is None or rounds < max_rounds:
+        rounds += 1
+        try:
+            index(engine, registry, settings)
+        except TRANSIENT_ERRORS as exc:
+            log.warning("indexer: %s; retrying in %.0f s", exc.__class__.__name__, delay)
+            sleep(delay)
+            delay = min(delay * 2, MAX_BACKOFF_SECONDS)
+            continue
+        if delay != settings.poll_interval_seconds:
+            log.info("indexer: connection restored")
+        delay = settings.poll_interval_seconds
+        sleep(delay)

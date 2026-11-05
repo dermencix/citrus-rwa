@@ -8,6 +8,7 @@ import {CitrusTreeNFT} from "../src/CitrusTreeNFT.sol";
 import {CitrusHarvestToken} from "../src/CitrusHarvestToken.sol";
 import {CitrusSeasonManager} from "../src/CitrusSeasonManager.sol";
 import {CitrusMarketplace} from "../src/CitrusMarketplace.sol";
+import {HalBuyer} from "../src/HalBuyer.sol";
 
 /// @notice Deploys and seeds Citrus on a local Anvil node and writes addresses to deployments/31337.json.
 ///
@@ -46,6 +47,9 @@ contract DeployLocal is Script {
             new CitrusHarvestToken(admin, clock, "http://localhost:8000/metadata/v1/lots/{id}.json");
         CitrusSeasonManager seasons = new CitrusSeasonManager(admin, clock, trees, harvest);
         CitrusMarketplace market = new CitrusMarketplace(admin, sim, trees, harvest, treasury, FEE_BPS);
+        // Deployed last so the six addresses above stay the same as before the Hal existed.
+        // It needs no roles on the harvest token: sellers approve it as an operator to burn.
+        HalBuyer hal = new HalBuyer(admin, sim, harvest, clock);
 
         trees.grantRole(trees.SEASON_MANAGER_ROLE(), address(seasons));
         harvest.grantRole(harvest.LOT_MANAGER_ROLE(), address(seasons));
@@ -53,11 +57,14 @@ contract DeployLocal is Script {
         seasons.grantRole(seasons.PRODUCER_ROLE(), producer);
         seasons.grantRole(seasons.AUDITOR_ROLE(), auditor);
 
-        // Seed: the M1 vertical slice starts from a single tree owned by the producer.
-        trees.mint(producer, 1, WASHINGTON);
-        sim.mint(ayse, GENESIS_SIM, "genesis");
-        sim.mint(mehmet, GENESIS_SIM, "genesis");
-        sim.mint(buyer, GENESIS_SIM, "genesis");
+        // SEED=false leaves the chain empty for `citrus simulate`, which applies a scenario's genesis.
+        if (vm.envOr("SEED", true)) {
+            // The M1 vertical slice starts from a single tree owned by the producer.
+            trees.mint(producer, 1, WASHINGTON);
+            sim.mint(ayse, GENESIS_SIM, "genesis");
+            sim.mint(mehmet, GENESIS_SIM, "genesis");
+            sim.mint(buyer, GENESIS_SIM, "genesis");
+        }
 
         vm.stopBroadcast();
 
@@ -69,7 +76,8 @@ contract DeployLocal is Script {
         vm.serializeAddress(obj, "CitrusTreeNFT", address(trees));
         vm.serializeAddress(obj, "CitrusHarvestToken", address(harvest));
         vm.serializeAddress(obj, "CitrusSeasonManager", address(seasons));
-        string memory json = vm.serializeAddress(obj, "CitrusMarketplace", address(market));
+        vm.serializeAddress(obj, "CitrusMarketplace", address(market));
+        string memory json = vm.serializeAddress(obj, "HalBuyer", address(hal));
         // Tests point this at another file under ./deployments so they don't clobber the dev deployment.
         string memory path = vm.envOr("DEPLOYMENTS_FILE", string(DEFAULT_DEPLOYMENTS_FILE));
         vm.createDir(DEPLOYMENTS_DIR, true);

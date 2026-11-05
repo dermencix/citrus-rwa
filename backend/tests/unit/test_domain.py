@@ -2,10 +2,10 @@ from datetime import date
 
 import pytest
 
-from citrus.api.routers.seasons import evidence_hash
 from citrus.api.views import season_label, tree_label, wei
 from citrus.chain.registry import to_json_value
 from citrus.domain.calendar import date_to_day, day_to_date
+from citrus.domain.evidence import evidence_hash
 from citrus.domain.lots import lot_status
 
 

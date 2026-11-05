@@ -65,3 +65,14 @@ export function shortAddress(address: string): string {
 export function shortHash(hash: string): string {
   return `${hash.slice(0, 10)}…${hash.slice(-6)}`;
 }
+
+const WEI_PER_MILLI_SIM = 10n ** 15n;
+
+/** Chart geometry needs plain numbers: whole milli-SIM stays an exact integer (no float math). */
+export function weiToMilliSim(wei: bigint | string): number {
+  return Number(BigInt(wei) / WEI_PER_MILLI_SIM);
+}
+
+export function formatMilliSim(milli: number): string {
+  return formatSim(BigInt(Math.round(milli)) * WEI_PER_MILLI_SIM, 2);
+}

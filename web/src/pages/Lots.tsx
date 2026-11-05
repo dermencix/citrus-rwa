@@ -1,7 +1,7 @@
 import { Link, useParams } from "react-router";
 import { useConnection } from "wagmi";
 
-import { BuyListing, ListForSale } from "../components/actions";
+import { BuyListing, ListForSale, SellToHal } from "../components/actions";
 import {
   Address,
   Card,
@@ -167,6 +167,11 @@ export function LotDetail() {
               {mine && l.status === "Active" && (
                 <Card title="Satışa çıkar">
                   <ListForSale assetType="Harvest" tokenId={l.lot_id} maxGrams={mine.balance} />
+                </Card>
+              )}
+              {mine && l.status === "Active" && (
+                <Card title="Hal'e sat">
+                  <SellToHal lotId={l.lot_id} maxGrams={mine.balance} />
                 </Card>
               )}
               <Card title="İlanlar">

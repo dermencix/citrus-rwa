@@ -5,7 +5,7 @@ from citrus.api import schemas
 from citrus.api.deps import Db, DeploymentDep, SettingsDep, scenario, today
 from citrus.api.views import wei
 from citrus.chain.registry import make_web3
-from citrus.db.models import ChainEvent, Crop, IndexerState, SimBalance, SimSupplyEvent
+from citrus.db.models import Actor, ChainEvent, Crop, IndexerState, SimBalance, SimSupplyEvent
 from citrus.domain.calendar import day_to_date
 
 router = APIRouter(tags=["system"])
@@ -24,14 +24,16 @@ def clock(db: Db) -> schemas.ClockOut:
 
 
 @router.get("/config")
-def config(settings: SettingsDep, deployment: DeploymentDep) -> schemas.ConfigOut:
+def config(db: Db, settings: SettingsDep, deployment: DeploymentDep) -> schemas.ConfigOut:
     """What the web app needs to talk to the chain; read at startup so redeploys need no rebuild."""
+    actors = db.scalars(select(Actor).order_by(Actor.anvil_index)) if deployment.chain_id == 31337 else []
     return schemas.ConfigOut(
         chain_id=deployment.chain_id,
         rpc_url=settings.rpc_url,
         contracts={name: address.lower() for name, address in deployment.addresses.items()},
         siwe_domain=settings.siwe_domain,
         siwe_uri=settings.siwe_uri,
+        actors=[schemas.ActorOut(key=a.key, label=a.label, hint=a.hint, address=a.address) for a in actors],
     )
 
 

@@ -14,12 +14,99 @@ class ClockOut(BaseModel):
     date: date | None
 
 
+class ActorOut(BaseModel):
+    key: str
+    label: str
+    hint: str
+    address: str
+
+
 class ConfigOut(BaseModel):
     chain_id: int
     rpc_url: str
     contracts: dict[str, str]
     siwe_domain: str
     siwe_uri: str
+    # Named local simulation accounts (scenario). Empty outside a seeded local setup.
+    actors: list[ActorOut]
+
+
+class CheckOut(BaseModel):
+    name: str
+    ok: bool
+    detail: str
+
+
+class MoneySupplyOut(BaseModel):
+    total_minted: Wei
+    total_held: Wei
+    minted_by_reason: dict[str, Wei]
+    held_by_group: dict[str, Wei]
+    checks: list[CheckOut]
+
+
+class StockRowOut(BaseModel):
+    approved: int
+    claimed: int
+    claimable: int
+    lost: int
+    circulating: int
+    consumed: int
+    wasted: int
+
+
+class CropStockOut(BaseModel):
+    crop_id: int
+    stock: StockRowOut
+
+
+class StockOut(BaseModel):
+    total: StockRowOut
+    by_crop: list[CropStockOut]
+    checks: list[CheckOut]
+
+
+class PricePointOut(BaseModel):
+    day: int
+    price_per_gram: Wei
+
+
+class PriceSeriesOut(BaseModel):
+    crop_id: int
+    grade: int
+    points: list[PricePointOut]
+
+
+class HalDayOut(BaseModel):
+    day: int
+    crop_id: int
+    grams: int
+    total_price: Wei
+
+
+class PricesOut(BaseModel):
+    series: list[PriceSeriesOut]
+    hal_daily: list[HalDayOut]
+
+
+class HalProductOut(BaseModel):
+    crop_id: int
+    grade: int
+    ref_price_per_gram: Wei
+    daily_limit_grams: int
+    slope_bps: int
+    bought_today: int
+
+
+class HalPurchaseOut(BaseModel):
+    seller: str
+    lot_id: int
+    crop_id: int
+    grade: int
+    day: int
+    grams: int
+    total_price: Wei
+    block_number: int
 
 
 class IndexerStatusOut(BaseModel):

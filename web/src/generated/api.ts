@@ -453,6 +453,91 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/analytics/money-supply": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Money Supply */
+    get: operations["money_supply_analytics_money_supply_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/analytics/stock": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Stock */
+    get: operations["stock_analytics_stock_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/analytics/prices": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Prices */
+    get: operations["prices_analytics_prices_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/hal/products": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Hal Products */
+    get: operations["hal_products_hal_products_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/hal/purchases": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Hal Purchases */
+    get: operations["hal_purchases_hal_purchases_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/metadata/v1/trees/{token}": {
     parameters: {
       query?: never;
@@ -491,6 +576,17 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** ActorOut */
+    ActorOut: {
+      /** Key */
+      key: string;
+      /** Label */
+      label: string;
+      /** Hint */
+      hint: string;
+      /** Address */
+      address: string;
+    };
     /** AgreementOut */
     AgreementOut: {
       /** Kind */
@@ -508,6 +604,15 @@ export interface components {
       planned: number;
       /** Capacity */
       capacity: number;
+    };
+    /** CheckOut */
+    CheckOut: {
+      /** Name */
+      name: string;
+      /** Ok */
+      ok: boolean;
+      /** Detail */
+      detail: string;
     };
     /** ClaimableOut */
     ClaimableOut: {
@@ -537,6 +642,8 @@ export interface components {
       siwe_domain: string;
       /** Siwe Uri */
       siwe_uri: string;
+      /** Actors */
+      actors: components["schemas"]["ActorOut"][];
     };
     /** CropOut */
     CropOut: {
@@ -548,6 +655,12 @@ export interface components {
       name: string;
       /** Variety */
       variety: string;
+    };
+    /** CropStockOut */
+    CropStockOut: {
+      /** Crop Id */
+      crop_id: number;
+      stock: components["schemas"]["StockRowOut"];
     };
     /** EvidenceIn */
     EvidenceIn: {
@@ -620,6 +733,51 @@ export interface components {
     HTTPValidationError: {
       /** Detail */
       detail?: components["schemas"]["ValidationError"][];
+    };
+    /** HalDayOut */
+    HalDayOut: {
+      /** Day */
+      day: number;
+      /** Crop Id */
+      crop_id: number;
+      /** Grams */
+      grams: number;
+      /** Total Price */
+      total_price: string;
+    };
+    /** HalProductOut */
+    HalProductOut: {
+      /** Crop Id */
+      crop_id: number;
+      /** Grade */
+      grade: number;
+      /** Ref Price Per Gram */
+      ref_price_per_gram: string;
+      /** Daily Limit Grams */
+      daily_limit_grams: number;
+      /** Slope Bps */
+      slope_bps: number;
+      /** Bought Today */
+      bought_today: number;
+    };
+    /** HalPurchaseOut */
+    HalPurchaseOut: {
+      /** Seller */
+      seller: string;
+      /** Lot Id */
+      lot_id: number;
+      /** Crop Id */
+      crop_id: number;
+      /** Grade */
+      grade: number;
+      /** Day */
+      day: number;
+      /** Grams */
+      grams: number;
+      /** Total Price */
+      total_price: string;
+      /** Block Number */
+      block_number: number;
     };
     /** HolderOut */
     HolderOut: {
@@ -738,6 +896,23 @@ export interface components {
       /** Roles */
       roles: components["schemas"]["RoleOut"][];
     };
+    /** MoneySupplyOut */
+    MoneySupplyOut: {
+      /** Total Minted */
+      total_minted: string;
+      /** Total Held */
+      total_held: string;
+      /** Minted By Reason */
+      minted_by_reason: {
+        [key: string]: string;
+      };
+      /** Held By Group */
+      held_by_group: {
+        [key: string]: string;
+      };
+      /** Checks */
+      checks: components["schemas"]["CheckOut"][];
+    };
     /** NonceOut */
     NonceOut: {
       /** Nonce */
@@ -770,6 +945,29 @@ export interface components {
       beneficiary_of: components["schemas"]["TreeSeasonOut"][];
       /** Listings */
       listings: components["schemas"]["ListingOut"][];
+    };
+    /** PricePointOut */
+    PricePointOut: {
+      /** Day */
+      day: number;
+      /** Price Per Gram */
+      price_per_gram: string;
+    };
+    /** PriceSeriesOut */
+    PriceSeriesOut: {
+      /** Crop Id */
+      crop_id: number;
+      /** Grade */
+      grade: number;
+      /** Points */
+      points: components["schemas"]["PricePointOut"][];
+    };
+    /** PricesOut */
+    PricesOut: {
+      /** Series */
+      series: components["schemas"]["PriceSeriesOut"][];
+      /** Hal Daily */
+      hal_daily: components["schemas"]["HalDayOut"][];
     };
     /** ProvenanceOut */
     ProvenanceOut: {
@@ -884,6 +1082,31 @@ export interface components {
       total_supply: string;
       /** Mints */
       mints: components["schemas"]["SimMintOut"][];
+    };
+    /** StockOut */
+    StockOut: {
+      total: components["schemas"]["StockRowOut"];
+      /** By Crop */
+      by_crop: components["schemas"]["CropStockOut"][];
+      /** Checks */
+      checks: components["schemas"]["CheckOut"][];
+    };
+    /** StockRowOut */
+    StockRowOut: {
+      /** Approved */
+      approved: number;
+      /** Claimed */
+      claimed: number;
+      /** Claimable */
+      claimable: number;
+      /** Lost */
+      lost: number;
+      /** Circulating */
+      circulating: number;
+      /** Consumed */
+      consumed: number;
+      /** Wasted */
+      wasted: number;
     };
     /** TradeOut */
     TradeOut: {
@@ -1688,6 +1911,118 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PortfolioOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  money_supply_analytics_money_supply_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MoneySupplyOut"];
+        };
+      };
+    };
+  };
+  stock_analytics_stock_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["StockOut"];
+        };
+      };
+    };
+  };
+  prices_analytics_prices_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PricesOut"];
+        };
+      };
+    };
+  };
+  hal_products_hal_products_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HalProductOut"][];
+        };
+      };
+    };
+  };
+  hal_purchases_hal_purchases_get: {
+    parameters: {
+      query?: {
+        seller?: string | null;
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HalPurchaseOut"][];
         };
       };
       /** @description Validation Error */

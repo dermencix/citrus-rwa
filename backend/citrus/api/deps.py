@@ -16,6 +16,9 @@ from citrus.db.session import get_engine, make_sessionmaker
 
 def get_db() -> Iterator[Session]:
     session = make_sessionmaker(get_engine())()
+    # One snapshot per request: an endpoint that runs several SELECTs must not straddle an
+    # indexer commit (e.g. a claim seen in `claimables` but not yet in `lot_balances`).
+    session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
     try:
         yield session
         session.commit()

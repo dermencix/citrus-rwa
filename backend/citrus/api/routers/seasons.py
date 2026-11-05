@@ -1,9 +1,7 @@
-import json
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
-from web3 import Web3
 
 from citrus.api import schemas
 from citrus.api.deps import Db, require_role
@@ -16,6 +14,7 @@ from citrus.db.models import (
     SeasonDayCapacity,
     TreeSeason,
 )
+from citrus.domain.evidence import evidence_hash
 
 router = APIRouter(tags=["seasons"])
 
@@ -130,12 +129,6 @@ def get_report(report_id: int, db: Db) -> schemas.ReportOut:
     if report is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "report not found")
     return _report_out(db, report)
-
-
-def evidence_hash(payload: dict) -> str:
-    """keccak256 of canonical JSON; the producer passes this as `reportHash` to submitReport."""
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return "0x" + Web3.keccak(text=canonical).hex().removeprefix("0x")
 
 
 @router.post("/report-evidence", status_code=status.HTTP_201_CREATED)

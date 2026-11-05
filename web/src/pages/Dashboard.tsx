@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import { useConnection } from "wagmi";
 
-import { ClaimButton, ListForSale } from "../components/actions";
+import { ClaimButton, ListForSale, SellToHal } from "../components/actions";
 import { Card, Empty, Kg, QueryView, Sim, Stat, StatusBadge, treeLabel, TableScroll } from "../components/ui";
 import { devAccountFor } from "../lib/connectors";
 import { usePortfolio } from "../lib/queries";
@@ -85,8 +85,15 @@ export function Dashboard() {
                             <StatusBadge status={l.status} />
                           </summary>
                           {l.status === "Active" && (
-                            <div className="mt-3">
-                              <ListForSale assetType="Harvest" tokenId={l.lot_id} maxGrams={l.balance} />
+                            <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                              <div>
+                                <div className="label">Pazarda sat</div>
+                                <ListForSale assetType="Harvest" tokenId={l.lot_id} maxGrams={l.balance} />
+                              </div>
+                              <div>
+                                <div className="label">Hal&apos;e sat</div>
+                                <SellToHal lotId={l.lot_id} maxGrams={l.balance} />
+                              </div>
                             </div>
                           )}
                         </details>
