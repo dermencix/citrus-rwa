@@ -82,7 +82,7 @@ def test_season_schedules(scenario: ScenarioV2) -> None:
     by_key = {(s.crop, s.marketing_year): season_schedule(scenario, s) for s in scenario.seasons}
     assert len(by_key) == 7
     washington = by_key[(1, 2026)]
-    assert (washington.window_start_day, washington.window_end_day) == (61, 152)  # 1 Nov - 31 Jan
+    assert (washington.window_start_day, washington.window_end_day) == (61, 241)  # 1 Nov - 30 Apr
     assert by_key[(2, 2026)].window_start_day == 181  # 1 Mar 2027
     next_year = by_key[(1, 2027)]
     assert next_year.window_start_day == 365 + 61

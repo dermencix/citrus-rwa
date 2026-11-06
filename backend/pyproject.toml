@@ -7,9 +7,11 @@ dependencies = [
     "alembic>=1.20.1",
     "fastapi>=0.162.0",
     "numpy>=2.5.4",
+    "pypdf>=6.0.0",
     "psycopg[binary]>=3.3.8",
     "pydantic-settings>=2.16.2",
     "pyyaml>=6.0.3",
+    "requests>=2.32.0",
     "sqlalchemy>=2",
     "typer>=0.27.3",
     "uvicorn[standard]>=0.54.0",
@@ -41,7 +43,7 @@ target-version = "py314"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 ignore = ["B008"] # FastAPI's Depends() in defaults
-allowed-confusables = ["ı"] # Turkish dotless i in user-facing text
+allowed-confusables = ["ı", "×", "–", "−"] # Turkish dotless i and typography in user-facing text
 
 [tool.pyright]
 include = ["citrus", "tests"]

@@ -51,7 +51,7 @@ def prices(db: Db) -> schemas.PricesOut:
         )
     ):
         series[(obs.crop_id, obs.grade)].append(
-            schemas.PricePointOut(day=obs.day, price_per_gram=wei(obs.price_per_gram_wei))
+            schemas.PricePointOut(day=obs.day, price_per_gram=wei(obs.price_per_gram_wei), source=obs.source)
         )
     hal_daily = db.execute(
         select(
@@ -89,6 +89,8 @@ def hal_products(db: Db) -> list[schemas.HalProductOut]:
             daily_limit_grams=p.daily_limit_grams,
             slope_bps=p.slope_bps,
             bought_today=fills.get((p.crop_id, p.grade), 0),
+            ref_source_day=p.ref_source_day,
+            ref_source_hash=p.ref_source_hash,
         )
         for p in db.scalars(select(HalProduct).order_by(HalProduct.crop_id, HalProduct.grade))
     ]

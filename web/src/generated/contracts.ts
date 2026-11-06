@@ -1045,6 +1045,415 @@ export const citrusMarketplaceAbi = [
 ] as const;
 
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// CitrusPriceFeed
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+export const citrusPriceFeedAbi = [
+  {
+    type: "constructor",
+    inputs: [
+      { name: "admin", internalType: "address", type: "address" },
+      { name: "clock_", internalType: "contract ISimClock", type: "address" },
+      { name: "heartbeatDays_", internalType: "uint32", type: "uint32" },
+      { name: "maxDeviationBps_", internalType: "uint16", type: "uint16" },
+    ],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    inputs: [],
+    name: "BPS_DENOMINATOR",
+    outputs: [{ name: "", internalType: "uint16", type: "uint16" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [],
+    name: "DEFAULT_ADMIN_ROLE",
+    outputs: [{ name: "", internalType: "bytes32", type: "bytes32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [],
+    name: "FEEDER_ROLE",
+    outputs: [{ name: "", internalType: "bytes32", type: "bytes32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [],
+    name: "ORACLE_ADMIN_ROLE",
+    outputs: [{ name: "", internalType: "bytes32", type: "bytes32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [],
+    name: "REPORT_TYPEHASH",
+    outputs: [{ name: "", internalType: "bytes32", type: "bytes32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [
+      {
+        name: "r",
+        internalType: "struct CitrusPriceFeed.Report",
+        type: "tuple",
+        components: [
+          { name: "cropId", internalType: "uint16", type: "uint16" },
+          { name: "grade", internalType: "uint8", type: "uint8" },
+          { name: "day", internalType: "uint32", type: "uint32" },
+          { name: "pricePerGram", internalType: "uint256", type: "uint256" },
+          { name: "sourceHash", internalType: "bytes32", type: "bytes32" },
+        ],
+      },
+    ],
+    name: "adminSubmit",
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    inputs: [],
+    name: "clock",
+    outputs: [{ name: "", internalType: "contract ISimClock", type: "address" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [
+      {
+        name: "r",
+        internalType: "struct CitrusPriceFeed.Report",
+        type: "tuple",
+        components: [
+          { name: "cropId", internalType: "uint16", type: "uint16" },
+          { name: "grade", internalType: "uint8", type: "uint8" },
+          { name: "day", internalType: "uint32", type: "uint32" },
+          { name: "pricePerGram", internalType: "uint256", type: "uint256" },
+          { name: "sourceHash", internalType: "bytes32", type: "bytes32" },
+        ],
+      },
+    ],
+    name: "digest",
+    outputs: [{ name: "", internalType: "bytes32", type: "bytes32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [],
+    name: "eip712Domain",
+    outputs: [
+      { name: "fields", internalType: "bytes1", type: "bytes1" },
+      { name: "name", internalType: "string", type: "string" },
+      { name: "version", internalType: "string", type: "string" },
+      { name: "chainId", internalType: "uint256", type: "uint256" },
+      { name: "verifyingContract", internalType: "address", type: "address" },
+      { name: "salt", internalType: "bytes32", type: "bytes32" },
+      { name: "extensions", internalType: "uint256[]", type: "uint256[]" },
+    ],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [{ name: "role", internalType: "bytes32", type: "bytes32" }],
+    name: "getRoleAdmin",
+    outputs: [{ name: "", internalType: "bytes32", type: "bytes32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "role", internalType: "bytes32", type: "bytes32" },
+      { name: "account", internalType: "address", type: "address" },
+    ],
+    name: "grantRole",
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "role", internalType: "bytes32", type: "bytes32" },
+      { name: "account", internalType: "address", type: "address" },
+    ],
+    name: "hasRole",
+    outputs: [{ name: "", internalType: "bool", type: "bool" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [],
+    name: "heartbeatDays",
+    outputs: [{ name: "", internalType: "uint32", type: "uint32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "cropId", internalType: "uint16", type: "uint16" },
+      { name: "grade", internalType: "uint8", type: "uint8" },
+    ],
+    name: "isFresh",
+    outputs: [{ name: "", internalType: "bool", type: "bool" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "cropId", internalType: "uint16", type: "uint16" },
+      { name: "grade", internalType: "uint8", type: "uint8" },
+    ],
+    name: "latest",
+    outputs: [
+      { name: "pricePerGram", internalType: "uint256", type: "uint256" },
+      { name: "day", internalType: "uint32", type: "uint32" },
+      { name: "sourceHash", internalType: "bytes32", type: "bytes32" },
+    ],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [],
+    name: "maxDeviationBps",
+    outputs: [{ name: "", internalType: "uint16", type: "uint16" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "role", internalType: "bytes32", type: "bytes32" },
+      { name: "callerConfirmation", internalType: "address", type: "address" },
+    ],
+    name: "renounceRole",
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "role", internalType: "bytes32", type: "bytes32" },
+      { name: "account", internalType: "address", type: "address" },
+    ],
+    name: "revokeRole",
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "heartbeatDays_", internalType: "uint32", type: "uint32" },
+      { name: "maxDeviationBps_", internalType: "uint16", type: "uint16" },
+    ],
+    name: "setConfig",
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    inputs: [
+      {
+        name: "r",
+        internalType: "struct CitrusPriceFeed.Report",
+        type: "tuple",
+        components: [
+          { name: "cropId", internalType: "uint16", type: "uint16" },
+          { name: "grade", internalType: "uint8", type: "uint8" },
+          { name: "day", internalType: "uint32", type: "uint32" },
+          { name: "pricePerGram", internalType: "uint256", type: "uint256" },
+          { name: "sourceHash", internalType: "bytes32", type: "bytes32" },
+        ],
+      },
+      { name: "signature", internalType: "bytes", type: "bytes" },
+    ],
+    name: "submit",
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    inputs: [{ name: "interfaceId", internalType: "bytes4", type: "bytes4" }],
+    name: "supportsInterface",
+    outputs: [{ name: "", internalType: "bool", type: "bool" }],
+    stateMutability: "view",
+  },
+  { type: "event", anonymous: false, inputs: [], name: "EIP712DomainChanged" },
+  {
+    type: "event",
+    anonymous: false,
+    inputs: [
+      {
+        name: "heartbeatDays",
+        internalType: "uint32",
+        type: "uint32",
+        indexed: false,
+      },
+      {
+        name: "maxDeviationBps",
+        internalType: "uint16",
+        type: "uint16",
+        indexed: false,
+      },
+    ],
+    name: "FeedConfigUpdated",
+  },
+  {
+    type: "event",
+    anonymous: false,
+    inputs: [
+      { name: "cropId", internalType: "uint16", type: "uint16", indexed: true },
+      { name: "grade", internalType: "uint8", type: "uint8", indexed: true },
+      { name: "day", internalType: "uint32", type: "uint32", indexed: false },
+      {
+        name: "pricePerGram",
+        internalType: "uint256",
+        type: "uint256",
+        indexed: false,
+      },
+      {
+        name: "sourceHash",
+        internalType: "bytes32",
+        type: "bytes32",
+        indexed: false,
+      },
+      {
+        name: "signer",
+        internalType: "address",
+        type: "address",
+        indexed: false,
+      },
+      {
+        name: "adminOverride",
+        internalType: "bool",
+        type: "bool",
+        indexed: false,
+      },
+    ],
+    name: "PriceReported",
+  },
+  {
+    type: "event",
+    anonymous: false,
+    inputs: [
+      { name: "role", internalType: "bytes32", type: "bytes32", indexed: true },
+      {
+        name: "previousAdminRole",
+        internalType: "bytes32",
+        type: "bytes32",
+        indexed: true,
+      },
+      {
+        name: "newAdminRole",
+        internalType: "bytes32",
+        type: "bytes32",
+        indexed: true,
+      },
+    ],
+    name: "RoleAdminChanged",
+  },
+  {
+    type: "event",
+    anonymous: false,
+    inputs: [
+      { name: "role", internalType: "bytes32", type: "bytes32", indexed: true },
+      {
+        name: "account",
+        internalType: "address",
+        type: "address",
+        indexed: true,
+      },
+      {
+        name: "sender",
+        internalType: "address",
+        type: "address",
+        indexed: true,
+      },
+    ],
+    name: "RoleGranted",
+  },
+  {
+    type: "event",
+    anonymous: false,
+    inputs: [
+      { name: "role", internalType: "bytes32", type: "bytes32", indexed: true },
+      {
+        name: "account",
+        internalType: "address",
+        type: "address",
+        indexed: true,
+      },
+      {
+        name: "sender",
+        internalType: "address",
+        type: "address",
+        indexed: true,
+      },
+    ],
+    name: "RoleRevoked",
+  },
+  { type: "error", inputs: [], name: "AccessControlBadConfirmation" },
+  {
+    type: "error",
+    inputs: [
+      { name: "account", internalType: "address", type: "address" },
+      { name: "neededRole", internalType: "bytes32", type: "bytes32" },
+    ],
+    name: "AccessControlUnauthorizedAccount",
+  },
+  {
+    type: "error",
+    inputs: [
+      { name: "previous", internalType: "uint256", type: "uint256" },
+      { name: "price", internalType: "uint256", type: "uint256" },
+      { name: "maxDeviationBps", internalType: "uint16", type: "uint16" },
+    ],
+    name: "DeviationTooLarge",
+  },
+  { type: "error", inputs: [], name: "ECDSAInvalidSignature" },
+  {
+    type: "error",
+    inputs: [{ name: "length", internalType: "uint256", type: "uint256" }],
+    name: "ECDSAInvalidSignatureLength",
+  },
+  {
+    type: "error",
+    inputs: [{ name: "s", internalType: "bytes32", type: "bytes32" }],
+    name: "ECDSAInvalidSignatureS",
+  },
+  {
+    type: "error",
+    inputs: [
+      { name: "day", internalType: "uint32", type: "uint32" },
+      { name: "today", internalType: "uint32", type: "uint32" },
+    ],
+    name: "FutureReport",
+  },
+  { type: "error", inputs: [], name: "InvalidConfig" },
+  { type: "error", inputs: [], name: "InvalidReport" },
+  { type: "error", inputs: [], name: "InvalidShortString" },
+  {
+    type: "error",
+    inputs: [{ name: "signer", internalType: "address", type: "address" }],
+    name: "SignerNotFeeder",
+  },
+  {
+    type: "error",
+    inputs: [
+      { name: "day", internalType: "uint32", type: "uint32" },
+      { name: "lastDay", internalType: "uint32", type: "uint32" },
+    ],
+    name: "StaleReport",
+  },
+  {
+    type: "error",
+    inputs: [{ name: "str", internalType: "string", type: "string" }],
+    name: "StringTooLong",
+  },
+] as const;
+
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // CitrusSeasonManager
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -2651,6 +3060,13 @@ export const halBuyerAbi = [
   },
   {
     type: "function",
+    inputs: [],
+    name: "priceFeed",
+    outputs: [{ name: "", internalType: "contract CitrusPriceFeed", type: "address" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
     inputs: [
       { name: "cropId", internalType: "uint16", type: "uint16" },
       { name: "grade", internalType: "uint8", type: "uint8" },
@@ -2723,6 +3139,19 @@ export const halBuyerAbi = [
   },
   {
     type: "function",
+    inputs: [
+      {
+        name: "feed",
+        internalType: "contract CitrusPriceFeed",
+        type: "address",
+      },
+    ],
+    name: "setPriceFeed",
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
     inputs: [],
     name: "sim",
     outputs: [{ name: "", internalType: "contract IERC20", type: "address" }],
@@ -2734,6 +3163,16 @@ export const halBuyerAbi = [
     name: "supportsInterface",
     outputs: [{ name: "", internalType: "bool", type: "bool" }],
     stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "cropId", internalType: "uint16", type: "uint16" },
+      { name: "grade", internalType: "uint8", type: "uint8" },
+    ],
+    name: "syncFromFeed",
+    outputs: [],
+    stateMutability: "nonpayable",
   },
   {
     type: "event",
@@ -2778,6 +3217,19 @@ export const halBuyerAbi = [
     type: "event",
     anonymous: false,
     inputs: [
+      {
+        name: "feed",
+        internalType: "address",
+        type: "address",
+        indexed: false,
+      },
+    ],
+    name: "PriceFeedSet",
+  },
+  {
+    type: "event",
+    anonymous: false,
+    inputs: [
       { name: "cropId", internalType: "uint16", type: "uint16", indexed: true },
       { name: "grade", internalType: "uint8", type: "uint8", indexed: true },
       {
@@ -2800,6 +3252,28 @@ export const halBuyerAbi = [
       },
     ],
     name: "ProductConfigured",
+  },
+  {
+    type: "event",
+    anonymous: false,
+    inputs: [
+      { name: "cropId", internalType: "uint16", type: "uint16", indexed: true },
+      { name: "grade", internalType: "uint8", type: "uint8", indexed: true },
+      { name: "day", internalType: "uint32", type: "uint32", indexed: false },
+      {
+        name: "refPricePerGram",
+        internalType: "uint256",
+        type: "uint256",
+        indexed: false,
+      },
+      {
+        name: "sourceHash",
+        internalType: "bytes32",
+        type: "bytes32",
+        indexed: false,
+      },
+    ],
+    name: "ReferenceSynced",
   },
   {
     type: "event",
@@ -2886,6 +3360,14 @@ export const halBuyerAbi = [
     ],
     name: "DailyLimitExceeded",
   },
+  {
+    type: "error",
+    inputs: [
+      { name: "cropId", internalType: "uint16", type: "uint16" },
+      { name: "grade", internalType: "uint8", type: "uint8" },
+    ],
+    name: "FeedNotFresh",
+  },
   { type: "error", inputs: [], name: "InvalidProduct" },
   {
     type: "error",
@@ -2900,6 +3382,7 @@ export const halBuyerAbi = [
     ],
     name: "PriceBelowMin",
   },
+  { type: "error", inputs: [], name: "PriceFeedNotSet" },
   {
     type: "error",
     inputs: [

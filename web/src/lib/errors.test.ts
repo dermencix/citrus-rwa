@@ -8,6 +8,7 @@ import {
   citrusTreeNftAbi,
   mockSimAbi,
   halBuyerAbi,
+  citrusPriceFeedAbi,
   simClockAbi,
 } from "../generated/contracts";
 import { errorMessage, explainError } from "./errors";
@@ -45,6 +46,7 @@ describe("explainError", () => {
       mockSimAbi,
       simClockAbi,
       halBuyerAbi,
+      citrusPriceFeedAbi,
     ];
     const names = new Set(abis.flatMap((abi) => abi.filter((i) => i.type === "error").map((i) => i.name)));
     // SafeCast overflow can't happen with batch sizes the UI sends; the raw name is shown if it ever does.

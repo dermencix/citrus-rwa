@@ -116,3 +116,12 @@ export const usePrices = () =>
 
 export const useHalProducts = () =>
   useQuery({ queryKey: [KEY, "hal", "products"], queryFn: () => unwrap(api.GET("/hal/products")) });
+
+export const useFeed = () =>
+  useQuery({
+    queryKey: [KEY, "feed"],
+    queryFn: () => unwrap(api.GET("/feed/latest", { params: { query: {} } })),
+  });
+
+export const useDataSources = () =>
+  useQuery({ queryKey: [KEY, "data", "sources"], queryFn: () => unwrap(api.GET("/data/sources")) });

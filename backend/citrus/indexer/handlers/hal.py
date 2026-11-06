@@ -21,6 +21,8 @@ def product_configured(s: Session, e: ChainEvent) -> None:
     product.ref_price_per_gram = Decimal(e.args["refPricePerGram"])
     product.daily_limit_grams = int(e.args["dailyLimitGrams"])
     product.slope_bps = int(e.args["slopeBps"])
+    product.ref_source_day = None  # set by hand, not from the feed
+    product.ref_source_hash = None
 
 
 @on(C, "HalPurchase")

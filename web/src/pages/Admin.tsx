@@ -4,13 +4,13 @@ import { getAddress, isAddress } from "viem";
 
 import { RoleGate } from "../components/RoleGate";
 import { TxButton } from "../components/TxButton";
-import { Card, Empty, Field, QueryView, StatusBadge } from "../components/ui";
+import { Badge, Card, Empty, Field, QueryView, StatusBadge, TableScroll } from "../components/ui";
 import type { S } from "../lib/api";
 import { useContracts } from "../lib/config";
 import { devAccountByKey, getDevAccounts } from "../lib/connectors";
-import { useCrops, useSeasonTrees, useSeasons, useTrees } from "../lib/queries";
+import { useCrops, useFeed, useHalProducts, useSeasonTrees, useSeasons, useTrees } from "../lib/queries";
 import { useSimCalendar } from "../lib/time";
-import { parseKgToGrams, parseSim, simPerKgToWeiPerGram } from "../lib/units";
+import { formatMilliSim, parseKgToGrams, parseSim, simPerKgToWeiPerGram, weiToMilliSim } from "../lib/units";
 import { type TxStep, txStep } from "../lib/useTx";
 import { SeasonStepper, useCropName } from "./Seasons";
 
@@ -464,6 +464,143 @@ function HalConfigForm() {
   );
 }
 
+const GRADES: Record<number, string> = { 1: "A", 2: "B", 3: "C" };
+
+/** M5 mock oracle: what the feeder signed, whether it is fresh, and syncing the Hal to it. */
+function PriceFeedCard() {
+  const contracts = useContracts();
+  const feed = useFeed();
+  const products = useHalProducts();
+  const cropName = useCropName();
+  const { shortDay } = useSimCalendar();
+  const [heartbeat, setHeartbeat] = useState("");
+  const [deviation, setDeviation] = useState("");
+  return (
+    <Card title="Fiyat feed'i">
+      <QueryView query={feed}>
+        {(f) => {
+          const halRef = new Map((products.data ?? []).map((p) => [`${p.crop_id}-${p.grade}`, p]));
+          const hb = Number(heartbeat || f.heartbeat_days || 0);
+          const dev = Math.round(Number(deviation || (f.max_deviation_bps ?? 0) / 100) * 100);
+          const configValid = Number.isInteger(hb) && hb > 0 && dev > 0 && dev <= 10_000;
+          return (
+            <>
+              <p className="mb-3 text-sm text-stone-600">
+                Feeder hesabı fiyatı EIP-712 ile imzalar, herkes zincire iletebilir. Hal, bayat olmayan feed
+                fiyatını izinsiz <code className="font-mono">syncFromFeed</code> ile referans alır. Bayatlık
+                sınırı {f.heartbeat_days ?? "—"} gün, sapma sınırı %{(f.max_deviation_bps ?? 0) / 100}.
+              </p>
+              {f.latest.length === 0 ? (
+                <Empty>
+                  Henüz rapor yok. Simülasyon her hafta raporlar; elle:{" "}
+                  <code className="font-mono">citrus feed publish</code>.
+                </Empty>
+              ) : (
+                <TableScroll>
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>Ürün</th>
+                        <th>Kalite</th>
+                        <th className="text-right">Feed fiyatı</th>
+                        <th>Gün</th>
+                        <th>Kanıt</th>
+                        <th className="text-right">Hal referansı</th>
+                        <th />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {f.latest.map((x) => {
+                        const product = halRef.get(`${x.crop_id}-${x.grade}`);
+                        const synced = product?.ref_source_hash === x.source_hash;
+                        return (
+                          <tr key={`${x.crop_id}-${x.grade}`}>
+                            <td>{cropName(x.crop_id)}</td>
+                            <td>{GRADES[x.grade] ?? x.grade}</td>
+                            <td className="text-right">
+                              {formatMilliSim(weiToMilliSim(BigInt(x.price_per_gram) * 1000n))}/kg
+                            </td>
+                            <td>
+                              {shortDay(x.day)}{" "}
+                              <Badge tone={x.fresh ? "green" : "amber"}>{x.fresh ? "Güncel" : "Bayat"}</Badge>
+                            </td>
+                            <td title={x.source_hash}>
+                              {x.evidence_kind === "halgov"
+                                ? `hal.gov.tr · ${x.evidence_week}`
+                                : (x.evidence_kind ?? "—")}
+                            </td>
+                            <td className="text-right">
+                              {product
+                                ? `${formatMilliSim(weiToMilliSim(BigInt(product.ref_price_per_gram) * 1000n))}/kg`
+                                : "Hal almıyor"}
+                            </td>
+                            <td className="text-right">
+                              {product && !synced && x.fresh && (
+                                <TxButton
+                                  steps={() => [
+                                    txStep("Hal'i feed'e senkronla", {
+                                      ...contracts.hal,
+                                      functionName: "syncFromFeed",
+                                      args: [x.crop_id, x.grade],
+                                    }),
+                                  ]}
+                                >
+                                  Hal'i senkronla
+                                </TxButton>
+                              )}
+                              {synced && <span className="text-xs text-stone-500">Senkron</span>}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </TableScroll>
+              )}
+              <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                <Field label="Bayatlık sınırı (gün)">
+                  <input
+                    className="input"
+                    placeholder={String(f.heartbeat_days ?? 14)}
+                    value={heartbeat}
+                    onChange={(e) => setHeartbeat(e.target.value)}
+                  />
+                </Field>
+                <Field label="Sapma sınırı (%)">
+                  <input
+                    className="input"
+                    placeholder={String((f.max_deviation_bps ?? 3000) / 100)}
+                    value={deviation}
+                    onChange={(e) => setDeviation(e.target.value)}
+                  />
+                </Field>
+                <div className="flex items-end">
+                  <TxButton
+                    disabled={!configValid || (!heartbeat && !deviation)}
+                    steps={() =>
+                      configValid
+                        ? [
+                            txStep("Feed ayarı", {
+                              ...contracts.feed,
+                              functionName: "setConfig",
+                              args: [hb, dev],
+                            }),
+                          ]
+                        : null
+                    }
+                  >
+                    Feed ayarını kaydet
+                  </TxButton>
+                </div>
+              </div>
+            </>
+          );
+        }}
+      </QueryView>
+    </Card>
+  );
+}
+
 export function Admin() {
   const seasons = useSeasons();
   return (
@@ -490,6 +627,7 @@ export function Admin() {
       </Card>
       <OpenSeasonForm />
       <HalConfigForm />
+      <PriceFeedCard />
       <MintForms />
     </RoleGate>
   );

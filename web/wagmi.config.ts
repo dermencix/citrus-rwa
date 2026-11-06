@@ -16,6 +16,7 @@ export default defineConfig({
         "CitrusSeasonManager.sol/**",
         "CitrusMarketplace.sol/**",
         "HalBuyer.sol/**",
+        "CitrusPriceFeed.sol/**",
       ],
     }),
   ],

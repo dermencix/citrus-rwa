@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     scenario_file: Path = REPO_ROOT / "scenarios" / "kumluca-2026.yaml"
     public_base_url: str = "http://localhost:8000"
 
+    # M5 real data (ADR-0003). Raw downloads and built datasets stay out of git.
+    data_dir: Path = REPO_ROOT / "data"
+    http_delay_seconds: float = 1.0  # politeness delay between requests to a data source
+    http_timeout_seconds: float = 60.0
+    http_user_agent: str = "citrus-sim/0.2 (hobby research project; non-commercial)"
+
 
 @lru_cache
 def get_settings() -> Settings:

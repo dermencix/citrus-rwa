@@ -37,7 +37,8 @@ class Actor(Base):
 
 
 class PriceObservation(Base):
-    """Reference price series (simulated in M4; later from wholesale market data)."""
+    """Reference price series per scenario day: simulated (`sim:*`), real (`halgov`) or gap-filled
+    (`model-fill`)."""
 
     __tablename__ = "price_observations"
 
@@ -46,6 +47,8 @@ class PriceObservation(Base):
     day: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     price_per_gram_wei: Mapped[Decimal] = mapped_column(Uint256)
     source: Mapped[str] = mapped_column(String(40))
+    # Content hash of the market rows behind a real price (the feed report's sourceHash), if any.
+    source_ref: Mapped[str | None] = mapped_column(String(66))
 
 
 class Crop(Base):
@@ -103,6 +106,16 @@ class ReportEvidence(Base):
     report_hash: Mapped[str] = mapped_column(String(66), primary_key=True)
     payload: Mapped[dict[str, Any]] = mapped_column(JsonB)
     created_by: Mapped[str] = mapped_column(String(42))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class FeedEvidence(Base):
+    """The data behind a price feed report; its keccak hash is the report's `sourceHash` (ADR-0003)."""
+
+    __tablename__ = "feed_evidence"
+
+    source_hash: Mapped[str] = mapped_column(String(66), primary_key=True)
+    payload: Mapped[dict[str, Any]] = mapped_column(JsonB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

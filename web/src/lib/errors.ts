@@ -60,6 +60,21 @@ const MESSAGES: Record<string, string> = {
   DailyLimitExceeded: "Hal'in bugünkü alım kotası yetmiyor",
   PriceBelowMin: "Hal fiyatı siz bakarken düştü",
   BudgetExceeded: "Hal'in bütçesi yetmiyor",
+  PriceFeedNotSet: "Hal'e bağlı bir fiyat feed'i yok",
+  FeedNotFresh: "Feed'de bu ürün için güncel (bayat olmayan) fiyat yok",
+  // CitrusPriceFeed
+  InvalidReport: "Fiyat raporu geçersiz",
+  InvalidConfig: "Feed ayarı geçersiz",
+  SignerNotFeeder: "Raporu imzalayan adres feeder değil",
+  StaleReport: "Bu ürün için aynı veya daha yeni bir gün zaten raporlandı",
+  FutureReport: "Rapor günü simülasyon gününden ileride",
+  DeviationTooLarge: "Fiyat önceki rapora göre izin verilenden fazla değişiyor",
+  ECDSAInvalidSignature: "İmza geçersiz",
+  ECDSAInvalidSignatureLength: "İmza uzunluğu geçersiz",
+  ECDSAInvalidSignatureS: "İmza geçersiz",
+  // EIP712 domain strings (only at deploy time)
+  InvalidShortString: "Geçersiz kısa metin",
+  StringTooLong: "Metin çok uzun",
   // OpenZeppelin
   AccessControlUnauthorizedAccount: "Bu işlem için yetkiniz yok",
   AccessControlBadConfirmation: "Rol bırakma onayı geçersiz",

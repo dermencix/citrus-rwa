@@ -104,7 +104,7 @@ def test_outputs_are_ints(scenario: ScenarioV2, trees: list[TreeSpec]) -> None:
             assert type(grams) is int and grams > 0
             assert type(grade) is int and grade in (1, 2, 3)
     prices = washington_prices(scenario, 42)
-    assert len(prices) == 92 * 3
+    assert len(prices) == 181 * 3  # Washington window: 1 Nov - 30 Apr
     assert all(type(k[0]) is int and type(v) is int and v > 0 for k, v in prices.items())
     crop = scenario.crop(WASHINGTON)
     assert type(expected_revenue(61, 80_000, scenario, crop)) is int
@@ -169,16 +169,16 @@ def test_alternate_bearing_flips_between_years(trees: list[TreeSpec]) -> None:
 
 def test_prices_follow_grades_and_scenario(scenario: ScenarioV2) -> None:
     prices = washington_prices(scenario, 42)
-    for day in range(61, 153):
+    for day in range(61, 242):
         assert prices[(day, 1)] > prices[(day, 2)] > prices[(day, 3)]
     crop = scenario.crop(WASHINGTON)
     # base 25 SIM/kg = 25e15 wei/g; mid-window the seasonal curve is at 1 - amplitude
-    mid = expected_price_per_gram(scenario, crop, (61 + 152) // 2, 1)
+    mid = expected_price_per_gram(scenario, crop, (61 + 241) // 2, 1)
     assert mid == pytest.approx(25 * 10**15 * 0.85, rel=1e-3)
     scarce = scenario.model_copy(update={"price_scenario": "kitlik"})
     assert expected_price_per_gram(scarce, crop, 100, 1) > expected_price_per_gram(scenario, crop, 100, 1)
     # random walk stays reasonably near the forecast
-    for day in range(61, 153):
+    for day in range(61, 242):
         ratio = prices[(day, 1)] / expected_price_per_gram(scenario, crop, day, 1)
         assert 0.7 < ratio < 1.4
 
@@ -188,9 +188,9 @@ def test_prices_follow_grades_and_scenario(scenario: ScenarioV2) -> None:
 
 def test_best_harvest_day_maximizes_expected_revenue(scenario: ScenarioV2) -> None:
     crop = scenario.crop(WASHINGTON)
-    days = range(61, 153)
+    days = range(61, 242)
     best = best_harvest_day(days, 80_000, scenario, crop)
-    assert best in (61, 152)  # window edges carry the seasonal premium
+    assert best in (61, 241)  # window edges carry the seasonal premium
     revenue = expected_revenue(best, 80_000, scenario, crop)
     assert all(expected_revenue(d, 80_000, scenario, crop) <= revenue for d in days)
     assert best_harvest_day(range(100, 110), 80_000, scenario, crop) == 100  # farthest from mid-window
@@ -203,7 +203,7 @@ def test_hal_daily_limit(scenario: ScenarioV2, trees: list[TreeSpec]) -> None:
     crop = scenario.crop(WASHINGTON)
     limit = hal_daily_limit_grams(scenario, crop, trees, 2026)
     total = sum(expected_tree_grams(t, 2026) for t in trees if t.crop_id == WASHINGTON)
-    assert limit == pytest.approx(1.5 * total / 92, abs=1)
+    assert limit == pytest.approx(1.5 * total / 181, abs=1)
 
 
 def test_hal_quote_matches_contract_rules() -> None:

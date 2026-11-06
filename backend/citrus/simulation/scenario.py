@@ -1,4 +1,5 @@
-"""M4 scenario format (scenarios/kumluca-100.yaml): typed models, loader, tree expansion and hash.
+"""Scenario format (scenarios/kumluca-100.yaml): typed models, loader, tree expansion and hash.
+M5 adds real-data sources (`prices`, `weather`, per-crop `market_series`; ADR-0003).
 
 Pure: no web3 or database imports, so the simulation runner and tests can use it anywhere.
 """
@@ -14,6 +15,8 @@ from typing import Any, Literal
 import yaml
 from numpy.random import PCG64, Generator, SeedSequence
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from citrus.data.specs import MarketSeriesSpec, PriceSourceSpec, WeatherSourceSpec
 
 WEI_PER_SIM = 10**18
 GRAMS_PER_KG = 1000
@@ -66,6 +69,7 @@ class CropSpecV2(_Model):
     alternate_bearing: bool = False
     weather_sigma: float = Field(default=0.1, gt=0)
     reference_price: ReferencePriceSpec
+    market_series: MarketSeriesSpec | None = None  # real price rows for this crop (M5)
 
     @model_validator(mode="after")
     def _check(self) -> CropSpecV2:
@@ -92,7 +96,7 @@ class OrchardSpecV2(_Model):
     producer: str
 
 
-ActorKind = Literal["admin", "producer", "auditor", "treasury", "investor", "trader"]
+ActorKind = Literal["admin", "producer", "auditor", "treasury", "investor", "trader", "oracle"]
 
 
 class ActorSpecV2(_Model):
@@ -167,6 +171,8 @@ class ScenarioV2(_Model):
     default_agreement: AgreementSpec
     seasons: list[SeasonSpecV2]
     behavior: BehaviorSpec
+    prices: PriceSourceSpec = PriceSourceSpec()
+    weather: WeatherSourceSpec = WeatherSourceSpec()
 
     @model_validator(mode="after")
     def _check(self) -> ScenarioV2:
@@ -190,6 +196,14 @@ class ScenarioV2(_Model):
                 raise ValueError(f"season refers to unknown crop {s.crop}")
             # Raises if the plan deadline would fall before day 1.
             season_schedule(self, s)
+        if self.prices.mode != "model":
+            missing = [c.code for c in self.crops if c.market_series is None]
+            if missing:
+                raise ValueError(f"prices.mode={self.prices.mode} needs market_series for {missing}")
+            if self.prices.mode == "replay" and self.prices.replay_start is None:
+                raise ValueError("prices.mode=replay needs prices.replay_start")
+        if self.weather.mode == "replay" and not self.weather.years:
+            raise ValueError("weather.mode=replay needs weather.years")
         return self
 
     def crop(self, crop_id: int) -> CropSpecV2:

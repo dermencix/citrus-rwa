@@ -1,7 +1,7 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.3 (v0.1 tamamlandı)  
-**Tarih:** 5 Kasım 2026  
+**Sürüm:** 0.4 (M5)  
+**Tarih:** 6 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
 
@@ -37,6 +37,8 @@ Bir kullanıcı yerel blockchain'e cüzdanıyla giriş yapabildiğinde (SIWE), S
 ## 2. Başlangıç bahçesi ve veri varsayımları
 
 İlk veri seti tamamen **sentetik**tir. Verim, fiyat, hasat penceresi ve maliyetler örnek değerlerdir; gerçek bölge ortalaması olarak kullanılmamalıdır. Gerçek veri aranırsa komşu Finike (coğrafi işaretli Finike portakalı) iyi bir başlangıç noktası olabilir.
+
+**M5:** Simülasyon gerçek hal fiyatı ve hava verisiyle de çalışabilir (`prices.mode: replay | bootstrap`, `weather.mode: replay`). Kaynaklar ve kalite sorunları [araştırma notunda](research/m5-veri-kaynaklari.md), kararlar [ADR-0003](adr/0003-m5-gercek-veri-ve-oracle.md)'te. Gerçek veriye göre tablodaki iki varsayım düzeltildi: Washington'ın hasat penceresi pratikte Kasım–Nisan, mandalina verimi Antalya ortalamasında ~110 kg/ağaç. Tablo M1–M4 senaryosunun tarihsel varsayımı olarak bırakılmıştır.
 
 | Ürün | Ağaç sayısı | Varsayımsal verim (kg/ağaç) | Varsayımsal toplam (kg) | Örnek hasat penceresi |
 |---|---:|---:|---:|---|
@@ -375,7 +377,8 @@ Cüzdan bağlamak, backend'e kimlik kanıtlamak anlamına gelmez. Giriş **Sign-
 | `CitrusSeasonManager.sol` | Sezonlar, durum makinesi, snapshot, hasat planı, raporlar, onay, üretici sözleşmesi, talep edilebilir bakiyeler, `claim` | M1 |
 | `CitrusHarvestToken.sol` | ERC-1155 partiler, `LotSpec`, mint yalnızca SeasonManager, lazy expiry | M1 |
 | `CitrusMarketplace.sol` | Emanetsiz sabit fiyatlı ilanlar (721 ve 1155), kısmi alım, komisyon | M1 |
-| `HalBuyer.sol` | NPC Hal: bütçe, günlük limit, fiyat fonksiyonu, alınanı yakma | M4 |
+| `HalBuyer.sol` | NPC Hal: bütçe, günlük limit, fiyat fonksiyonu, alınanı yakma; referans fiyatı feed'den senkronlama (M5) | M4 |
+| `CitrusPriceFeed.sol` | EIP-712 imzalı fiyat raporları (mock oracle): feeder rolü, gün sırası, bayatlık ve sapma sınırı | M5 |
 
 Bütün kontratlar v0.1'de **güncellenemez (non-upgradeable)**'dir; değişiklikte yerelde yeniden deploy edilir.
 
@@ -390,7 +393,9 @@ OpenZeppelin `AccessControl` kullanılır.
 | `AUDITOR_ROLE` | Rapor onay/ret (gönderen adres ≠ onaylayan adres) |
 | `CLOCK_KEEPER_ROLE` | `SimClock` ilerletme |
 | `MINTER_ROLE` | SIM mint (MockSIM), ağaç mint (TreeNFT) |
-| `PRICE_SETTER_ROLE` | Hal referans fiyatları (M4) |
+| `PRICE_SETTER_ROLE` | Hal ürün ayarları ve elle referans fiyat (M4) |
+| `FEEDER_ROLE` | Fiyat raporu **imzalama** (M5); raporu gönderen herkes olabilir |
+| `ORACLE_ADMIN_ROLE` | Feed ayarları (heartbeat, sapma sınırı) ve sapma kontrolü olmadan rapor (M5) |
 
 Kontratlar arası yetkiler de rol ile verilir: örneğin ERC-1155 mint yetkisi yalnızca SeasonManager adresindedir, ağaç dondurma yetkisi de yalnızca SeasonManager'dadır.
 
@@ -468,6 +473,8 @@ Parti durumu saklanmaz; `SimClock` ve arz bilgisinden okunduğu anda hesaplanır
 13. Rapor gönderen adres aynı raporu onaylayamaz.
 14. `SimClock.today()` hiçbir zaman azalmaz.
 15. Hal'in harcadığı SIM bütçesini, günlük alımı da günlük limiti aşamaz. Bir satışı parçalara bölmek tek satıştan fazla ödeme getirmez (`HalBuyer.t.sol`: fuzz + invariant).
+16. (M5) Fiyat feed'inde bir (ürün, kalite) için rapor günü kesin artar ve `SimClock.today()`'yi geçemez; yalnızca `FEEDER_ROLE` sahibinin imzaladığı rapor kabul edilir.
+17. (M5) `syncFromFeed` sonrası Hal referans fiyatı, o (ürün, kalite) için bayat olmayan son feed fiyatına eşittir.
 
 **Test stratejisi:** Normal akış testleri, yetkisiz işlem testleri, uç durumlar (0 g hasat, hiç gün seçmeyen hak sahibi, ERC-1155 kabul etmeyen alıcı, bayat ilan), Foundry fuzz ve invariant testleri, Playwright E2E.
 
@@ -506,7 +513,9 @@ Tablolar `backend/citrus/db/models/` altındadır; şema Alembic migration'ları
 
 M4 ile eklenenler: `hal_products`, `hal_daily_fills`, `hal_purchases` (P); `lots.burned_grams` / `consumed_grams` (P); `actors` (senaryodaki hesaplar ve rol ipuçları), `price_observations` (simülasyonun referans fiyat serisi), `simulation_runs` (seed, senaryo hash'i, özet).
 
-İleride eklenecekler: `weather_observations`, `prediction_runs`.
+M5 ile eklenenler (off-chain): `market_prices` (kaynak, işlem günü, ürün, cins, tür, ortalama/en düşük/en yüksek fiyat, hacim), `weather_daily`, `cpi_monthly`, `data_issues` (doğrulama kuralına takılan satırlar), `feed_evidence` (feed raporunun `sourceHash`'inin kaynağı). Projeksiyonlar: `price_feed_reports`; `hal_products`'a referans fiyatın kaynak günü.
+
+İleride eklenecekler: `prediction_runs`.
 
 ```mermaid
 flowchart LR
@@ -597,7 +606,7 @@ $$
 
 ### 11.4. Güven modeli ve oracle
 
-**v0.1'de ayrı bir oracle servisi yoktur.** Zincire "gerçek dünya" bilgisini yazan taraflar şunlardır:
+**v0.1'de ayrı bir oracle servisi yoktur; M5 ile imzalı tek kaynaklı bir mock oracle eklenir** (aşağıda). Zincire "gerçek dünya" bilgisini yazan taraflar şunlardır:
 
 | Bilgi | Kim yazar | Kontrol |
 |---|---|---|
@@ -606,8 +615,11 @@ $$
 | Rapor onayı | Denetçi kendi cüzdanından | Rol + gönderen ≠ onaylayan |
 | Simülasyon günü | `CLOCK_KEEPER` | Rol + yalnızca ileri |
 | Hal referans fiyatı (M4) | `PRICE_SETTER` | Rol |
+| Hal referans fiyatı (M5) | `FEEDER` imzalı rapor → `CitrusPriceFeed` → izinsiz `syncFromFeed` | İmza + rol + gün sırası + bayatlık + sapma sınırı; `sourceHash` ile kaynağa izlenebilirlik |
 
-Yönetici rolleri atayabildiği için sistem nihayetinde yöneticiye güvenir; bu bir simülasyon için kabul edilmiş bir varsayımdır. v0.2'de veri doğrulama kuralları ve imzalı veri gönderimi olan bir mock oracle, daha sonra çoklu kaynak ve bağımsız doğrulayıcılar değerlendirilir.
+Yönetici rolleri atayabildiği için sistem nihayetinde yöneticiye güvenir; bu bir simülasyon için kabul edilmiş bir varsayımdır.
+
+**M5 mock oracle:** Yerel `citrus feed` aracı haftalık reel fiyatı hal.gov.tr verisinden hesaplar. Raporu EIP-712 ile feeder hesabıyla imzalar (Anvil'in kilidi açık hesabı; anahtar yok) ve `CitrusPriceFeed`'e gönderir. Kontrat imzayı ve rolü, gün sırasını, bayatlığı (`heartbeatDays`) ve önceki fiyata göre sapmayı (`maxDeviationBps`) denetler. `sourceHash` raporu üreten normalize satırlara, oradan ham bülten dosyasına götürür. Çoklu kaynak ve bağımsız doğrulayıcılar sonraki sürüme kalır. Kararlar: [ADR-0003](adr/0003-m5-gercek-veri-ve-oracle.md).
 
 ---
 
@@ -624,7 +636,7 @@ Kaynak seçenekleri:
 - [Antalya Büyükşehir Belediyesi — Halden Günlük Fiyatlar](https://www.antalya.bel.tr/BilgiEdin/halden-gunluk-fiyatlar)
 - İlgili hal/üretici birliklerinin yayınları (format, lisans ve geçmiş kayıt erişimi ayrıca doğrulanır).
 
-Önce CSV ile veri girişine izin verilir.
+**M5 kararı:** Ana kaynak Ticaret Bakanlığı HKS'nin [fiyat istatistikleri](https://www.hal.gov.tr/Sayfalar/FiyatDetaylari.aspx). Burada 2017 ortasından beri günlük, ürün/cins bazında ortalama fiyat ve işlem hacmi var; veri ulusal ortalamadır. Antalya Büyükşehir bülteni (en düşük/en yüksek; arşiv Ağustos 2026'dan) bölgesel kontrol serisidir. Fiyatlar TÜFE ile Ekim 2026 TL'sine taşınır; 1 SIM = 1 reel TL. Ayrıntılar: [araştırma notu](research/m5-veri-kaynaklari.md), [ADR-0003](adr/0003-m5-gercek-veri-ve-oracle.md).
 
 ### 12.2. Spot piyasanın evrimi
 
@@ -677,6 +689,15 @@ React + Vite, cüzdan bağlantısı, ağaç ekranları, hasat planlama, claim, p
 100 ağaç, çoklu ürün ve sezon, fiyat senaryoları, `HalBuyer`, Playwright E2E.  
 *Bitti sayılır:* Bir senaryo dosyası 100 ağaçlık bir sezonu baştan sona simüle eder; para arzı ve stok raporları tutarlıdır; E2E testleri geçer.  
 *Durum:* ✅ `scripts/dev-reset.ps1 -Scenario kumluca-100` (seed 42) altı ürün ve iki pazarlama yılında yedi sezonu yaklaşık 3.500 işlemle oynatır; `verify` ve üç rapor kontrolü temiz. Aynı seed aynı özet hash'ini verir. Playwright E2E izole bir yığında (Anvil 8550, API 8001, web 5174) M1 akışını ve Hal satışını arayüzden oynatır. Kararlar: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
+
+**M5 — Gerçek veri ve oracle** (v0.2'nin gerçek veri ve oracle ayağı, v0.3'ün veri temeli)  
+Hal fiyatı (hal.gov.tr), hava (Open-Meteo) ve TÜFE verisi script'le indirilir, doğrulanır ve reel fiyata çevrilir. Simülasyon gerçek bir yılı oynatabilir (`replay`) veya gerçek yıllardan yeni yollar üretebilir (`bootstrap`). Hal referans fiyatı imzalı bir fiyat feed'inden gelir (`CitrusPriceFeed`). İlk AI veri setleri, veri kartlarıyla birlikte üretilir.  
+*Bitti sayılır:* `citrus data` ile kaynaklar indirilip doğrulanır. kumluca-100 `replay` modunda baştan sona koşar ve rapor kontrolleri tutarlıdır. Hal fiyatları feed'den gelir ve `verify` temizdir. Veri setleri ve kartları üretilir. Bütün testler geçer. Kararlar: [ADR-0003](adr/0003-m5-gercek-veri-ve-oracle.md).  
+*Durum:* ✅ Veri durumu:
+- hal.gov.tr geçmişi indirildi (2017-06 → 2026-11, 3.445 bülten, 126 bin narenciye satırı, %0,4'ü aykırı değer olarak işaretli).
+- Open-Meteo (Kumluca, Finike; 1990'dan beri), TÜFE (2005'ten beri) ve Antalya hali indirildi; `citrus data check` kritik sorun göstermiyor.
+
+`dev-reset.ps1 -Scenario kumluca-100` altı ürünün fiyatını 645 günün tamamında gerçek veriden oynatır (`replay`, 2024-09 başlangıç, model dolgusu yok); 4.356 işlem ve 648 imzalı feed raporu üretir. `verify` ve üç rapor kontrolü temizdir. Altı veri seti kartlarıyla `data/datasets/`'e yazılır. Naif tahmin çıtası (2025, "geçen hafta"): MAPE %7–16. Ulusal veride hacim–fiyat esnekliği zayıf çıktı, bu yüzden Hal eğimi `k` varsayım olarak kaldı ([araştırma notu](research/m5-veri-kaynaklari.md)).
 
 **Bonus:** Arkadaşlara göstermek için bir testnet'e (ör. Base Sepolia) deploy.
 
@@ -827,6 +848,10 @@ Bunlar ilgili milestone'a gelindiğinde küçük ADR'lerle kapatılır.
 | Ağaç başlangıç fiyatı | ✅ ADR-0002 | Üretici belirler (senaryo); model v0.3 |
 | Hal fiyat fonksiyonu parametreleri | ✅ ADR-0002 | `k = 0,4`, A/B/C = 1,0/0,8/0,55, limit ≈ 1,5 × günlük ortalama |
 | Rastgelelik ve tekrar üretilebilirlik | ✅ ADR-0002 | Seed + PCG64; `simulation_runs` ve rapor kanıt belgesi |
+| Gerçek fiyat kaynağı, reel fiyat, TL → SIM | ✅ ADR-0003 | hal.gov.tr haftalık hacim ağırlıklı; TÜFE ile Ekim 2026 TL; 1 SIM = 1 reel TL |
+| Hava → verim etkisi | ✅ ADR-0003 | Don günü, çiçeklenme sıcağı ve yağış sapmasıyla açık kural; ML v0.3 |
+| Oracle tasarımı | ✅ ADR-0003 | EIP-712 imzalı tek feeder, heartbeat + sapma sınırı; Hal izinsiz senkronlar |
+| Ham verinin saklanması | ✅ ADR-0003 | Yerel önbellek, git'e girmez (lisans belirsiz) |
 | Testnet'e deploy | Açık | v0.1 sonrası, isteğe bağlı |
 
 Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
@@ -848,3 +873,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.1 | 3 Kasım 2026 | İlk taslak |
 | 0.2 | 3 Kasım 2026 | İnceleme sonrası revizyon: snapshot sırası ve yöntemi, claim modeli, standart partiler, gram birimi, lazy expiry, SimClock ve durum makineleri, üretici sözleşmesi, NPC Hal, SIWE, oracle'ın v0.1'den çıkarılması, Vite + React, tek Python backend, M1–M4 planı, karar ve açık konu listeleri |
 | 0.3 | 5 Kasım 2026 | M4: `HalBuyer`, senaryo v2 ve simülasyon koşucusu, para arzı ve stok raporları, Analytics, bahçe ızgarası, Playwright E2E; §19 kararları ADR-0002 ile kapatıldı |
+| 0.4 | 6 Kasım 2026 | M5 planı: gerçek veri kaynakları (hal.gov.tr, Open-Meteo, TÜFE), `CitrusPriceFeed` mock oracle, simülasyonda `replay`/`bootstrap`, invariant 16–17; ADR-0003. M5 tamamlandı (§13.1 durum notu) |

@@ -106,10 +106,10 @@ def test_money_supply_groups_holders_and_balances(client: TestClient, db: Sessio
 
 
 def test_prices_and_hal_daily(client: TestClient, db: Session) -> None:
-    for day, price in ((90, 25), (91, 26)):
+    for day, price, source in ((90, 25, "halgov"), (91, 26, "model-fill")):
         db.add(
             PriceObservation(
-                crop_id=1, grade=1, day=day, price_per_gram_wei=Decimal(price * 10**15), source="sim"
+                crop_id=1, grade=1, day=day, price_per_gram_wei=Decimal(price * 10**15), source=source
             )
         )
     db.add(_lot(1, approved_grams=1, claimed_grams=1, total_supply=1))
@@ -129,8 +129,8 @@ def test_prices_and_hal_daily(client: TestClient, db: Session) -> None:
     db.commit()
     body = client.get("/analytics/prices").json()
     assert body["series"][0]["points"] == [
-        {"day": 90, "price_per_gram": str(25 * 10**15)},
-        {"day": 91, "price_per_gram": str(26 * 10**15)},
+        {"day": 90, "price_per_gram": str(25 * 10**15), "source": "halgov"},
+        {"day": 91, "price_per_gram": str(26 * 10**15), "source": "model-fill"},
     ]
     assert body["hal_daily"] == [{"day": 91, "crop_id": 1, "grams": 10_000, "total_price": str(245 * SIM)}]
 

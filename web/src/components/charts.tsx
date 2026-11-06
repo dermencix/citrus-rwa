@@ -202,7 +202,7 @@ export function LineChart({
           y2={H - PAD.bottom}
           stroke="var(--color-chart-axis)"
         />
-        {[x0, Math.round((x0 + x1) / 2), x1].map((x) => (
+        {[...new Set([x0, Math.round((x0 + x1) / 2), x1])].map((x) => (
           <text key={x} x={sx(x)} y={H - 6} textAnchor="middle" className="fill-stone-500 text-[10px]">
             {formatX(x)}
           </text>
@@ -325,7 +325,7 @@ export function DayBars({
           y2={H - PAD.bottom}
           stroke="var(--color-chart-axis)"
         />
-        {[x0, x1].map((x) => (
+        {[...new Set([x0, x1])].map((x) => (
           <text
             key={x}
             x={sx(x) + band / 2}

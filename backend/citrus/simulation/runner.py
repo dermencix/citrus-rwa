@@ -27,6 +27,7 @@ from web3 import Web3
 from web3.contract.contract import ContractFunction
 
 from citrus.chain.registry import Registry
+from citrus.data.series import WeekPoint, content_hash, week_rows
 from citrus.db.models import (
     Actor,
     Crop,
@@ -39,7 +40,8 @@ from citrus.db.models import (
 )
 from citrus.db.session import session_scope
 from citrus.domain.evidence import evidence_hash
-from citrus.simulation import model
+from citrus.oracle.feeder import Feeder, Report
+from citrus.simulation import model, real
 from citrus.simulation.scenario import (
     STREAM_BEHAVIOR,
     STREAM_GRADE,
@@ -47,6 +49,7 @@ from citrus.simulation.scenario import (
     STREAM_WEATHER,
     STREAM_YIELD,
     WEI_PER_SIM,
+    CropSpecV2,
     ScenarioV2,
     SeasonSchedule,
     TreeSpec,
@@ -126,6 +129,18 @@ class Simulator:
         self.cleaned_lots: set[int] = set()
         self.records: dict[str, list[Any]] = defaultdict(list)
         self.report_seq = 0
+        self.price_source: dict[int, dict[int, str]] = {}  # crop -> day -> source
+        self.price_ref: dict[int, dict[int, str]] = {}  # crop -> day -> week content hash
+        self.data_parts: dict[str, str] = {}  # what real data this run used (-> data_hash)
+        self.weather_years: list[int] = []
+        self.price_week: dict[int, dict[int, WeekPoint]] = {}  # crop -> day -> real week behind it
+        self.hal_configured: dict[int, tuple[int, int]] = {}  # crop -> (marketing year, limit)
+        has_feeder = any(a.key == "feeder" for a in scenario.actors)
+        self.feeder = (
+            Feeder(registry, engine, self.addr["feeder"], admin=self.addr["admin"]) if has_feeder else None
+        )
+        self.feeder_txs_seen = 0
+        self.feed_day: dict[int, int] = {}  # crop -> last day the feeder reported it
 
     # ------------------------------------------------------------------ chain helpers
 
@@ -206,17 +221,48 @@ class Simulator:
             run = SeasonRun(spec=schedule)
             run.open_day = max(1, schedule.plan_deadline_day - SNAPSHOT_LEAD_DAYS)
             run.trees = [t.tree_id for t in self.trees if t.crop_id == schedule.crop_id]
-            run.weather = model.season_weather(
-                make_rng(self.sc.seed, STREAM_WEATHER, schedule.crop_id, schedule.marketing_year),
-                self.sc.crop(schedule.crop_id),
-            )
+            if self.sc.weather.mode == "replay":
+                with session_scope(self.engine) as s:
+                    run.weather, year = real.season_weather(s, self.sc, len(self.seasons))
+                self.weather_years.append(year)
+                self.data_parts[f"weather:{len(self.seasons)}"] = (
+                    f"{self.sc.weather.location}:{year}:{run.weather:.6f}"
+                )
+            else:
+                run.weather = model.season_weather(
+                    make_rng(self.sc.seed, STREAM_WEATHER, schedule.crop_id, schedule.marketing_year),
+                    self.sc.crop(schedule.crop_id),
+                )
             self.seasons.append(run)
             # Last harvest week end + shelf life + one day to clear expired stock.
             end = max(end, schedule.window_end_day + 7 + schedule.shelf_life_days + 1)
-        for crop in self.sc.crops:
-            self.prices[crop.id] = model.reference_price_series(
-                make_rng(self.sc.seed, STREAM_PRICE, crop.id), crop, self.sc, range(0, end + 1)
-            )
+        days = range(0, end + 1)
+        if self.sc.prices.mode == "model":
+            for crop in self.sc.crops:
+                self.prices[crop.id] = model.reference_price_series(
+                    make_rng(self.sc.seed, STREAM_PRICE, crop.id), crop, self.sc, days
+                )
+                self.price_source[crop.id] = dict.fromkeys(days, f"sim:{self.sc.name}")
+        else:
+            with session_scope(self.engine) as s:
+                series = {c.id: real.crop_points(s, self.sc, c) for c in self.sc.crops}
+                years = real.data_years(s)
+            for crop in self.sc.crops:
+                rp = real.crop_prices(
+                    self.sc, crop, series[crop.id], days, make_rng(self.sc.seed, STREAM_PRICE, 0), years
+                )
+                self.prices[crop.id] = rp.prices
+                self.price_source[crop.id] = rp.source
+                self.price_week[crop.id] = rp.week
+                self.price_ref[crop.id] = {
+                    d: content_hash([w]) for d, w in rp.week.items() if rp.source[d] == "halgov"
+                }
+                self.data_parts[f"prices:{crop.code}"] = rp.series_hash
+                filled = sum(1 for v in rp.source.values() if v != "halgov")
+                self.log(
+                    f"fiyat {crop.code}: {self.sc.prices.mode}, "
+                    f"{len(days) - filled} gün gerçek, {filled} gün dolduruldu"
+                )
         with session_scope(self.engine) as s:
             s.execute(delete(PriceObservation))
             rows = [
@@ -225,7 +271,8 @@ class Simulator:
                     "grade": grade,
                     "day": day,
                     "price_per_gram_wei": Decimal(price),
-                    "source": f"sim:{self.sc.name}",
+                    "source": self.price_source[crop_id][day],
+                    "source_ref": self.price_ref.get(crop_id, {}).get(day),
                 }
                 for crop_id, series in self.prices.items()
                 for (day, grade), price in series.items()
@@ -464,7 +511,13 @@ class Simulator:
     # ------------------------------------------------------------------ markets
 
     def update_hal_prices(self) -> None:
-        """PRICE_SETTER: weekly reference prices for crops that are being harvested or still in stock."""
+        """Weekly reference prices for crops being harvested or still in stock.
+
+        With a `feeder` actor (M5): the feeder signs today's price per grade, backed by evidence
+        (the real hal.gov.tr week or the model), relays it to the feed, and syncs the Hal to it. The
+        price setter only sets limit and slope when a crop's marketing year reaches the Hal.
+        Without one (M4 scenarios): the price setter writes the reference directly.
+        """
         hal = self.c["HalBuyer"]
         active = {
             r.spec.crop_id: r.spec.marketing_year for r in self.seasons if r.started and not r.finalized
@@ -478,12 +531,54 @@ class Simulator:
         for crop_id, year in sorted(active.items()):
             crop = self.sc.crop(crop_id)
             limit = model.hal_daily_limit_grams(self.sc, crop, self.trees, year)
+            prices = {grade: self.ref_price(crop_id, grade, self.today) for grade in model.GRADES}
+            if self.feeder is None or self.hal_configured.get(crop_id) != (year, limit):
+                for grade in model.GRADES:
+                    self.send(
+                        hal.functions.configureProduct(
+                            crop_id, grade, prices[grade], limit, self.sc.hal.slope_bps
+                        ),
+                        "admin",
+                    )
+                self.hal_configured[crop_id] = (year, limit)
+            if self.feeder is None or self.feed_day.get(crop_id) == self.today:
+                continue  # the feed takes one report per crop and grade per day
+            self.feed_day[crop_id] = self.today
+            source_hash = self.feeder.store_evidence(self.price_evidence(crop, self.today, prices))
             for grade in model.GRADES:
-                ref = self.ref_price(crop_id, grade, self.today)
-                self.send(
-                    hal.functions.configureProduct(crop_id, grade, ref, limit, self.sc.hal.slope_bps), "admin"
-                )
+                report = Report(crop_id, grade, self.today, prices[grade], source_hash)
+                path = self.feeder.publish(report)
+                self.feeder.sync_hal(crop_id, grade)
+                self.records["feed_reports"].append([self.today, crop_id, grade, prices[grade], path])
+        if self.feeder is not None:
+            self.tx_count += self.feeder.tx_count - self.feeder_txs_seen
+            self.feeder_txs_seen = self.feeder.tx_count
         self.records["hal_price_days"].append(self.today)
+
+    def price_evidence(self, crop: CropSpecV2, day: int, prices: dict[int, int]) -> dict[str, Any]:
+        """What a feed report stands on. Its keccak hash is the report's sourceHash (ADR-0003)."""
+        source = self.price_source[crop.id][day]
+        payload: dict[str, Any] = {
+            "kind": source,
+            "scenario": self.sc.name,
+            "crop": crop.code,
+            "day": day,
+            "prices_wei_per_gram": {str(g): str(p) for g, p in prices.items()},
+        }
+        week = self.price_week.get(crop.id, {}).get(day)
+        if week is not None and crop.market_series is not None:
+            payload |= {
+                "market_series": crop.market_series.model_dump(mode="json"),
+                "base_month": self.sc.prices.base_month.isoformat(),
+                "week": week.week.isoformat(),
+                "nominal_tl_per_kg": str(week.nominal),
+                "real_tl_per_kg": str(week.real),
+                "volume_kg": str(week.volume_kg),
+            }
+            if source == "halgov":
+                with session_scope(self.engine) as s:
+                    payload["rows"] = week_rows(s, crop.market_series, week.week)
+        return payload
 
     def sell_to_hal(self) -> None:
         hal = self.c["HalBuyer"]
@@ -626,6 +721,7 @@ class Simulator:
             "scenario": self.sc.name,
             "seed": self.sc.seed,
             "scenario_hash": scenario_hash(self.sc),
+            "data_hash": real.data_hash(self.data_parts) if self.data_parts else None,
             "final_day": self.today,
             "records": {k: v for k, v in sorted(self.records.items())},
             "totals": {
@@ -644,6 +740,9 @@ class Simulator:
             assert row is not None
             row.summary = {
                 "summary_hash": summary_hash,
+                "data_hash": summary["data_hash"],
+                "prices_mode": self.sc.prices.mode,
+                "weather_mode": self.sc.weather.mode,
                 "finished_at": datetime.now(UTC).isoformat(),
                 "transactions": self.tx_count,
                 **summary["totals"],

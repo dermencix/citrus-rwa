@@ -228,6 +228,19 @@
   },
   {
     "type": "function",
+    "name": "priceFeed",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract CitrusPriceFeed"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "product",
     "inputs": [
       {
@@ -382,6 +395,19 @@
   },
   {
     "type": "function",
+    "name": "setPriceFeed",
+    "inputs": [
+      {
+        "name": "feed",
+        "type": "address",
+        "internalType": "contract CitrusPriceFeed"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "sim",
     "inputs": [],
     "outputs": [
@@ -411,6 +437,24 @@
       }
     ],
     "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "syncFromFeed",
+    "inputs": [
+      {
+        "name": "cropId",
+        "type": "uint16",
+        "internalType": "uint16"
+      },
+      {
+        "name": "grade",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
   },
   {
     "type": "event",
@@ -463,6 +507,19 @@
   },
   {
     "type": "event",
+    "name": "PriceFeedSet",
+    "inputs": [
+      {
+        "name": "feed",
+        "type": "address",
+        "indexed": false,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "ProductConfigured",
     "inputs": [
       {
@@ -494,6 +551,43 @@
         "type": "uint16",
         "indexed": false,
         "internalType": "uint16"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "ReferenceSynced",
+    "inputs": [
+      {
+        "name": "cropId",
+        "type": "uint16",
+        "indexed": true,
+        "internalType": "uint16"
+      },
+      {
+        "name": "grade",
+        "type": "uint8",
+        "indexed": true,
+        "internalType": "uint8"
+      },
+      {
+        "name": "day",
+        "type": "uint32",
+        "indexed": false,
+        "internalType": "uint32"
+      },
+      {
+        "name": "refPricePerGram",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "sourceHash",
+        "type": "bytes32",
+        "indexed": false,
+        "internalType": "bytes32"
       }
     ],
     "anonymous": false
@@ -628,6 +722,22 @@
   },
   {
     "type": "error",
+    "name": "FeedNotFresh",
+    "inputs": [
+      {
+        "name": "cropId",
+        "type": "uint16",
+        "internalType": "uint16"
+      },
+      {
+        "name": "grade",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "InvalidProduct",
     "inputs": []
   },
@@ -657,6 +767,11 @@
         "internalType": "uint256"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "PriceFeedNotSet",
+    "inputs": []
   },
   {
     "type": "error",

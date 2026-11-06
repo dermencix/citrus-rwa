@@ -3,7 +3,11 @@
  * analytics checks. Every role uses the local account switcher; every write goes through the
  * simulate -> sign -> mined -> indexed lifecycle, so "Tamamlandı" means the read models are fresh.
  */
+import { execFileSync } from "node:child_process";
+
 import { type Page, expect, test } from "@playwright/test";
+
+import { BACKEND_DIR, BACKEND_ENV, uvBin } from "./env";
 
 const ADDR = {
   producer: "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
@@ -159,6 +163,39 @@ test("admin configures the Hal and funds its budget", async () => {
   await expectDone(mint);
 });
 
+test("the feeder signs a new Hal price and the admin syncs the Hal to it", async () => {
+  // The feeder is a local actor tool (no keys in the browser): it signs with Anvil account 17.
+  execFileSync(
+    uvBin(),
+    [
+      "run",
+      "citrus",
+      "feed",
+      "publish",
+      "--crop",
+      "1",
+      "--grade",
+      "1",
+      "--price-per-kg",
+      "27.5",
+      "--no-sync",
+    ],
+    {
+      cwd: BACKEND_DIR,
+      env: { ...process.env, ...BACKEND_ENV },
+      stdio: "pipe",
+    },
+  );
+  await openAs("admin", "/admin");
+  const feed = page.locator("section", { has: page.getByRole("heading", { name: "Fiyat feed'i" }) });
+  await expect(feed.getByRole("cell", { name: "27,5 SIM/kg" }).first()).toBeVisible();
+  await feed.getByRole("button", { name: "Hal'i senkronla" }).click();
+  await expect(feed.getByText("Senkron")).toBeVisible();
+  const products =
+    await api<{ crop_id: number; grade: number; ref_source_hash: string | null }[]>("/hal/products");
+  expect(products.find((p) => p.crop_id === 1 && p.grade === 1)?.ref_source_hash).toMatch(/^0x[0-9a-f]{64}$/);
+});
+
 test("producer claims its share and sells 10 kg to the Hal", async () => {
   await openAs("producer", "/");
   await page.getByRole("button", { name: "22,041 kg talep et" }).click();
@@ -166,7 +203,8 @@ test("producer claims its share and sells 10 kg to the Hal", async () => {
   // Click the status badge: the summary also holds a link to the lot page.
   await page.locator("details summary").first().getByText("Geçerli").click();
   await page.getByLabel("Hal'e satılacak kg").fill("10");
-  await expect(page.getByText(/Hal teklifi: 245 SIM/)).toBeVisible();
+  // 27.5 SIM/kg from the feed: 275 SIM gross minus 0.4 * 275 * (10/100) / 2 = 5.5 SIM.
+  await expect(page.getByText(/Hal teklifi: 269,5 SIM/)).toBeVisible();
   await page.getByRole("button", { name: "Hal'e sat" }).click();
   await expect(page.getByText("Parti #1 · 12,041 kg")).toBeVisible();
 });

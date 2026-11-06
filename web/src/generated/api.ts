@@ -538,6 +538,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/data/sources": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Data Sources */
+    get: operations["data_sources_data_sources_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/feed/latest": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Feed Latest */
+    get: operations["feed_latest_feed_latest_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/metadata/v1/trees/{token}": {
     parameters: {
       query?: never;
@@ -662,6 +696,49 @@ export interface components {
       crop_id: number;
       stock: components["schemas"]["StockRowOut"];
     };
+    /** DataIssueCountOut */
+    DataIssueCountOut: {
+      /** Source */
+      source: string;
+      /** Rule */
+      rule: string;
+      /** Severity */
+      severity: string;
+      /** Count */
+      count: number;
+    };
+    /** DataSourceOut */
+    DataSourceOut: {
+      /** Source */
+      source: string;
+      /** Files */
+      files: number;
+      /** Failed Files */
+      failed_files: number;
+      /** Rows */
+      rows: number;
+      /** First Day */
+      first_day: string | null;
+      /** Last Day */
+      last_day: string | null;
+      /** Days With Data */
+      days_with_data: number;
+      /** Longest Gap Days */
+      longest_gap_days: number;
+      /** Issues */
+      issues: {
+        [key: string]: number;
+      };
+    };
+    /** DataSourcesOut */
+    DataSourcesOut: {
+      /** Sources */
+      sources: components["schemas"]["DataSourceOut"][];
+      /** Issues */
+      issues: components["schemas"]["DataIssueCountOut"][];
+      /** Attributions */
+      attributions: string[];
+    };
     /** EvidenceIn */
     EvidenceIn: {
       /** Season Id */
@@ -729,6 +806,59 @@ export interface components {
        */
       created_at: string;
     };
+    /** FeedLatestOut */
+    FeedLatestOut: {
+      /** Crop Id */
+      crop_id: number;
+      /** Grade */
+      grade: number;
+      /** Day */
+      day: number;
+      /** Price Per Gram */
+      price_per_gram: string;
+      /** Source Hash */
+      source_hash: string;
+      /** Fresh */
+      fresh: boolean;
+      /** Evidence Kind */
+      evidence_kind: string | null;
+      /** Evidence Week */
+      evidence_week: string | null;
+    };
+    /** FeedOut */
+    FeedOut: {
+      /** Today */
+      today: number;
+      /** Hal Feed */
+      hal_feed: string | null;
+      /** Heartbeat Days */
+      heartbeat_days: number | null;
+      /** Max Deviation Bps */
+      max_deviation_bps: number | null;
+      /** Latest */
+      latest: components["schemas"]["FeedLatestOut"][];
+      /** Recent */
+      recent: components["schemas"]["FeedReportOut"][];
+    };
+    /** FeedReportOut */
+    FeedReportOut: {
+      /** Block Number */
+      block_number: number;
+      /** Crop Id */
+      crop_id: number;
+      /** Grade */
+      grade: number;
+      /** Day */
+      day: number;
+      /** Price Per Gram */
+      price_per_gram: string;
+      /** Source Hash */
+      source_hash: string;
+      /** Signer */
+      signer: string;
+      /** Admin Override */
+      admin_override: boolean;
+    };
     /** HTTPValidationError */
     HTTPValidationError: {
       /** Detail */
@@ -759,6 +889,10 @@ export interface components {
       slope_bps: number;
       /** Bought Today */
       bought_today: number;
+      /** Ref Source Day */
+      ref_source_day: number | null;
+      /** Ref Source Hash */
+      ref_source_hash: string | null;
     };
     /** HalPurchaseOut */
     HalPurchaseOut: {
@@ -952,6 +1086,8 @@ export interface components {
       day: number;
       /** Price Per Gram */
       price_per_gram: string;
+      /** Source */
+      source: string;
     };
     /** PriceSeriesOut */
     PriceSeriesOut: {
@@ -2023,6 +2159,57 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HalPurchaseOut"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  data_sources_data_sources_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DataSourcesOut"];
+        };
+      };
+    };
+  };
+  feed_latest_feed_latest_get: {
+    parameters: {
+      query?: {
+        recent?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FeedOut"];
         };
       };
       /** @description Validation Error */

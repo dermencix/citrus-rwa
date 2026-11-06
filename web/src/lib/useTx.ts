@@ -16,6 +16,7 @@ import {
   citrusTreeNftAbi,
   mockSimAbi,
   halBuyerAbi,
+  citrusPriceFeedAbi,
   simClockAbi,
 } from "../generated/contracts";
 import { api } from "./api";
@@ -33,6 +34,7 @@ const ALL_ERRORS: Abi = [
       mockSimAbi,
       simClockAbi,
       halBuyerAbi,
+      citrusPriceFeedAbi,
     ]
       .flatMap((abi) => abi.filter((item) => item.type === "error"))
       .map((item) => [item.name, item] as const),

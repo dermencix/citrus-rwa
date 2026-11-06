@@ -99,6 +99,12 @@ actors:
   hint: Trader
   sim_genesis_sim: 10000
   address: '0x976ea74026e726554db657fa54763abd0c3a0aa9'
+- index: 17
+  key: feeder
+  kind: oracle
+  label: Fiyat feed'i
+  hint: Hal fiyatını imzalar
+  address: '0xbda5747bfd65f08deb54cb465eb87d40e51b197e'
 - index: 7
   key: ali
   kind: investor

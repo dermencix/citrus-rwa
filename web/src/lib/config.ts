@@ -10,6 +10,7 @@ import {
   citrusTreeNftAbi,
   mockSimAbi,
   halBuyerAbi,
+  citrusPriceFeedAbi,
   simClockAbi,
 } from "../generated/contracts";
 import { type S, api, unwrap } from "./api";
@@ -55,6 +56,7 @@ export function makeContracts(cfg: AppConfig) {
     seasons: { address: at("CitrusSeasonManager"), abi: citrusSeasonManagerAbi },
     market: { address: at("CitrusMarketplace"), abi: citrusMarketplaceAbi },
     hal: { address: at("HalBuyer"), abi: halBuyerAbi },
+    feed: { address: at("CitrusPriceFeed"), abi: citrusPriceFeedAbi },
   } as const;
 }
 

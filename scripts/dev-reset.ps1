@@ -18,6 +18,9 @@
 .PARAMETER Scenario
   Simulate a scenario v2 instead of the M1 single-tree setup: deploys an empty chain (SEED=false)
   and runs `citrus simulate`, e.g. -Scenario kumluca-100 (a name in scenarios/) or a YAML path.
+  Scenarios with real data (M5: prices/weather mode replay or bootstrap) need the raw data first:
+    cd backend; uv run citrus data fetch all     (hal.gov.tr history takes hours; runs once)
+  The script ingests whatever is cached (idempotent) before simulating.
 
 .PARAMETER Until
   With -Scenario: stop the simulation after this SimClock day, to continue in the web app.
@@ -95,6 +98,11 @@ Push-Location (Join-Path $root "backend")
 try {
   Invoke-Step "Database migrations" { uv run citrus db-upgrade }
   if ($scenarioFile) {
+    # Real data lives in the same database and survives resets; ingest picks up new raw files only.
+    if (Test-Path (Join-Path $root "data\raw")) {
+      Invoke-Step "Real data ingest" { uv run citrus data ingest }
+      Invoke-Step "Real data check" { uv run citrus data check }
+    }
     $simArgs = @("run", "citrus", "simulate", "--scenario", $scenarioFile)
     if ($Until -ge 0) { $simArgs += @("--until", "$Until") }
     # simulate also indexes, verifies and checks the money/stock reports.

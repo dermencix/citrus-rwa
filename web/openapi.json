@@ -1216,6 +1216,70 @@
         }
       }
     },
+    "/data/sources": {
+      "get": {
+        "tags": [
+          "data"
+        ],
+        "summary": "Data Sources",
+        "operationId": "data_sources_data_sources_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataSourcesOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/feed/latest": {
+      "get": {
+        "tags": [
+          "data"
+        ],
+        "summary": "Feed Latest",
+        "operationId": "feed_latest_feed_latest_get",
+        "parameters": [
+          {
+            "name": "recent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 30,
+              "title": "Recent"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/metadata/v1/trees/{token}": {
       "get": {
         "tags": [
@@ -1537,6 +1601,138 @@
         ],
         "title": "CropStockOut"
       },
+      "DataIssueCountOut": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "rule": {
+            "type": "string",
+            "title": "Rule"
+          },
+          "severity": {
+            "type": "string",
+            "title": "Severity"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "rule",
+          "severity",
+          "count"
+        ],
+        "title": "DataIssueCountOut"
+      },
+      "DataSourceOut": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "files": {
+            "type": "integer",
+            "title": "Files"
+          },
+          "failed_files": {
+            "type": "integer",
+            "title": "Failed Files"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          },
+          "first_day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Day"
+          },
+          "last_day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Day"
+          },
+          "days_with_data": {
+            "type": "integer",
+            "title": "Days With Data"
+          },
+          "longest_gap_days": {
+            "type": "integer",
+            "title": "Longest Gap Days"
+          },
+          "issues": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Issues"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "files",
+          "failed_files",
+          "rows",
+          "first_day",
+          "last_day",
+          "days_with_data",
+          "longest_gap_days",
+          "issues"
+        ],
+        "title": "DataSourceOut"
+      },
+      "DataSourcesOut": {
+        "properties": {
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/DataSourceOut"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/DataIssueCountOut"
+            },
+            "type": "array",
+            "title": "Issues"
+          },
+          "attributions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Attributions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sources",
+          "issues",
+          "attributions"
+        ],
+        "title": "DataSourcesOut"
+      },
       "EvidenceIn": {
         "properties": {
           "season_id": {
@@ -1736,6 +1932,181 @@
         ],
         "title": "FarmOperationOut"
       },
+      "FeedLatestOut": {
+        "properties": {
+          "crop_id": {
+            "type": "integer",
+            "title": "Crop Id"
+          },
+          "grade": {
+            "type": "integer",
+            "title": "Grade"
+          },
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "price_per_gram": {
+            "type": "string",
+            "title": "Price Per Gram"
+          },
+          "source_hash": {
+            "type": "string",
+            "title": "Source Hash"
+          },
+          "fresh": {
+            "type": "boolean",
+            "title": "Fresh"
+          },
+          "evidence_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Kind"
+          },
+          "evidence_week": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Week"
+          }
+        },
+        "type": "object",
+        "required": [
+          "crop_id",
+          "grade",
+          "day",
+          "price_per_gram",
+          "source_hash",
+          "fresh",
+          "evidence_kind",
+          "evidence_week"
+        ],
+        "title": "FeedLatestOut"
+      },
+      "FeedOut": {
+        "properties": {
+          "today": {
+            "type": "integer",
+            "title": "Today"
+          },
+          "hal_feed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hal Feed"
+          },
+          "heartbeat_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heartbeat Days"
+          },
+          "max_deviation_bps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Deviation Bps"
+          },
+          "latest": {
+            "items": {
+              "$ref": "#/components/schemas/FeedLatestOut"
+            },
+            "type": "array",
+            "title": "Latest"
+          },
+          "recent": {
+            "items": {
+              "$ref": "#/components/schemas/FeedReportOut"
+            },
+            "type": "array",
+            "title": "Recent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "today",
+          "hal_feed",
+          "heartbeat_days",
+          "max_deviation_bps",
+          "latest",
+          "recent"
+        ],
+        "title": "FeedOut"
+      },
+      "FeedReportOut": {
+        "properties": {
+          "block_number": {
+            "type": "integer",
+            "title": "Block Number"
+          },
+          "crop_id": {
+            "type": "integer",
+            "title": "Crop Id"
+          },
+          "grade": {
+            "type": "integer",
+            "title": "Grade"
+          },
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "price_per_gram": {
+            "type": "string",
+            "title": "Price Per Gram"
+          },
+          "source_hash": {
+            "type": "string",
+            "title": "Source Hash"
+          },
+          "signer": {
+            "type": "string",
+            "title": "Signer"
+          },
+          "admin_override": {
+            "type": "boolean",
+            "title": "Admin Override"
+          }
+        },
+        "type": "object",
+        "required": [
+          "block_number",
+          "crop_id",
+          "grade",
+          "day",
+          "price_per_gram",
+          "source_hash",
+          "signer",
+          "admin_override"
+        ],
+        "title": "FeedReportOut"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1802,6 +2173,28 @@
           "bought_today": {
             "type": "integer",
             "title": "Bought Today"
+          },
+          "ref_source_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref Source Day"
+          },
+          "ref_source_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref Source Hash"
           }
         },
         "type": "object",
@@ -1811,7 +2204,9 @@
           "ref_price_per_gram",
           "daily_limit_grams",
           "slope_bps",
-          "bought_today"
+          "bought_today",
+          "ref_source_day",
+          "ref_source_hash"
         ],
         "title": "HalProductOut"
       },
@@ -2339,12 +2734,17 @@
           "price_per_gram": {
             "type": "string",
             "title": "Price Per Gram"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
           }
         },
         "type": "object",
         "required": [
           "day",
-          "price_per_gram"
+          "price_per_gram",
+          "source"
         ],
         "title": "PricePointOut"
       },

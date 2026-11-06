@@ -15,6 +15,8 @@ from citrus.db.models import (
     Listing,
     Lot,
     LotBalance,
+    OracleConfig,
+    PriceFeedLatest,
     RoleAssignment,
     Season,
     SimBalance,
@@ -150,5 +152,24 @@ def verify(s: Session, registry: Registry) -> list[str]:
     for fill in s.scalars(select(HalDailyFill)):
         chain = hal.functions.boughtOn(fill.day, fill.crop_id, fill.grade).call()
         check(f"hal day {fill.day} {fill.crop_id}/{fill.grade}", fill.grams, chain)
+
+    feed = registry.contract("CitrusPriceFeed")
+    cfg = s.get(OracleConfig, 1)
+    check(
+        "oracle config",
+        (cfg.hal_feed, cfg.heartbeat_days, cfg.max_deviation_bps) if cfg else (None, None, None),
+        (
+            hal.functions.priceFeed().call().lower(),
+            feed.functions.heartbeatDays().call(),
+            feed.functions.maxDeviationBps().call(),
+        ),
+    )
+    for latest in s.scalars(select(PriceFeedLatest)):
+        price, day, source_hash = feed.functions.latest(latest.crop_id, latest.grade).call()
+        check(
+            f"feed {latest.crop_id}/{latest.grade}",
+            (int(latest.price_per_gram), latest.day, latest.source_hash),
+            (price, day, "0x" + bytes(source_hash).hex()),
+        )
 
     return diffs

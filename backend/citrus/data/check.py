@@ -1,0 +1,204 @@
+"""Cross-row quality checks and the coverage report behind `citrus data check` and `/data/sources`."""
+
+import itertools
+import statistics
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from decimal import Decimal
+
+from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy.orm import Session
+
+from citrus.data.sources import antalya, halgov, openmeteo, tcmb
+from citrus.db.models import CpiMonthly, DataFile, DataIssue, MarketPrice, WeatherDaily
+
+OUTLIER_WINDOW_DAYS = 15  # median over +/- this many days of the same product/variety/kind
+OUTLIER_FACTOR = Decimal(5)  # more than 5x above or below that median
+OUTLIER_MIN_NEIGHBOURS = 4
+CHECK_FILE = "(check)"  # raw_file marker for issues raised here, so a re-run replaces them
+
+
+@dataclass(frozen=True, slots=True)
+class SourceCoverage:
+    source: str
+    files: int
+    failed_files: int
+    rows: int
+    first_day: date | None
+    last_day: date | None
+    days_with_data: int
+    longest_gap_days: int
+    issues: dict[str, int]  # severity -> count
+
+
+@dataclass
+class CheckReport:
+    sources: list[SourceCoverage] = field(default_factory=list)
+    outliers: int = 0
+    critical: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.critical
+
+
+def mark_outliers(s: Session) -> int:
+    """Flags hal.gov.tr rows whose price is > 5x off the local median of the same series."""
+    s.execute(update(MarketPrice).where(MarketPrice.excluded.is_(True)).values(excluded=False))
+    s.execute(delete(DataIssue).where(DataIssue.raw_file == CHECK_FILE))
+    rows = s.execute(
+        select(
+            MarketPrice.id,
+            MarketPrice.product,
+            MarketPrice.variety,
+            MarketPrice.kind,
+            MarketPrice.trade_date,
+            MarketPrice.avg_price,
+        ).where(MarketPrice.source == halgov.SOURCE, MarketPrice.avg_price.is_not(None))
+    ).all()
+    series: dict[tuple[str, str, str], list[tuple[date, int, Decimal]]] = defaultdict(list)
+    for id_, product, variety, kind, day, price in rows:
+        if price is not None:  # filtered in SQL; narrows the type
+            series[(product, variety, kind)].append((day, id_, price))
+    flagged: list[int] = []
+    issues: list[dict[str, object]] = []
+    window = timedelta(days=OUTLIER_WINDOW_DAYS)
+    for (product, variety, kind), points in series.items():
+        points.sort()
+        lo = 0
+        for i, (day, id_, price) in enumerate(points):
+            while points[lo][0] < day - window:
+                lo += 1
+            hi = i
+            while hi + 1 < len(points) and points[hi + 1][0] <= day + window:
+                hi += 1
+            neighbours = [p for j, (_, _, p) in enumerate(points[lo : hi + 1], start=lo) if j != i]
+            if len(neighbours) < OUTLIER_MIN_NEIGHBOURS:
+                continue
+            median = Decimal(statistics.median(neighbours))
+            if price > median * OUTLIER_FACTOR or price * OUTLIER_FACTOR < median:
+                flagged.append(id_)
+                issues.append(
+                    {
+                        "source": halgov.SOURCE,
+                        "raw_file": CHECK_FILE,
+                        "rule": "outlier",
+                        "severity": "warning",
+                        "day": day,
+                        "detail": {
+                            "product": product,
+                            "variety": variety,
+                            "kind": kind,
+                            "price": str(price),
+                            "median": str(median),
+                        },
+                    }
+                )
+    if flagged:
+        for i in range(0, len(flagged), 5_000):
+            s.execute(
+                update(MarketPrice).where(MarketPrice.id.in_(flagged[i : i + 5_000])).values(excluded=True)
+            )
+        s.execute(insert(DataIssue), issues)
+    return len(flagged)
+
+
+def _longest_gap(days: list[date]) -> int:
+    return max(((b - a).days - 1 for a, b in itertools.pairwise(days)), default=0)
+
+
+def _issue_counts(s: Session, source: str) -> dict[str, int]:
+    return {
+        sev: n
+        for sev, n in s.execute(
+            select(DataIssue.severity, func.count())
+            .where(DataIssue.source == source)
+            .group_by(DataIssue.severity)
+        )
+    }
+
+
+def _files(s: Session, source: str) -> tuple[int, int]:
+    total = s.scalar(select(func.count()).select_from(DataFile).where(DataFile.source == source)) or 0
+    failed = (
+        s.scalar(
+            select(func.count())
+            .select_from(DataFile)
+            .where(DataFile.source == source, DataFile.status == "failed")
+        )
+        or 0
+    )
+    return total, failed
+
+
+def coverage(s: Session) -> list[SourceCoverage]:
+    out: list[SourceCoverage] = []
+    for source in (halgov.SOURCE, antalya.SOURCE):
+        days = sorted(
+            s.scalars(select(MarketPrice.trade_date).where(MarketPrice.source == source).distinct())
+        )
+        rows = (
+            s.scalar(select(func.count()).select_from(MarketPrice).where(MarketPrice.source == source)) or 0
+        )
+        files, failed = _files(s, source)
+        out.append(
+            SourceCoverage(
+                source, files, failed, rows, days[0] if days else None, days[-1] if days else None,
+                len(days), _longest_gap(days), _issue_counts(s, source),
+            )
+        )  # fmt: skip
+    for location in sorted(set(s.scalars(select(WeatherDaily.location).distinct()))):
+        days = sorted(s.scalars(select(WeatherDaily.day).where(WeatherDaily.location == location)))
+        files, failed = _files(s, openmeteo.SOURCE)
+        out.append(
+            SourceCoverage(
+                f"{openmeteo.SOURCE}:{location}", files, failed, len(days), days[0], days[-1], len(days),
+                _longest_gap(days), _issue_counts(s, openmeteo.SOURCE),
+            )
+        )  # fmt: skip
+    months = sorted(s.scalars(select(CpiMonthly.month)))
+    files, failed = _files(s, tcmb.SOURCE)
+    out.append(
+        SourceCoverage(
+            tcmb.SOURCE, files, failed, len(months), months[0] if months else None,
+            months[-1] if months else None, len(months), 0, _issue_counts(s, tcmb.SOURCE),
+        )
+    )  # fmt: skip
+    return out
+
+
+def run_check(s: Session) -> CheckReport:
+    report = CheckReport()
+    report.outliers = mark_outliers(s)
+    report.sources = coverage(s)
+    by_source = {c.source: c for c in report.sources}
+
+    for c in report.sources:
+        if c.failed_files:
+            report.critical.append(f"{c.source}: {c.failed_files} file(s) could not be parsed")
+
+    hal = by_source[halgov.SOURCE]
+    cpi = by_source[tcmb.SOURCE]
+    if hal.rows == 0:
+        report.warnings.append(
+            "hal.gov.tr: no prices ingested yet (citrus data fetch halgov; citrus data ingest)"
+        )
+    if cpi.rows == 0:
+        report.critical.append("CPI: no index ingested (citrus data fetch cpi; citrus data ingest)")
+    elif hal.first_day is not None and cpi.first_day is not None and hal.first_day < cpi.first_day:
+        report.critical.append(f"CPI starts {cpi.first_day}, after the first price day {hal.first_day}")
+    elif hal.last_day is not None and cpi.last_day is not None:
+        lag = (hal.last_day.year - cpi.last_day.year) * 12 + hal.last_day.month - cpi.last_day.month
+        if lag > 2:
+            report.critical.append(f"CPI ends {cpi.last_day:%Y-%m}, {lag} months before the last price day")
+        elif lag > 0:
+            report.warnings.append(
+                f"CPI ends {cpi.last_day:%Y-%m}; prices after it use that month's index (not yet published)"
+            )
+    if hal.longest_gap_days > 14:
+        report.warnings.append(f"hal.gov.tr: longest gap without data is {hal.longest_gap_days} days")
+    if not any(c.source.startswith(openmeteo.SOURCE) for c in report.sources):
+        report.warnings.append("weather: no location ingested (citrus data fetch weather --location kumluca)")
+    return report

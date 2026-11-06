@@ -69,6 +69,7 @@ class StockOut(BaseModel):
 class PricePointOut(BaseModel):
     day: int
     price_per_gram: Wei
+    source: str  # sim:<scenario> | halgov | model-fill
 
 
 class PriceSeriesOut(BaseModel):
@@ -96,6 +97,8 @@ class HalProductOut(BaseModel):
     daily_limit_grams: int
     slope_bps: int
     bought_today: int
+    ref_source_day: int | None  # feed day behind the reference, if synced from the feed
+    ref_source_hash: str | None
 
 
 class HalPurchaseOut(BaseModel):
@@ -343,3 +346,59 @@ class RoleOut(BaseModel):
 class MeOut(BaseModel):
     address: str
     roles: list[RoleOut]
+
+
+class DataSourceOut(BaseModel):
+    source: str
+    files: int
+    failed_files: int
+    rows: int
+    first_day: date | None
+    last_day: date | None
+    days_with_data: int
+    longest_gap_days: int
+    issues: dict[str, int]
+
+
+class DataIssueCountOut(BaseModel):
+    source: str
+    rule: str
+    severity: str
+    count: int
+
+
+class DataSourcesOut(BaseModel):
+    sources: list[DataSourceOut]
+    issues: list[DataIssueCountOut]
+    attributions: list[str]
+
+
+class FeedLatestOut(BaseModel):
+    crop_id: int
+    grade: int
+    day: int
+    price_per_gram: Wei
+    source_hash: str
+    fresh: bool
+    evidence_kind: str | None  # halgov | model-fill | sim:<scenario> | manual
+    evidence_week: str | None
+
+
+class FeedReportOut(BaseModel):
+    block_number: int
+    crop_id: int
+    grade: int
+    day: int
+    price_per_gram: Wei
+    source_hash: str
+    signer: str
+    admin_override: bool
+
+
+class FeedOut(BaseModel):
+    today: int
+    hal_feed: str | None
+    heartbeat_days: int | None
+    max_deviation_bps: int | None
+    latest: list[FeedLatestOut]
+    recent: list[FeedReportOut]

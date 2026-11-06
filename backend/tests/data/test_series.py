@@ -1,0 +1,192 @@
+"""Weekly real prices, season weather features, baseline scores and dataset files."""
+
+from datetime import date, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from sqlalchemy.orm import Session
+
+from citrus.data.baseline import same_week_last_year, score
+from citrus.data.datasets import CropSeries, build_all
+from citrus.data.series import (
+    WeekPoint,
+    content_hash,
+    season_features,
+    weather_factor,
+    weekly_real_prices,
+    wei_per_gram,
+)
+from citrus.data.specs import MarketSeriesSpec, PriceSourceSpec, WeatherRule
+from citrus.db.models import CpiMonthly, MarketPrice, WeatherDaily
+
+
+def price(
+    day: date, product: str, variety: str, p: str, vol: int, kind: str = "conventional", **kw: object
+) -> MarketPrice:
+    return MarketPrice(
+        source="halgov",
+        trade_date=day,
+        product=product,
+        variety=variety,
+        kind=kind,
+        unit="Kg",
+        avg_price=Decimal(p),
+        volume=Decimal(vol),
+        raw_file=f"{day + timedelta(days=1)}.xls",
+        **kw,
+    )
+
+
+@pytest.fixture
+def market(db: Session) -> Session:
+    db.add_all(
+        [
+            CpiMonthly(month=date(2024, 1, 1), index=Decimal(100), source="t"),
+            CpiMonthly(month=date(2024, 2, 1), index=Decimal(200), source="t"),
+            # Week of Mon 2024-01-29: Thursday is 2024-02-01 -> February CPI.
+            price(date(2024, 1, 29), "PORTAKAL", "FİNİKE", "10", 30_000),
+            price(date(2024, 1, 30), "PORTAKAL", "FİNİKE", "20", 10_000),
+            price(date(2024, 1, 30), "PORTAKAL", "VALENCİA", "99", 50_000),  # other variety
+            price(date(2024, 1, 31), "PORTAKAL", "FİNİKE", "500", 1, excluded=True),  # outlier
+            price(date(2024, 1, 31), "PORTAKAL", "FİNİKE", "90", 5_000, kind="organic"),
+            # Week of Mon 2024-01-22 (January), low volume.
+            price(date(2024, 1, 22), "PORTAKAL", "FİNİKE", "8", 2_000),
+            # A month without CPI: carried forward.
+            price(date(2024, 3, 4), "PORTAKAL", "FİNİKE", "30", 40_000),
+        ]
+    )
+    db.flush()
+    return db
+
+
+def test_weekly_real_prices_vwap_deflation_and_filters(market: Session) -> None:
+    spec = MarketSeriesSpec(products=("PORTAKAL",), varieties=("FİNİKE",))
+    points = weekly_real_prices(market, spec, base_month=date(2024, 2, 1), min_weekly_volume_t=Decimal(20))
+    by_week = {p.week: p for p in points}
+    jan22, jan29, mar4 = date(2024, 1, 22), date(2024, 1, 29), date(2024, 3, 4)
+    assert list(by_week) == [jan22, jan29, mar4]
+    # (10*30000 + 20*10000) / 40000 = 12.5; February CPI = base -> real = nominal.
+    assert (by_week[jan29].nominal, by_week[jan29].real, by_week[jan29].days) == (
+        Decimal("12.5"),
+        Decimal("12.5"),
+        2,
+    )
+    assert by_week[jan29].in_season
+    # January CPI is half of February's: real = 8 * 200 / 100.
+    assert by_week[jan22].real == Decimal(16) and not by_week[jan22].in_season
+    assert by_week[mar4].cpi_carried and by_week[mar4].real == Decimal(30)
+
+    every_variety = weekly_real_prices(
+        market, MarketSeriesSpec(products=("PORTAKAL",)), base_month=date(2024, 2, 1)
+    )
+    assert next(p for p in every_variety if p.week == jan29).volume_kg == Decimal(90_000)
+
+
+def test_weekly_real_prices_needs_cpi(db: Session) -> None:
+    with pytest.raises(ValueError, match="no CPI"):
+        weekly_real_prices(db, MarketSeriesSpec(products=("NAR",)), base_month=date(2026, 10, 1))
+
+
+def test_units_and_hash() -> None:
+    assert wei_per_gram(Decimal(30)) == 3 * 10**16  # 30 TL/kg = 0.03 SIM/g
+    assert wei_per_gram(Decimal("0.0000000000000000001")) == 0
+    p = WeekPoint(date(2024, 1, 1), Decimal(1), Decimal(2), Decimal(3), 1, True, False)
+    assert content_hash([p]) == content_hash([p]) and content_hash([p]) != content_hash([])
+    assert content_hash([p]).startswith("0x") and len(content_hash([p])) == 66
+
+
+def weather(
+    db: Session, start: date, end: date, tmin: float = 5.0, tmax: float = 20.0, rain: float = 1.0
+) -> None:
+    d = start
+    while d <= end:
+        db.add(
+            WeatherDaily(
+                location="kumluca",
+                day=d,
+                tmax=Decimal(str(tmax)),
+                tmin=Decimal(str(tmin)),
+                precipitation=Decimal(str(rain)),
+                et0=Decimal(1),
+                source="t",
+            )
+        )
+        d += timedelta(days=1)
+    db.flush()
+
+
+def test_season_features_and_weather_factor(db: Session) -> None:
+    weather(db, date(2019, 10, 1), date(2022, 3, 31))
+    # Two frost nights in the 2021/22 winter (fruit of marketing year 2021), three hot flowering days.
+    for d in (date(2022, 1, 20), date(2022, 1, 24)):
+        db.get(WeatherDaily, ("kumluca", d)).tmin = Decimal("-1.5")  # type: ignore[union-attr]
+    for d in (date(2021, 4, 20), date(2021, 5, 2), date(2021, 5, 3)):
+        db.get(WeatherDaily, ("kumluca", d)).tmax = Decimal(36)  # type: ignore[union-attr]
+    db.flush()
+    [f] = season_features(db, "kumluca", [2021], reference_years=range(2020, 2022))
+    assert (f.frost_days, f.min_tmin, f.flower_heat_days, f.complete) == (2, Decimal("-1.5"), 3, True)
+    # 1 mm/day; the reference years average 365.5 days (2019/20 has 29 Feb) -> ratio 365/365.5.
+    assert f.rain_mm == Decimal(365) and f.rain_ratio == Decimal("0.999")
+    assert weather_factor(f) == pytest.approx(1 - 0.02 * 2 - 0.04 * 3 + 0.10 * (0.999 - 1))
+    assert weather_factor(f, WeatherRule(frost_per_day=1)) == 0.6  # clipped at the floor
+    [g] = season_features(db, "kumluca", [2022], reference_years=range(2020, 2022))
+    assert not g.complete  # the 2022/23 winter is not in the data
+
+
+def test_baseline_scores_by_split() -> None:
+    def pt(week: date, real: str, in_season: bool = True) -> WeekPoint:
+        return WeekPoint(week, Decimal(real), Decimal(real), Decimal(50_000), 5, in_season, False)
+
+    mon = date(2023, 1, 2)
+    points = [pt(mon, "10"), pt(mon + timedelta(weeks=1), "12"), pt(mon + timedelta(weeks=52), "15")]
+    points.append(pt(mon + timedelta(weeks=53), "18"))
+    assert same_week_last_year(points) == {
+        mon + timedelta(weeks=52): Decimal(10),
+        mon + timedelta(weeks=53): Decimal(12),
+    }
+    scores = {(s.model, s.split): s for s in score("X", points)}
+    last = scores[("last_week", "validation")]  # 2024: predicted 15 for 18
+    assert (last.n, last.mae, last.mape) == (1, 3.0, pytest.approx(100 * 3 / 18))
+    assert scores[("same_week_last_year", "validation")].mae == pytest.approx((5 + 6) / 2)
+    assert scores[("last_week", "test")].n == 0 and scores[("last_week", "test")].mae is None
+
+
+def test_build_all_writes_csv_and_cards(market: Session, tmp_path: Path) -> None:
+    weather(market, date(2020, 10, 1), date(2022, 3, 31))
+    crops = [CropSeries("WASHINGTON", "Portakal · Washington", MarketSeriesSpec(products=("PORTAKAL",)))]
+    built = build_all(
+        market,
+        tmp_path,
+        crops,
+        PriceSourceSpec(base_month=date(2024, 2, 1)),
+        WeatherRule(),
+        weather_years=range(2021, 2022),
+    )
+    names = {d.name for d in built}
+    assert names == {
+        "prices_daily",
+        "prices_weekly_real",
+        "weather_daily",
+        "season_features",
+        "antalya_hal_daily",
+        "yield_annual",
+    }
+    for name in names:
+        assert (tmp_path / f"{name}.csv").is_file() and (tmp_path / f"{name}.md").is_file()
+    weekly = (tmp_path / "prices_weekly_real.csv").read_text(encoding="utf-8").splitlines()
+    assert weekly[0].startswith("crop,week,nominal_tl_per_kg,real_tl_per_kg")
+    assert len(weekly) == 4  # header + 3 weeks
+    card = (tmp_path / "prices_weekly_real.md").read_text(encoding="utf-8")
+    assert "Satır:** 3" in card and "2024-01-22 → 2024-03-04" in card
+    # A filled-in yield file is kept on the next build.
+    (tmp_path / "yield_annual.csv").write_text("year\n2020\n", encoding="utf-8")
+    build_all(
+        market,
+        tmp_path,
+        crops,
+        PriceSourceSpec(base_month=date(2024, 2, 1)),
+        WeatherRule(),
+        weather_years=range(2021, 2022),
+    )
+    assert (tmp_path / "yield_annual.csv").read_text(encoding="utf-8") == "year\n2020\n"

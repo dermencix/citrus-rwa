@@ -211,6 +211,9 @@ class HalProduct(Base):
     ref_price_per_gram: Mapped[Decimal] = mapped_column(Uint256)
     daily_limit_grams: Mapped[int] = mapped_column(Grams)
     slope_bps: Mapped[int] = mapped_column(Integer)
+    # Set when the reference came from the price feed (ReferenceSynced); cleared by configureProduct.
+    ref_source_day: Mapped[int | None] = mapped_column(Integer)
+    ref_source_hash: Mapped[str | None] = mapped_column(String(66))
 
 
 class HalDailyFill(Base):
@@ -236,6 +239,43 @@ class HalPurchase(Base):
     total_price: Mapped[Decimal] = mapped_column(Uint256)
 
 
+class PriceFeedReport(Base):
+    """Every accepted CitrusPriceFeed report (history)."""
+
+    __tablename__ = "price_feed_reports"
+
+    block_number: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    log_index: Mapped[int] = mapped_column(Integer, primary_key=True)
+    crop_id: Mapped[int] = mapped_column(SmallInteger, index=True)
+    grade: Mapped[int] = mapped_column(SmallInteger)
+    day: Mapped[int] = mapped_column(Integer)
+    price_per_gram: Mapped[Decimal] = mapped_column(Uint256)
+    source_hash: Mapped[str] = mapped_column(String(66))
+    signer: Mapped[str] = mapped_column(String(42))
+    admin_override: Mapped[bool] = mapped_column(Boolean)
+
+
+class PriceFeedLatest(Base):
+    __tablename__ = "price_feed_latest"
+
+    crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    grade: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    price_per_gram: Mapped[Decimal] = mapped_column(Uint256)
+    day: Mapped[int] = mapped_column(Integer)
+    source_hash: Mapped[str] = mapped_column(String(66))
+
+
+class OracleConfig(Base):
+    """Single row: the feed the Hal follows and the feed's freshness/deviation rules."""
+
+    __tablename__ = "oracle_config"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    hal_feed: Mapped[str | None] = mapped_column(String(42))
+    heartbeat_days: Mapped[int | None] = mapped_column(Integer)
+    max_deviation_bps: Mapped[int | None] = mapped_column(Integer)
+
+
 PROJECTION_TABLES = [
     RoleAssignment,
     SimClockState,
@@ -257,4 +297,7 @@ PROJECTION_TABLES = [
     HalProduct,
     HalDailyFill,
     HalPurchase,
+    PriceFeedReport,
+    PriceFeedLatest,
+    OracleConfig,
 ]

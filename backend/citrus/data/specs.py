@@ -1,0 +1,55 @@
+"""Pure scenario-facing specs for real data (no database imports), shared by the scenario loader
+and `citrus.data.series`."""
+
+from datetime import date
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+DEFAULT_KINDS = ("conventional", "good_practice")  # organic is a different market (ADR-0003)
+
+
+class _Spec(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class MarketSeriesSpec(_Spec):
+    """Which hal.gov.tr rows stand for one scenario crop: any of `products`, restricted to
+    `varieties` if given (empty = every variety), and to `kinds`."""
+
+    products: tuple[str, ...] = Field(min_length=1)
+    varieties: tuple[str, ...] = ()
+    kinds: tuple[str, ...] = DEFAULT_KINDS
+
+
+class WeatherRule(_Spec):
+    """Season weather factor = 1 - frost*frost_days - heat*flower_heat_days + rain*clip(rain_ratio-1),
+    clipped to [floor, cap] (ADR-0003)."""
+
+    frost_per_day: float = Field(default=0.02, ge=0)
+    heat_per_day: float = Field(default=0.04, ge=0)
+    rain_weight: float = Field(default=0.10, ge=0)
+    floor: float = 0.6
+    cap: float = 1.25
+
+
+class PriceSourceSpec(_Spec):
+    """`model`: M4's synthetic prices. `replay`: scenario day d uses the real week of
+    `replay_start + d`. `bootstrap`: each marketing year replays a real year picked by the seed."""
+
+    mode: Literal["model", "replay", "bootstrap"] = "model"
+    replay_start: date | None = None
+    bootstrap_years: tuple[int, ...] = ()  # marketing years to draw from; empty = all complete ones
+    base_month: date = date(2026, 10, 1)
+    min_weekly_volume_t: Decimal = Decimal(20)
+
+
+class WeatherSourceSpec(_Spec):
+    """`model`: M4's random season weather. `replay`: the scenario's seasons take the real weather of
+    `years` in order (cycling), turned into a factor by `rule`."""
+
+    mode: Literal["model", "replay"] = "model"
+    location: str = "kumluca"
+    years: tuple[int, ...] = ()
+    rule: WeatherRule = WeatherRule()

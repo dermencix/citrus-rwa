@@ -12,12 +12,13 @@ Citrus, eğitim amaçlı bir tarımsal dijital ikiz + blockchain + emtia piyasas
 
 | Klasör | İçerik | Durum |
 |---|---|---|
-| `contracts/` | Foundry projesi (Solidity) | M1 ✅ · `HalBuyer` M4 ✅ |
-| `backend/` | FastAPI + indexer + simülasyon (tek Python projesi, uv) | M2 ✅ · simülasyon ve raporlar M4 ✅ |
+| `contracts/` | Foundry projesi (Solidity) | M1 ✅ · `HalBuyer` M4 ✅ · `CitrusPriceFeed` M5 ✅ |
+| `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ |
 | `scenarios/` | Senaryo YAML dosyaları: `kumluca-2026` (M1 akışı, tek ağaç), `kumluca-100` (M4 simülasyonu) | — |
 | `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ |
 | `scripts/` | Geliştirme ortamı script'leri | — |
-| `docs/` | Tasarım dokümanı, ADR'ler | — |
+| `data/` | Gerçek veri önbelleği (`raw/`) ve üretilen veri setleri (`datasets/`); **git'e girmez** (ADR-0003) | — |
+| `docs/` | Tasarım dokümanı, ADR'ler, araştırma notları (`research/`) | — |
 
 ## Her şeyi yerelde çalıştırmak
 
@@ -36,12 +37,18 @@ cd web && npm run dev            # http://localhost:5173
 `-Play` verilmezse zincir yalnızca deploy edilmiş haliyle (TREE-0001 üreticide) başlar ve akış arayüzden oynanır.
 
 ```powershell
-.scriptsdev-reset.ps1 -Scenario kumluca-100            # boş deploy + citrus simulate (100 ağaç, 7 sezon; birkaç dakika)
-.scriptsdev-reset.ps1 -Scenario kumluca-100 -Until 120 # simülasyonu 120. günde bırak, arayüzden devam et
-.scriptsdev-reset.ps1 -Stop                             # arka plandaki Anvil'i durdur
+.\scripts\dev-reset.ps1 -Scenario kumluca-100            # boş deploy + citrus simulate (100 ağaç, 7 sezon; birkaç dakika)
+.\scripts\dev-reset.ps1 -Scenario kumluca-100 -Until 120 # simülasyonu 120. günde bırak, arayüzden devam et
+.\scripts\dev-reset.ps1 -Stop                             # arka plandaki Anvil'i durdur
 ```
 
-Anvil terminalden bağımsız bir süreç olarak 20 hesapla başlar. Script'i istediğin zaman tekrar çalıştırabilirsin; çalışan indexer yeni zinciri reorg olarak algılayıp kendini sıfırlar.
+`kumluca-100` M5'ten beri gerçek fiyat ve havayı oynatır (`prices.mode: replay`); ilk seferde veriyi indir:
+
+```bash
+cd backend && uv run citrus data fetch all   # hal.gov.tr geçmişi (~3.400 bülten) saatler sürer, kaldığı yerden devam eder
+```
+
+Anvil terminalden bağımsız bir süreç olarak 20 hesapla başlar (17 = fiyat feeder'ı). Script'i istediğin zaman tekrar çalıştırabilirsin; çalışan indexer yeni zinciri reorg olarak algılayıp kendini sıfırlar.
 
 ## Kontratlar (`contracts/`)
 
@@ -92,6 +99,12 @@ uv run citrus sync-abis              # forge build sonrası ABI'leri kopyala
 uv run citrus simulate --scenario ../scenarios/kumluca-100.yaml [--seed N] [--until GÜN]  # boş yerel zincirde
 uv run citrus report [supply|stock|all]   # para arzı / stok raporu (tutarsızlıkta exit 1)
 uv run citrus openapi                # OpenAPI şemasını yazdır (web `npm run gen` kullanır)
+uv run citrus data fetch {halgov|antalya|weather|cpi|all} [--from --to]   # ham veri -> data/raw/ (yalnızca eksikler)
+uv run citrus data ingest [kaynak]   # data/raw -> Postgres (değişmeyen dosya atlanır)
+uv run citrus data check             # aykırı değerler, kapsam, sorunlar (kritikte exit 1)
+uv run citrus data build            # AI veri setleri + veri kartları -> data/datasets/
+uv run citrus data baseline         # naif haftalık fiyat tahmini, zamansal bölmede MAE/MAPE
+uv run citrus feed publish --crop 1 --grade 1 --price-per-kg 27.5   # feeder imzalı Hal fiyatı (yerel)
 uv run citrus api                    # http://127.0.0.1:8000/docs
 uv run pytest                        # unit + api + integration (anvil 8546'da kendi zincirini kurar)
 uv run ruff check && uv run ruff format --check && uv run pyright
@@ -106,7 +119,10 @@ Ayarlar `CITRUS_` önekli ortam değişkenleriyle veya `backend/.env` ile deği�
 - Kontrata yeni bir event eklenirse handler'ı ve `verify` kapsamı da eklenir; ardından `citrus sync-abis` çalıştırılır.
 - Şema değişikliği = yeni Alembic migration (`uv run alembic revision --autogenerate -m "..."`).
 - Backend özel anahtar tutmaz ve API işlem göndermez; yetki zincirdeki rollerden (`role_assignments`) okunur.
-- Tek istisna `citrus simulate`: yerel bir aktör aracıdır, Anvil'in kilidi açık hesaplarından `eth_sendTransaction` ile işlem gönderir (anahtar yok). Yalnızca chain 31337'de ve boş (senaryo modunda deploy edilmiş) zincirde çalışır. Rastgelelik senaryo seed'i + NumPy PCG64; aynı seed aynı özet hash'ini vermelidir. Kararlar: [ADR-0002](docs/adr/0002-m4-simulasyon-kararlari.md).
+- İstisnalar `citrus simulate` ve `citrus feed` (fiyat feeder'ı): yerel aktör araçlarıdır, Anvil'in kilidi açık hesaplarından `eth_sendTransaction` ile işlem gönderir (anahtar yok). Yalnızca chain 31337'de ve boş (senaryo modunda deploy edilmiş) zincirde çalışır. Rastgelelik senaryo seed'i + NumPy PCG64; aynı seed aynı özet hash'ini vermelidir. Kararlar: [ADR-0002](docs/adr/0002-m4-simulasyon-kararlari.md).
+- Feeder, raporu Anvil hesabı 17 ile `eth_signTypedData_v4` üzerinden imzalar; raporun `sourceHash`'i `feed_evidence`'taki kanıt belgesinin keccak'ıdır. Kontrat imza, gün sırası, bayatlık ve sapma sınırını uygular (ADR-0003).
+- Gerçek veri (ADR-0003): her kaynak `citrus/data/sources/<ad>.py`'de; ayrıştırıcılar saftır ve `tests/data_fixtures.py`'deki **sentetik** örneklerle ağsız test edilir. Gerçek indirmeler (`data/raw/`) ve türetilmiş setler (`data/datasets/`) lisans belirsiz olduğu için commit edilmez. İndirici kaynağa nazik davranır (istekler arası ≥ 1 sn, yalnızca eksik günler).
+- Gerçek veri tabloları (`market_prices`, `weather_daily`, `cpi_monthly`, `data_issues`, `data_files`) yalnızca `citrus data` komutlarıyla yazılır; API yalnızca okur. Doğrulama kuralına takılan satır silinmez, `data_issues`'a yazılır ve serilere girmez.
 - API okumaları istek başına tek snapshot görür (`REPEATABLE READ`); birden çok SELECT yapan uçlar indexer commit'inin ortasına düşmez.
 - API'de SIM-wei değerleri decimal **string**, gramlar `int`, adresler küçük harfli hex.
 

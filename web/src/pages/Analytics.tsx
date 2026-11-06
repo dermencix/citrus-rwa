@@ -3,7 +3,7 @@ import { useState } from "react";
 import { DayBars, LineChart, StackedBars } from "../components/charts";
 import { Card, Kg, QueryView, Sim, Stat, TableScroll } from "../components/ui";
 import type { S } from "../lib/api";
-import { useHalProducts, useMoneySupply, usePrices, useStock } from "../lib/queries";
+import { useDataSources, useHalProducts, useMoneySupply, usePrices, useStock } from "../lib/queries";
 import { useSimCalendar } from "../lib/time";
 import { formatKg, formatMilliSim, weiToMilliSim } from "../lib/units";
 import { useCropName } from "./Seasons";
@@ -157,6 +157,10 @@ function PriceSection({ prices }: { prices: S["PricesOut"] }) {
       // wei per gram -> milli-SIM per kg (integer): wei/g * 1000 g/kg / 1e15 wei per milli-SIM
       points: s.points.map((p) => ({ x: p.day, y: weiToMilliSim(BigInt(p.price_per_gram) * 1000n) })),
     }));
+  const sourceDays = new Map<string, number>();
+  for (const s of prices.series.filter((x) => x.crop_id === selected && x.grade === 1)) {
+    for (const p of s.points) sourceDays.set(p.source, (sourceDays.get(p.source) ?? 0) + 1);
+  }
   const halDays = prices.hal_daily
     .filter((d) => d.crop_id === selected)
     .map((d) => ({ x: d.day, y: d.grams }));
@@ -185,6 +189,7 @@ function PriceSection({ prices }: { prices: S["PricesOut"] }) {
           <div>
             <div className="label">Referans fiyat (SIM/kg)</div>
             <LineChart series={series} formatY={(v) => formatMilliSim(v)} formatX={shortDay} />
+            <PriceSourceNote days={sourceDays} />
           </div>
           <div>
             <div className="label">Hal'in günlük alımı (kg)</div>
@@ -198,6 +203,7 @@ function PriceSection({ prices }: { prices: S["PricesOut"] }) {
 
 function HalSection({ products }: { products: S["HalProductOut"][] }) {
   const cropName = useCropName();
+  const { shortDay } = useSimCalendar();
   if (products.length === 0) return null;
   return (
     <Card title="Hal bugün">
@@ -210,6 +216,7 @@ function HalSection({ products }: { products: S["HalProductOut"][] }) {
               <th className="text-right">Referans</th>
               <th className="text-right">Bugün alınan / kota</th>
               <th className="text-right">Kota dolunca fiyat</th>
+              <th>Referansın kaynağı</th>
             </tr>
           </thead>
           <tbody>
@@ -224,6 +231,16 @@ function HalSection({ products }: { products: S["HalProductOut"][] }) {
                   <Kg grams={p.bought_today} /> / <Kg grams={p.daily_limit_grams} />
                 </td>
                 <td className="text-right">%{100 - p.slope_bps / 100}</td>
+                <td>
+                  {p.ref_source_day != null ? (
+                    <span title={p.ref_source_hash ?? undefined}>
+                      İmzalı feed · {shortDay(p.ref_source_day)} ·{" "}
+                      <code className="font-mono text-xs">{p.ref_source_hash?.slice(0, 10)}…</code>
+                    </span>
+                  ) : (
+                    <span className="text-stone-500">Yönetici (elle)</span>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -233,11 +250,112 @@ function HalSection({ products }: { products: S["HalProductOut"][] }) {
   );
 }
 
+const SOURCE_LABEL: Record<string, string> = {
+  halgov: "gerçek hal verisi",
+  "model-fill": "mevsim dışı, modelle doldurulmuş",
+};
+
+/** Where the selected crop's reference prices come from (ADR-0003). */
+function PriceSourceNote({ days }: { days: Map<string, number> }) {
+  const total = [...days.values()].reduce((a, b) => a + b, 0);
+  if (total === 0) return null;
+  const parts = [...days.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([source, n]) => `%${Math.round((100 * n) / total)} ${SOURCE_LABEL[source] ?? "sentetik model"}`);
+  const real = days.has("halgov");
+  return (
+    <p className="mt-2 text-xs text-stone-500">
+      Kaynak: {parts.join(", ")}.
+      {real &&
+        " Gerçek fiyatlar hal.gov.tr haftalık ortalamasıdır, Ekim 2026 TL'sine çevrilmiştir (1 SIM = 1 TL)."}
+    </p>
+  );
+}
+
+const DATA_SOURCE_LABEL: Record<string, string> = {
+  halgov: "Hal fiyatları (hal.gov.tr)",
+  antalya: "Antalya Toptancı Hali",
+  tcmb: "TÜFE (TCMB)",
+};
+
+function sourceLabel(source: string): string {
+  if (source.startsWith("openmeteo:")) return `Hava · ${source.slice("openmeteo:".length)}`;
+  return DATA_SOURCE_LABEL[source] ?? source;
+}
+
+const SEVERITY_LABEL: Record<string, string> = { critical: "kritik", warning: "uyarı", info: "bilgi" };
+
+function DataSection({ data }: { data: S["DataSourcesOut"] }) {
+  const empty = data.sources.every((s) => s.rows === 0);
+  return (
+    <Card title="Gerçek veri: kaynaklar ve kalite">
+      {empty ? (
+        <p className="py-4 text-sm text-stone-500">
+          Henüz gerçek veri yok. <code className="font-mono">citrus data fetch all</code> ve{" "}
+          <code className="font-mono">citrus data ingest</code> ile indirilir.
+        </p>
+      ) : (
+        <>
+          <TableScroll>
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Kaynak</th>
+                  <th>Kapsam</th>
+                  <th className="text-right">Veri olan gün</th>
+                  <th className="text-right">Satır</th>
+                  <th className="text-right">En uzun boşluk</th>
+                  <th>Sorunlar</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.sources.map((s) => (
+                  <tr key={s.source}>
+                    <td>{sourceLabel(s.source)}</td>
+                    <td>{s.first_day ? `${s.first_day} → ${s.last_day}` : "—"}</td>
+                    <td className="text-right">{s.days_with_data.toLocaleString("tr-TR")}</td>
+                    <td className="text-right">{s.rows.toLocaleString("tr-TR")}</td>
+                    <td className="text-right">{s.longest_gap_days} gün</td>
+                    <td>
+                      {Object.entries(s.issues)
+                        .map(([sev, n]) => `${n} ${SEVERITY_LABEL[sev] ?? sev}`)
+                        .join(", ") || "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableScroll>
+          {data.issues.length > 0 && (
+            <details className="mt-3 text-sm">
+              <summary className="cursor-pointer text-stone-600">Doğrulama kuralına takılan satırlar</summary>
+              <ul className="mt-2 space-y-1">
+                {data.issues.map((i) => (
+                  <li key={`${i.source}-${i.rule}-${i.severity}`}>
+                    {sourceLabel(i.source)}: <code className="font-mono">{i.rule}</code> ×{" "}
+                    {i.count.toLocaleString("tr-TR")} ({SEVERITY_LABEL[i.severity] ?? i.severity})
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </>
+      )}
+      <ul className="mt-3 space-y-0.5 text-xs text-stone-500">
+        {data.attributions.map((a) => (
+          <li key={a}>{a}</li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 export function Analytics() {
   const money = useMoneySupply();
   const stock = useStock();
   const prices = usePrices();
   const hal = useHalProducts();
+  const data = useDataSources();
   const allChecks = [...(money.data?.checks ?? []), ...(stock.data?.checks ?? [])];
   return (
     <>
@@ -262,6 +380,7 @@ export function Analytics() {
       <QueryView query={money}>{(m) => <MoneySection money={m} />}</QueryView>
       <QueryView query={prices}>{(p) => <PriceSection prices={p} />}</QueryView>
       <QueryView query={hal}>{(h) => <HalSection products={h} />}</QueryView>
+      <QueryView query={data}>{(d) => <DataSection data={d} />}</QueryView>
     </>
   );
 }

@@ -1,5 +1,8 @@
-# M4 senaryosu: 100 ağaç, 6 ürün, çok sezon (tasarım dokümanı §2, ADR-0002).
-# Değerler sentetiktir; gerçek bölge ortalaması değildir.
+# M4/M5 senaryosu: 100 ağaç, 6 ürün, çok sezon (tasarım dokümanı §2, ADR-0002, ADR-0003).
+# Ağaçlar ve verimler sentetiktir. M5'ten beri fiyatlar ve sezon havası gerçek veriden oynatılır
+# (`prices`, `weather`); önce `citrus data fetch all` ve `citrus data ingest` çalıştırılmalıdır.
+# Gerçek veriye göre düzeltilenler: Washington penceresi Kasım–Nisan, Valencia Mart–Temmuz,
+# mandalina verimi ~110 kg/ağaç (Antalya ortalaması).
 #
 # Birimler:
 # - Gün indeksleri SimClock günüdür. `harvest_window` ve `plan_deadline_offset` pazarlama yılının
@@ -21,13 +24,16 @@ crops:
     expected_yield_kg: 80 # olgun ağaç (8-25 yaş) beklenen verimi
     planting_year_range: [2004, 2018]
     list_price_sim: 1200 # ağaç NFT liste fiyatı (üretici belirler)
-    harvest_window: [61, 152] # Kasım – Ocak
+    harvest_window: [61, 241] # Kasım – Nisan (Finike; hal.gov.tr hacim profili)
     plan_deadline_offset: 14
     daily_capacity: 3 # günde hasat edilebilecek ağaç
     shelf_life_days: 30
     storage_class: 1 # 1 = soğuk depo, 2 = ortam
     alternate_bearing: false
     reference_price: { base_sim_per_kg: 25, seasonal_amplitude: 0.15, daily_volatility: 0.02 }
+    # hal.gov.tr satırları (M5). Washington hem ayrı ürün adıyla hem PORTAKAL/FİNİKE çeşidiyle geçer;
+    # PORTAKAL/DİĞER bütün portakalları karıştırdığı için dışarıda.
+    market_series: { products: [PORTAKAL, PORTAKAL WASHİNGTON], varieties: [FİNİKE, PORTAKAL WASHİNGTON] }
 
   - id: 2
     code: VALENCIA
@@ -37,13 +43,14 @@ crops:
     expected_yield_kg: 90
     planting_year_range: [2006, 2020]
     list_price_sim: 1300
-    harvest_window: [181, 302] # Mart – Haziran
+    harvest_window: [181, 333] # Mart – Temmuz
     plan_deadline_offset: 30
     daily_capacity: 2
     shelf_life_days: 30
     storage_class: 1
     alternate_bearing: false
     reference_price: { base_sim_per_kg: 22, seasonal_amplitude: 0.12, daily_volatility: 0.02 }
+    market_series: { products: [PORTAKAL], varieties: [VALENCİA] }
 
   - id: 3
     code: BLOOD_ORANGE
@@ -60,6 +67,7 @@ crops:
     storage_class: 1
     alternate_bearing: false
     reference_price: { base_sim_per_kg: 30, seasonal_amplitude: 0.15, daily_volatility: 0.025 }
+    market_series: { products: [PORTAKAL] } # kan portakalı hacmi çok düşük: ürün düzeyi
 
   - id: 4
     code: LEMON
@@ -76,13 +84,14 @@ crops:
     storage_class: 1
     alternate_bearing: false
     reference_price: { base_sim_per_kg: 18, seasonal_amplitude: 0.2, daily_volatility: 0.02 }
+    market_series: { products: [LİMON] }
 
   - id: 5
     code: MANDARIN
     name: Mandalina
     variety: Satsuma
     tree_count: 10
-    expected_yield_kg: 60
+    expected_yield_kg: 110 # Antalya ortalaması ~116 kg/ağaç (M5 araştırması)
     planting_year_range: [2012, 2022]
     list_price_sim: 900
     harvest_window: [30, 180] # Ekim – Şubat
@@ -92,6 +101,7 @@ crops:
     storage_class: 1
     alternate_bearing: true # periyodisite: bir yıl bol (x1,25), bir yıl az (x0,75)
     reference_price: { base_sim_per_kg: 20, seasonal_amplitude: 0.15, daily_volatility: 0.03 }
+    market_series: { products: [MANDALİNA SATSUMA, MANDALİNA] }
 
   - id: 6
     code: POMEGRANATE
@@ -109,6 +119,7 @@ crops:
     storage_class: 2
     alternate_bearing: false
     reference_price: { base_sim_per_kg: 28, seasonal_amplitude: 0.1, daily_volatility: 0.02 }
+    market_series: { products: [NAR] }
 
 orchard:
   id: 1
@@ -139,6 +150,7 @@ actors:
   - { index: 14, key: selin, kind: investor, label: Selin, hint: "Yatırımcı", sim_genesis_sim: 14000, address: "0xdf3e18d64bc6a983f673ab319ccae4f1a57c7097" }
   - { index: 15, key: burak, kind: investor, label: Burak, hint: "Yatırımcı", sim_genesis_sim: 7000, address: "0xcd3b766ccdd6ae721141f452c550ca635964ce71" }
   - { index: 16, key: deniz, kind: investor, label: Deniz, hint: "Yatırımcı", sim_genesis_sim: 16000, address: "0x2546bcd3c84621e976d8185a91a922ae77ecec30" }
+  - { index: 17, key: feeder, kind: oracle, label: Fiyat feed'i, hint: "Hal fiyatını imzalar (M5)", address: "0xbda5747bfd65f08deb54cb465eb87d40e51b197e" }
 
 # NPC Hal alıcısı (§4.10, ADR-0002): p = p_ref(ürün) × f_kalite × (1 − k · alınan / limit)
 hal:
@@ -147,12 +159,19 @@ hal:
   grade_factors_bps: { 1: 10000, 2: 8000, 3: 5500 } # A / B / C
   daily_limit_multiplier: 1.5 # L ≈ ortalama günlük hasadın 1,5 katı
 
-# Referans fiyat senaryosu: bolluk fiyatı düşürür, kıtlık yükseltir.
+# Referans fiyat senaryosu: bolluk fiyatı düşürür, kıtlık yükseltir (gerçek veriye de çarpan olarak uygulanır).
 price_scenario: normal
 price_scenarios:
   normal: 1.0
   bolluk: 0.8
   kitlik: 1.3
+
+# Gerçek veri (M5, ADR-0003). replay: simülasyon günü d, `replay_start + d` tarihinin haftalık reel
+# hal.gov.tr fiyatını alır (Ekim 2026 TL'si; 1 SIM = 1 TL). 2026/27 ve 2027/28 sezonları böylece
+# gerçek 2024/25 ve 2025/26 piyasasını ve havasını (2024 donu, 2025 don + çiçeklenme sıcağı) yaşar.
+# Sentetik fiyatlar için: prices: { mode: model }, weather: { mode: model }.
+prices: { mode: replay, replay_start: 2024-09-01, base_month: 2026-10-01, min_weekly_volume_t: 20 }
+weather: { mode: replay, location: kumluca, years: [2024, 2025] }
 
 # Üretici sözleşmesi (§4.6); sezon bazında `agreement` ile değiştirilebilir.
 default_agreement: { kind: harvest_share, beneficiary_share_bps: 7000 }

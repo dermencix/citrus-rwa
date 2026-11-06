@@ -74,9 +74,9 @@
     @apply w-full text-left text-sm;
   }
   .table th {
-    @apply border-b border-stone-200 pb-2 text-xs font-medium tracking-wide text-stone-500 uppercase;
+    @apply border-b border-stone-200 pr-4 pb-2 text-xs font-medium tracking-wide text-stone-500 uppercase last:pr-0;
   }
   .table td {
-    @apply border-b border-stone-100 py-2.5 align-middle;
+    @apply border-b border-stone-100 py-2.5 pr-4 align-middle last:pr-0;
   }
 }

@@ -10,6 +10,7 @@ import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {ISimClock} from "./interfaces/ISimClock.sol";
 import {LotSpec} from "./interfaces/ICitrusHarvestToken.sol";
 import {CitrusHarvestToken} from "./CitrusHarvestToken.sol";
+import {CitrusPriceFeed} from "./CitrusPriceFeed.sol";
 
 /// @title HalBuyer
 /// @notice NPC wholesale market (design doc §4.10, ADR-0002). Buys active harvest lots for SIM and
@@ -21,6 +22,9 @@ import {CitrusHarvestToken} from "./CitrusHarvestToken.sol";
 ///
 ///         A sale of g grams after b grams pays the area under p over [b, b + g], rounded down, so
 ///         splitting a sale into smaller ones never pays more.
+///
+///         M5: the reference price can follow a signed price feed. `syncFromFeed` is permissionless
+///         and copies a fresh feed price into the product; limit and slope stay with the price setter.
 contract HalBuyer is AccessControl, ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
 
@@ -36,6 +40,7 @@ contract HalBuyer is AccessControl, ReentrancyGuardTransient {
     IERC20 public immutable sim;
     CitrusHarvestToken public immutable harvest;
     ISimClock public immutable clock;
+    CitrusPriceFeed public priceFeed;
 
     mapping(uint16 cropId => mapping(uint8 grade => Product)) private _products;
     mapping(uint32 day => mapping(uint16 cropId => mapping(uint8 grade => uint64 grams))) public boughtOn;
@@ -64,6 +69,13 @@ contract HalBuyer is AccessControl, ReentrancyGuardTransient {
     error DailyLimitExceeded(uint256 requested, uint256 remaining);
     error PriceBelowMin(uint256 totalPrice, uint256 minTotal);
     error BudgetExceeded(uint256 totalPrice, uint256 budget);
+    error PriceFeedNotSet();
+    error FeedNotFresh(uint16 cropId, uint8 grade);
+
+    event PriceFeedSet(address feed);
+    event ReferenceSynced(
+        uint16 indexed cropId, uint8 indexed grade, uint32 day, uint256 refPricePerGram, bytes32 sourceHash
+    );
 
     constructor(address admin, IERC20 sim_, CitrusHarvestToken harvest_, ISimClock clock_) {
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
@@ -88,6 +100,24 @@ contract HalBuyer is AccessControl, ReentrancyGuardTransient {
         if (slopeBps > BPS_DENOMINATOR) revert InvalidProduct();
         _products[cropId][grade] = Product(refPricePerGram, dailyLimitGrams, slopeBps);
         emit ProductConfigured(cropId, grade, refPricePerGram, dailyLimitGrams, slopeBps);
+    }
+
+    function setPriceFeed(CitrusPriceFeed feed) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        priceFeed = feed;
+        emit PriceFeedSet(address(feed));
+    }
+
+    /// @notice Copies the feed's fresh price into the product's reference price. Anyone can call it;
+    ///         it can only move the price to what the feed's signed reports say.
+    function syncFromFeed(uint16 cropId, uint8 grade) external {
+        CitrusPriceFeed feed = priceFeed;
+        if (address(feed) == address(0)) revert PriceFeedNotSet();
+        Product storage p = _products[cropId][grade];
+        if (p.dailyLimitGrams == 0) revert ProductNotConfigured(cropId, grade);
+        if (!feed.isFresh(cropId, grade)) revert FeedNotFresh(cropId, grade);
+        (uint256 price, uint32 day, bytes32 sourceHash) = feed.latest(cropId, grade);
+        p.refPricePerGram = price;
+        emit ReferenceSynced(cropId, grade, day, price, sourceHash);
     }
 
     // ---------------------------------------------------------------------
