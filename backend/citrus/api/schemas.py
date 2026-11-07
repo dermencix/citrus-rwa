@@ -402,3 +402,99 @@ class FeedOut(BaseModel):
     max_deviation_bps: int | None
     latest: list[FeedLatestOut]
     recent: list[FeedReportOut]
+
+
+# ---------------------------------------------------------------------------- price forecasts (M6.1)
+
+
+class MlMetricOut(BaseModel):
+    family: str  # naive_last | naive_seasonal | naive_last_year | ridge | catboost | catboost_raw
+    horizon: int  # weeks
+    period: str  # warmup | validation | test | holdout | a single origin year ("2025")
+    crop: str  # crop code or ALL
+    n: int
+    mae: float  # base-month TL/kg
+    mape: float  # %
+    skill: float | None  # 1 - MAE / MAE(naive_last) on the same rows
+    coverage80: float
+    coverage90: float
+    width80: float  # % of the origin price
+    pinball: float
+
+
+class MlEvaluationOut(BaseModel):
+    id: int
+    created_at: datetime
+    data_hash: str
+    selected: dict[str, str]  # horizon (weeks) -> family
+    periods: dict[str, list[int]]  # name -> [first year, last year]
+    cutoffs: list[str]
+    metrics: list[MlMetricOut]
+
+
+class ForecastPointOut(BaseModel):
+    horizon: int  # weeks
+    family: str
+    cutoff: date  # the model was trained on weeks complete by this day
+    target_day: int  # scenario day of the target week's midpoint
+    q05: Wei  # grade-B reference price quantiles, SIM-wei per gram
+    q10: Wei
+    q50: Wei
+    q90: Wei
+    q95: Wei
+
+
+class ForecastOut(BaseModel):
+    crop_id: int
+    day: int
+    available: bool
+    # no_evaluation | synthetic_prices | no_price | off_season | no_forecast
+    reason: str | None = None
+    real_date: date | None = None
+    origin_week: date | None = None  # the last complete week the forecast starts from
+    origin_day: int | None = None
+    origin_price_per_gram: Wei | None = None
+    points: list[ForecastPointOut] = Field(default_factory=list)
+
+
+class RiskDayOut(BaseModel):
+    """Expected harvest risk of one window day (M6.2, ADR-0005): climatology, not a forecast."""
+
+    day: int
+    survival: float  # expected share of the season's fruit still on the tree
+    p_a: float  # expected grade mix of a harvest on this day
+    p_b: float
+    p_c: float
+    p_rain: float  # share of past years in which rain blocked harvest on this day
+    p_frost: float  # ... with a damaging frost night
+    p_crack: float  # ... with a cracking event
+
+
+class SeasonRiskOut(BaseModel):
+    season_id: int
+    enabled: bool
+    reason: str | None = None  # off: the scenario has no harvest_risk for this crop
+    label: Literal["unvalidated_rule_model"]
+    profile: str | None = None
+    reference_from: int | None = None  # marketing years averaged
+    reference_to: int | None = None
+    days: list[RiskDayOut] = Field(default_factory=list)
+
+
+class WeekRiskOut(BaseModel):
+    week: int  # 0 = the week starting 1 September
+    start: date  # that week in the marketing year being played
+    p_frost: float  # share of years with a night <= 0 degC in the week (reanalysis grid)
+    p_hard_frost: float  # <= -2 degC
+    rain_day_share: float  # share of days with >= 2 mm
+    p_heat: float  # share of years with a day >= 35 degC
+
+
+class RiskCalendarOut(BaseModel):
+    location: str
+    available: bool
+    reason: str | None = None  # synthetic_weather | no_weather
+    played_year: int | None = None  # real marketing year the scenario replays today
+    reference_from: int | None = None
+    reference_to: int | None = None
+    weeks: list[WeekRiskOut] = Field(default_factory=list)

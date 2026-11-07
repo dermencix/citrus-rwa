@@ -494,7 +494,11 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Prices */
+    /**
+     * Prices
+     * @description Reference prices up to today. The simulation plans the whole series in advance; later days are
+     *     not shown, since no participant could know them yet (ADR-0004).
+     */
     get: operations["prices_analytics_prices_get"];
     put?: never;
     post?: never;
@@ -564,6 +568,74 @@ export interface paths {
     };
     /** Feed Latest */
     get: operations["feed_latest_feed_latest_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/ml/evaluation": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Evaluation */
+    get: operations["evaluation_ml_evaluation_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/analytics/forecast": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Forecast */
+    get: operations["forecast_analytics_forecast_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/seasons/{season_id}/risk": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Season Risk */
+    get: operations["season_risk_seasons__season_id__risk_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/analytics/risk-calendar": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Risk Calendar */
+    get: operations["risk_calendar_analytics_risk_calendar_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -859,6 +931,51 @@ export interface components {
       /** Admin Override */
       admin_override: boolean;
     };
+    /** ForecastOut */
+    ForecastOut: {
+      /** Crop Id */
+      crop_id: number;
+      /** Day */
+      day: number;
+      /** Available */
+      available: boolean;
+      /** Reason */
+      reason?: string | null;
+      /** Real Date */
+      real_date?: string | null;
+      /** Origin Week */
+      origin_week?: string | null;
+      /** Origin Day */
+      origin_day?: number | null;
+      /** Origin Price Per Gram */
+      origin_price_per_gram?: string | null;
+      /** Points */
+      points?: components["schemas"]["ForecastPointOut"][];
+    };
+    /** ForecastPointOut */
+    ForecastPointOut: {
+      /** Horizon */
+      horizon: number;
+      /** Family */
+      family: string;
+      /**
+       * Cutoff
+       * Format: date
+       */
+      cutoff: string;
+      /** Target Day */
+      target_day: number;
+      /** Q05 */
+      q05: string;
+      /** Q10 */
+      q10: string;
+      /** Q50 */
+      q50: string;
+      /** Q90 */
+      q90: string;
+      /** Q95 */
+      q95: string;
+    };
     /** HTTPValidationError */
     HTTPValidationError: {
       /** Detail */
@@ -1030,6 +1147,57 @@ export interface components {
       /** Roles */
       roles: components["schemas"]["RoleOut"][];
     };
+    /** MlEvaluationOut */
+    MlEvaluationOut: {
+      /** Id */
+      id: number;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Data Hash */
+      data_hash: string;
+      /** Selected */
+      selected: {
+        [key: string]: string;
+      };
+      /** Periods */
+      periods: {
+        [key: string]: number[];
+      };
+      /** Cutoffs */
+      cutoffs: string[];
+      /** Metrics */
+      metrics: components["schemas"]["MlMetricOut"][];
+    };
+    /** MlMetricOut */
+    MlMetricOut: {
+      /** Family */
+      family: string;
+      /** Horizon */
+      horizon: number;
+      /** Period */
+      period: string;
+      /** Crop */
+      crop: string;
+      /** N */
+      n: number;
+      /** Mae */
+      mae: number;
+      /** Mape */
+      mape: number;
+      /** Skill */
+      skill: number | null;
+      /** Coverage80 */
+      coverage80: number;
+      /** Coverage90 */
+      coverage90: number;
+      /** Width80 */
+      width80: number;
+      /** Pinball */
+      pinball: number;
+    };
     /** MoneySupplyOut */
     MoneySupplyOut: {
       /** Total Minted */
@@ -1149,6 +1317,45 @@ export interface components {
         [key: string]: unknown;
       } | null;
     };
+    /** RiskCalendarOut */
+    RiskCalendarOut: {
+      /** Location */
+      location: string;
+      /** Available */
+      available: boolean;
+      /** Reason */
+      reason?: string | null;
+      /** Played Year */
+      played_year?: number | null;
+      /** Reference From */
+      reference_from?: number | null;
+      /** Reference To */
+      reference_to?: number | null;
+      /** Weeks */
+      weeks?: components["schemas"]["WeekRiskOut"][];
+    };
+    /**
+     * RiskDayOut
+     * @description Expected harvest risk of one window day (M6.2, ADR-0005): climatology, not a forecast.
+     */
+    RiskDayOut: {
+      /** Day */
+      day: number;
+      /** Survival */
+      survival: number;
+      /** P A */
+      p_a: number;
+      /** P B */
+      p_b: number;
+      /** P C */
+      p_c: number;
+      /** P Rain */
+      p_rain: number;
+      /** P Frost */
+      p_frost: number;
+      /** P Crack */
+      p_crack: number;
+    };
     /** RoleOut */
     RoleOut: {
       /** Contract */
@@ -1193,6 +1400,28 @@ export interface components {
       /** Approved */
       approved: number;
       agreement: components["schemas"]["AgreementOut"] | null;
+    };
+    /** SeasonRiskOut */
+    SeasonRiskOut: {
+      /** Season Id */
+      season_id: number;
+      /** Enabled */
+      enabled: boolean;
+      /** Reason */
+      reason?: string | null;
+      /**
+       * Label
+       * @constant
+       */
+      label: "unvalidated_rule_model";
+      /** Profile */
+      profile?: string | null;
+      /** Reference From */
+      reference_from?: number | null;
+      /** Reference To */
+      reference_to?: number | null;
+      /** Days */
+      days?: components["schemas"]["RiskDayOut"][];
     };
     /** SignInIn */
     SignInIn: {
@@ -1310,6 +1539,24 @@ export interface components {
       input?: unknown;
       /** Context */
       ctx?: Record<string, never>;
+    };
+    /** WeekRiskOut */
+    WeekRiskOut: {
+      /** Week */
+      week: number;
+      /**
+       * Start
+       * Format: date
+       */
+      start: string;
+      /** P Frost */
+      p_frost: number;
+      /** P Hard Frost */
+      p_hard_frost: number;
+      /** Rain Day Share */
+      rain_day_share: number;
+      /** P Heat */
+      p_heat: number;
     };
   };
   responses: never;
@@ -2210,6 +2457,120 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["FeedOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  evaluation_ml_evaluation_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MlEvaluationOut"] | null;
+        };
+      };
+    };
+  };
+  forecast_analytics_forecast_get: {
+    parameters: {
+      query: {
+        crop_id: number;
+        day?: number | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ForecastOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  season_risk_seasons__season_id__risk_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        season_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SeasonRiskOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  risk_calendar_analytics_risk_calendar_get: {
+    parameters: {
+      query?: {
+        location?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RiskCalendarOut"];
         };
       };
       /** @description Validation Error */

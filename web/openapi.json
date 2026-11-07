@@ -1113,6 +1113,7 @@
           "analytics"
         ],
         "summary": "Prices",
+        "description": "Reference prices up to today. The simulation plans the whole series in advance; later days are\nnot shown, since no participant could know them yet (ADR-0004).",
         "operationId": "prices_analytics_prices_get",
         "responses": {
           "200": {
@@ -1263,6 +1264,178 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FeedOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ml/evaluation": {
+      "get": {
+        "tags": [
+          "ml"
+        ],
+        "summary": "Evaluation",
+        "operationId": "evaluation_ml_evaluation_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/MlEvaluationOut"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Evaluation Ml Evaluation Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/analytics/forecast": {
+      "get": {
+        "tags": [
+          "ml"
+        ],
+        "summary": "Forecast",
+        "operationId": "forecast_analytics_forecast_get",
+        "parameters": [
+          {
+            "name": "crop_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Crop Id"
+            }
+          },
+          {
+            "name": "day",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Day"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForecastOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/seasons/{season_id}/risk": {
+      "get": {
+        "tags": [
+          "risk"
+        ],
+        "summary": "Season Risk",
+        "operationId": "season_risk_seasons__season_id__risk_get",
+        "parameters": [
+          {
+            "name": "season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Season Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeasonRiskOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/analytics/risk-calendar": {
+      "get": {
+        "tags": [
+          "risk"
+        ],
+        "summary": "Risk Calendar",
+        "operationId": "risk_calendar_analytics_risk_calendar_get",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "kumluca",
+              "title": "Location"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RiskCalendarOut"
                 }
               }
             }
@@ -2107,6 +2280,147 @@
         ],
         "title": "FeedReportOut"
       },
+      "ForecastOut": {
+        "properties": {
+          "crop_id": {
+            "type": "integer",
+            "title": "Crop Id"
+          },
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "real_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Real Date"
+          },
+          "origin_week": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin Week"
+          },
+          "origin_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin Day"
+          },
+          "origin_price_per_gram": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin Price Per Gram"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/ForecastPointOut"
+            },
+            "type": "array",
+            "title": "Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "crop_id",
+          "day",
+          "available"
+        ],
+        "title": "ForecastOut"
+      },
+      "ForecastPointOut": {
+        "properties": {
+          "horizon": {
+            "type": "integer",
+            "title": "Horizon"
+          },
+          "family": {
+            "type": "string",
+            "title": "Family"
+          },
+          "cutoff": {
+            "type": "string",
+            "format": "date",
+            "title": "Cutoff"
+          },
+          "target_day": {
+            "type": "integer",
+            "title": "Target Day"
+          },
+          "q05": {
+            "type": "string",
+            "title": "Q05"
+          },
+          "q10": {
+            "type": "string",
+            "title": "Q10"
+          },
+          "q50": {
+            "type": "string",
+            "title": "Q50"
+          },
+          "q90": {
+            "type": "string",
+            "title": "Q90"
+          },
+          "q95": {
+            "type": "string",
+            "title": "Q95"
+          }
+        },
+        "type": "object",
+        "required": [
+          "horizon",
+          "family",
+          "cutoff",
+          "target_day",
+          "q05",
+          "q10",
+          "q50",
+          "q90",
+          "q95"
+        ],
+        "title": "ForecastPointOut"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -2591,6 +2905,140 @@
         ],
         "title": "MeOut"
       },
+      "MlEvaluationOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "data_hash": {
+            "type": "string",
+            "title": "Data Hash"
+          },
+          "selected": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Selected"
+          },
+          "periods": {
+            "additionalProperties": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Periods"
+          },
+          "cutoffs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Cutoffs"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/MlMetricOut"
+            },
+            "type": "array",
+            "title": "Metrics"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "created_at",
+          "data_hash",
+          "selected",
+          "periods",
+          "cutoffs",
+          "metrics"
+        ],
+        "title": "MlEvaluationOut"
+      },
+      "MlMetricOut": {
+        "properties": {
+          "family": {
+            "type": "string",
+            "title": "Family"
+          },
+          "horizon": {
+            "type": "integer",
+            "title": "Horizon"
+          },
+          "period": {
+            "type": "string",
+            "title": "Period"
+          },
+          "crop": {
+            "type": "string",
+            "title": "Crop"
+          },
+          "n": {
+            "type": "integer",
+            "title": "N"
+          },
+          "mae": {
+            "type": "number",
+            "title": "Mae"
+          },
+          "mape": {
+            "type": "number",
+            "title": "Mape"
+          },
+          "skill": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill"
+          },
+          "coverage80": {
+            "type": "number",
+            "title": "Coverage80"
+          },
+          "coverage90": {
+            "type": "number",
+            "title": "Coverage90"
+          },
+          "width80": {
+            "type": "number",
+            "title": "Width80"
+          },
+          "pinball": {
+            "type": "number",
+            "title": "Pinball"
+          }
+        },
+        "type": "object",
+        "required": [
+          "family",
+          "horizon",
+          "period",
+          "crop",
+          "n",
+          "mae",
+          "mape",
+          "skill",
+          "coverage80",
+          "coverage90",
+          "width80",
+          "pinball"
+        ],
+        "title": "MlMetricOut"
+      },
       "MoneySupplyOut": {
         "properties": {
           "total_minted": {
@@ -2947,6 +3395,124 @@
         ],
         "title": "ReportOut"
       },
+      "RiskCalendarOut": {
+        "properties": {
+          "location": {
+            "type": "string",
+            "title": "Location"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "played_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Played Year"
+          },
+          "reference_from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference From"
+          },
+          "reference_to": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference To"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/WeekRiskOut"
+            },
+            "type": "array",
+            "title": "Weeks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "location",
+          "available"
+        ],
+        "title": "RiskCalendarOut"
+      },
+      "RiskDayOut": {
+        "properties": {
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "survival": {
+            "type": "number",
+            "title": "Survival"
+          },
+          "p_a": {
+            "type": "number",
+            "title": "P A"
+          },
+          "p_b": {
+            "type": "number",
+            "title": "P B"
+          },
+          "p_c": {
+            "type": "number",
+            "title": "P C"
+          },
+          "p_rain": {
+            "type": "number",
+            "title": "P Rain"
+          },
+          "p_frost": {
+            "type": "number",
+            "title": "P Frost"
+          },
+          "p_crack": {
+            "type": "number",
+            "title": "P Crack"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "survival",
+          "p_a",
+          "p_b",
+          "p_c",
+          "p_rain",
+          "p_frost",
+          "p_crack"
+        ],
+        "title": "RiskDayOut",
+        "description": "Expected harvest risk of one window day (M6.2, ADR-0005): climatology, not a forecast."
+      },
       "RoleOut": {
         "properties": {
           "contract": {
@@ -3068,6 +3634,81 @@
           "agreement"
         ],
         "title": "SeasonOut"
+      },
+      "SeasonRiskOut": {
+        "properties": {
+          "season_id": {
+            "type": "integer",
+            "title": "Season Id"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "label": {
+            "type": "string",
+            "const": "unvalidated_rule_model",
+            "title": "Label"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile"
+          },
+          "reference_from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference From"
+          },
+          "reference_to": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference To"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/RiskDayOut"
+            },
+            "type": "array",
+            "title": "Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "season_id",
+          "enabled",
+          "label"
+        ],
+        "title": "SeasonRiskOut"
       },
       "SignInIn": {
         "properties": {
@@ -3438,6 +4079,45 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WeekRiskOut": {
+        "properties": {
+          "week": {
+            "type": "integer",
+            "title": "Week"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "title": "Start"
+          },
+          "p_frost": {
+            "type": "number",
+            "title": "P Frost"
+          },
+          "p_hard_frost": {
+            "type": "number",
+            "title": "P Hard Frost"
+          },
+          "rain_day_share": {
+            "type": "number",
+            "title": "Rain Day Share"
+          },
+          "p_heat": {
+            "type": "number",
+            "title": "P Heat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "week",
+          "start",
+          "p_frost",
+          "p_hard_frost",
+          "rain_day_share",
+          "p_heat"
+        ],
+        "title": "WeekRiskOut"
       }
     }
   }

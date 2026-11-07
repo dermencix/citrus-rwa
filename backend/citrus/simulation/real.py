@@ -40,6 +40,7 @@ class RealPrices:
     prices: dict[tuple[int, int], int] = field(default_factory=dict)
     source: dict[int, str] = field(default_factory=dict)  # day -> "halgov" | "model-fill"
     week: dict[int, WeekPoint] = field(default_factory=dict)  # day -> real week used (or filled from)
+    real_date: dict[int, date] = field(default_factory=dict)  # day -> the real date it replays
     series_hash: str = ""
 
 
@@ -131,6 +132,7 @@ def crop_prices(
             out.prices[(d, grade)] = max(1, b_wei * sc.hal.grade_factors_bps[grade] // b)
         out.source[d] = src
         out.week[d] = point
+        out.real_date[d] = when[d]
     out.series_hash = content_hash(used[w] for w in sorted(used))
     return out
 
@@ -143,6 +145,22 @@ def season_weather(s: Session, sc: ScenarioV2, season_index: int) -> tuple[float
     if not f.complete:
         raise RealDataError(f"weather {w.location} {year}: incomplete; run `citrus data fetch weather`")
     return weather_factor(f, w.rule), year
+
+
+def marketing_year_of(d: date) -> int:
+    """The marketing year (1 Sep - 31 Aug) a real date belongs to."""
+    return d.year if d.month >= 9 else d.year - 1
+
+
+def season_weather_of_year(s: Session, sc: ScenarioV2, year: int, *, frost: bool = True) -> float:
+    """`weather.mode=dates`: the factor of real marketing year `year`. With `frost=False` the on-tree
+    frost term is left out, because the harvest risk model counts frost day by day (ADR-0005)."""
+    w = sc.weather
+    [f] = season_features(s, w.location, [year])
+    if not f.complete:
+        raise RealDataError(f"weather {w.location} {year}: incomplete; run `citrus data fetch weather`")
+    rule = w.rule if frost else w.rule.model_copy(update={"frost_per_day": 0.0})
+    return weather_factor(f, rule)
 
 
 def data_hash(parts: dict[str, str]) -> str:

@@ -3,7 +3,7 @@ downloads never enter the repository). Values are made up."""
 
 import json
 from collections.abc import Iterable, Sequence
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 # (product, variety, kind label, price, volume, unit), as the hal.gov.tr export prints them
@@ -92,6 +92,25 @@ def openmeteo_json(start: date, tmax: Iterable[float | None], tmin: Iterable[flo
             "temperature_2m_min": tmin,
             "precipitation_sum": [0.0] * len(days),
             "et0_fao_evapotranspiration": [1.0] * len(days),
+        },
+    }
+    return json.dumps(doc).encode()
+
+
+def openmeteo_hourly_json(
+    start: datetime, temperature: Iterable[float | None], precipitation: Iterable[float | None] | None = None
+) -> bytes:
+    """Hourly archive answer in UTC (`timezone=GMT`)."""
+    temps = list(temperature)
+    rain = list(precipitation) if precipitation is not None else [0.0] * len(temps)
+    doc: dict[str, Any] = {
+        "latitude": 36.379612,
+        "longitude": 30.273794,
+        "utc_offset_seconds": 0,
+        "hourly": {
+            "time": [(start + timedelta(hours=i)).strftime("%Y-%m-%dT%H:%M") for i in range(len(temps))],
+            "temperature_2m": temps,
+            "precipitation": rain,
         },
     }
     return json.dumps(doc).encode()

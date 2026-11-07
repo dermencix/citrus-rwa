@@ -1,7 +1,8 @@
 """Offline tests of the real-data parsers, the polite HTTP client and the fetchers (synthetic
 fixtures; nothing touches the network)."""
 
-from datetime import date
+import json
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from tests.data_fixtures import (
     FakeSession,
     halgov_bulletin,
     halgov_form_page,
+    openmeteo_hourly_json,
     openmeteo_json,
     tcmb_page,
 )
@@ -198,6 +200,17 @@ def test_openmeteo_parse_daily() -> None:
         openmeteo.parse_daily(b'{"error": true}')
 
 
+def test_openmeteo_parse_hourly_is_utc() -> None:
+    rows = openmeteo.parse_hourly(openmeteo_hourly_json(datetime(2022, 1, 20, 2), [-1.25, None], [0.3, 0.0]))
+    assert rows[0].ts == datetime(2022, 1, 20, 2)
+    assert (rows[0].temperature, rows[0].precipitation) == (Decimal("-1.25"), Decimal("0.30"))
+    assert rows[1].temperature is None
+    local = json.loads(openmeteo_hourly_json(datetime(2022, 1, 20), [1.0]))
+    local["utc_offset_seconds"] = 10800
+    with pytest.raises(SourceError, match="UTC"):
+        openmeteo.parse_hourly(json.dumps(local).encode())
+
+
 def test_tcmb_chain_index_and_drift() -> None:
     page = tcmb_page(
         [("03-2025", "40.00", "2.00"), ("02-2025", "39.00", "1.00"), ("01-2025", "38.00", "10.00")]
@@ -257,3 +270,64 @@ def test_raw_store_compresses_transparently(tmp_path: Path) -> None:
     assert stored.name == "2024-01-02.xls.gz" and stored.stat().st_size < 100
     assert RawStore.logical_name(stored) == "2024-01-02.xls"
     assert RawStore.read(stored) == b"x" * 1000
+
+
+# ---------------------------------------------------------------------------- ECB and USDA PSD (M6.1)
+
+
+def _zip(name: str, text: str) -> bytes:
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(name, text)
+    return buf.getvalue()
+
+
+def test_ecb_rates_derive_usd_try_and_skip_empty_days() -> None:
+    from citrus.data.sources import ecb
+
+    text = (
+        "Date,USD,JPY,TRY,\n"
+        "2024-01-03,1.0919,155.1,32.6,\n"
+        "2024-01-02,1.0956,155.6,N/A,\n"
+        "2024-01-01,N/A,N/A,N/A,\n"
+    )
+    rows = ecb.parse_zip(_zip("eurofxref-hist.csv", text))
+    assert [r.day for r in rows] == [date(2024, 1, 2), date(2024, 1, 3)]
+    assert rows[0].usd_try is None
+    assert rows[1].usd_try == (Decimal("32.6") / Decimal("1.0919")).quantize(Decimal("0.000001"))
+
+
+def test_ecb_rejects_a_file_without_try() -> None:
+    from citrus.data.http import SourceError
+    from citrus.data.sources import ecb
+
+    with pytest.raises(SourceError):
+        ecb.parse_zip(_zip("x.csv", "Date,USD\n2024-01-02,1.1\n"))
+    with pytest.raises(SourceError):
+        ecb.parse_zip(b"not a zip")
+
+
+def test_usda_psd_keeps_turkish_citrus_supply_rows() -> None:
+    from citrus.data.sources import usda_psd
+
+    head = (
+        "Commodity_Code,Commodity_Description,Country_Code,Country_Name,Market_Year,Calendar_Year,Month,"
+        "Attribute_ID,Attribute_Description,Unit_ID,Unit_Description,Value\n"
+    )
+    rows = [
+        '0571120,"Oranges, Fresh",TU,"Turkey",2024,2026,01,028,"Production",08,"(1000 MT)",1610.0000',
+        '0571120,"Oranges, Fresh",TU,"Turkey",2024,2026,01,088,"Exports",08,"(1000 MT)",140.0000',
+        '0571120,"Oranges, Fresh",TU,"Turkey",2024,2026,01,057,"Imports",08,"(1000 MT)",1.0000',
+        '0571120,"Oranges, Fresh",ES,"Spain",2024,2026,01,028,"Production",08,"(1000 MT)",3000.0000',
+        '0574000,"Apples, Fresh",TU,"Turkey",2024,2026,01,028,"Production",08,"(1000 MT)",4000.0000',
+        '0572220,"Grapefruit, Fresh",TU,"Turkey",1977,1978,00,028,"Production",08,"(1000 MT)",12.0000',
+    ]
+    parsed = usda_psd.parse_zip(_zip("psd_fruits_vegetables.csv", head + "\n".join(rows) + "\n"))
+    assert [(r.commodity, r.market_year, r.attribute, r.value_kt, r.revised) for r in parsed] == [
+        ("grapefruit", 1977, "production", Decimal("12.0000"), date(1978, 1, 1)),
+        ("oranges", 2024, "exports", Decimal("140.0000"), date(2026, 1, 1)),
+        ("oranges", 2024, "production", Decimal("1610.0000"), date(2026, 1, 1)),
+    ]

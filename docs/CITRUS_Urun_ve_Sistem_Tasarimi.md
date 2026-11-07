@@ -1,7 +1,7 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.4 (M5)  
-**Tarih:** 6 Kasım 2026  
+**Sürüm:** 0.6 (M6.2)  
+**Tarih:** 7 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
 
@@ -513,7 +513,13 @@ Tablolar `backend/citrus/db/models/` altındadır; şema Alembic migration'ları
 
 M4 ile eklenenler: `hal_products`, `hal_daily_fills`, `hal_purchases` (P); `lots.burned_grams` / `consumed_grams` (P); `actors` (senaryodaki hesaplar ve rol ipuçları), `price_observations` (simülasyonun referans fiyat serisi), `simulation_runs` (seed, senaryo hash'i, özet).
 
+M6.1b ile eklenenler (off-chain, yalnızca `citrus data` yazar): `fx_daily` (ECB referans kurları), `supply_annual` (USDA PSD, pazarlama yılı başına üretim ve ihracat).
+
+M6.1 ile eklenenler (off-chain, yalnızca `citrus ml run` yazar): `ml_evaluations` (config, metrikler, seçilen model, data_hash), `price_forecasts` (değerlendirme, ürün, origin haftası, ufuk ve aile başına kalibre edilmiş log oran quantile'ları); `price_observations.real_date` (simülasyon gününün oynadığı gerçek tarih).
+
 M5 ile eklenenler (off-chain): `market_prices` (kaynak, işlem günü, ürün, cins, tür, ortalama/en düşük/en yüksek fiyat, hacim), `weather_daily`, `cpi_monthly`, `data_issues` (doğrulama kuralına takılan satırlar), `feed_evidence` (feed raporunun `sourceHash`'inin kaynağı). Projeksiyonlar: `price_feed_reports`; `hal_products`'a referans fiyatın kaynak günü.
+
+M6.2 ile eklenenler: `weather_hourly` (Open-Meteo saatlik sıcaklık ve yağış, UTC; yalnızca `citrus data` yazar), `harvest_risk_days` (ürün × pazarlama yılı × gün başına beklenen kalan pay, kalite karışımı, yağış/don/çatlama olasılığı; yalnızca `citrus simulate` yazar, gerçekleşen havayı saklamaz).
 
 İleride eklenecekler: `prediction_runs`.
 
@@ -567,8 +573,9 @@ ML modelleri **zincir dışında** çalışır. **AI tahmini ≠ fiziksel gerçe
 | Problem | Aday yaklaşım | Değerlendirme |
 |---|---|---|
 | Verim tahmini | Regresyon, CatBoost | MAE, RMSE |
-| Fiyat tahmini | Zaman serisi, ML | MAE, kalibrasyon, zamansal test |
+| Fiyat tahmini (M6.1 ✅) | Naif (geçen hafta, mevsimsel değişim, geçen yıl), Ridge, CatBoost quantile; conformal aralık | MAE, MAPE, naife göre beceri, %80/%90 kapsama, pinball; kayan origin, yıllık kesim ([ADR-0004](adr/0004-m6-fiyat-tahmini.md)) |
 | Hastalık/kalite | Computer vision | Precision, Recall, F1 |
+| Hasat günü riski (M6.2 ✅) | Kural tabanlı, doğrulanmamış: ağaçtaki meyvenin don derece-saati ve çatlama kaybı, olgunluk/aşırı olgunluk kalitesi, yağışta erteleme | Tornado ve Sobol duyarlılığı; ulusal rekolteyle kaba kontrol ([ADR-0005](adr/0005-m6-2-hasat-riski.md)) |
 | Hasat tarihi kararı | Stokastik optimizasyon / RL | Beklenen getiri, CVaR, kısıt ihlalleri |
 | Ağaç değerlemesi | Beklenen nakit akışlarının indirgenmesi | Piyasa fiyatıyla karşılaştırma |
 | Trading agent | Kural tabanlı / RL | Net P&L, max drawdown, işlem maliyeti |
@@ -698,6 +705,27 @@ Hal fiyatı (hal.gov.tr), hava (Open-Meteo) ve TÜFE verisi script'le indirilir,
 - Open-Meteo (Kumluca, Finike; 1990'dan beri), TÜFE (2005'ten beri) ve Antalya hali indirildi; `citrus data check` kritik sorun göstermiyor.
 
 `dev-reset.ps1 -Scenario kumluca-100` altı ürünün fiyatını 645 günün tamamında gerçek veriden oynatır (`replay`, 2024-09 başlangıç, model dolgusu yok); 4.356 işlem ve 648 imzalı feed raporu üretir. `verify` ve üç rapor kontrolü temizdir. Altı veri seti kartlarıyla `data/datasets/`'e yazılır. Naif tahmin çıtası (2025, "geçen hafta"): MAPE %7–16. Ulusal veride hacim–fiyat esnekliği zayıf çıktı, bu yüzden Hal eğimi `k` varsayım olarak kaldı ([araştırma notu](research/m5-veri-kaynaklari.md)).
+
+### 13.1.1. v0.3 milestone'ları (M6 — Citrus Intelligence)
+
+M6 dört adıma bölünür; öneri ve gerekçeler [araştırma notunda](research/m6-oneri.md). M6 boyunca kontrat değişmez. AI zincir dışında kalır ve yalnızca öneri yapar.
+
+**M6.1 — Fiyat tahmini ve belirsizlik**  
+1/4/8 hafta sonrası reel Hal fiyatı için naif yöntemler, Ridge ve CatBoost karşılaştırılır. Değerlendirme kayan origin ve yıllık kesimle yapılır; aralıklar conformal yöntemle kalibre edilir. Her tahmin yalnızca origin'inde bilinen veriyi kullanır (as-of), oyunda da öyle gösterilir.  
+*Bitti sayılır:* Üç ufukta modeller aynı değerlendirmeden geçer; nokta ve aralık metrikleri model kartlarında yayımlanır; as-of sızıntı testleri yeşildir; kumluca-100 `replay` koşusunda Analiz sayfası o güne kadar bilinen veriyle yapılmış fanı gösterir. Kararlar: [ADR-0004](adr/0004-m6-fiyat-tahmini.md).  
+*Durum:* ✅ `citrus ml run` ~1,5 dakikada çalışır. Doğrulama, üç ufukta da "geçen hafta + mevsim profili değişimi" naif modelini seçti. ML modelleri onu kararlı biçimde yenmedi: testte biraz önde, 2026 son kontrolünde geride. Conformal %80 aralık testte 0,80–0,84 kapsıyor. Sonuçlar: [m6-1-fiyat-tahmini.md](research/m6-1-fiyat-tahmini.md).  
+*M6.1b (ek veri ve modeller):* Üretim bölgelerinin (Mersin, Adana, Hatay) havası, USD/TRY (ECB) ve USDA rekoltesi eklendi; artık modeller ve kombinasyon denendi. Bölge havası en tutarlı katkı. Test hatası %4–6 düştü, ama 2026 son kontrolünde ML modelleri mevsimsel naifin gerisinde kaldı. Oyunda seçim kuralı: tek bir öğrenen model kombinasyonu doğrulamada %2'den fazla geçmiyorsa kombinasyon seçilir. Bu kuralla üç ufukta da kombinasyon kullanılıyor. Ayrıntılar: [m6-1b-ek-veri-ve-modeller.md](research/m6-1b-ek-veri-ve-modeller.md).
+
+**M6.2 — Hava riski ve hasat günü modeli**  
+Don, sıcak ve yağış riski kural tabanlı modellenir. Hasat gününe bağlı kayıp ve kalite modeli kurulur ve simülasyona girer (`harvest_risk`); duyarlılık analizi yapılır. TÜİK ilçe verimi (erişilebilirse) kaba doğrulama olarak kullanılır. Arayüzde "doğrulanmamış kural modeli" olarak etiketlenir.
+*Bitti sayılır:* Kurallar ve parametre aralıkları kaynaklarıyla yazılır; duyarlılık raporu (tornado + Sobol) çıkar; gerçek rekolteyle kaba kontrol yayımlanır; `harvest_risk` açık kumluca-100 koşar ve rapor kontrolleri tutarlıdır; risk kapalıyken eski hash'ler değişmez; arayüzde etiket görünür. Kararlar: [ADR-0005](adr/0005-m6-2-hasat-riski.md).
+*Durum:* ✅ Kumluca saatlik havası (1990'dan beri) indirildi; ağaçtaki meyve için don derece-saati, olgunluk ve aşırı olgunluk, çatlama ve yağışta erteleme kuralları simülasyonda. Hava artık fiyatla aynı gerçek tarihten geliyor (`weather.mode: dates`). Duyarlılık: ortalama yılda aşırı olgunluk parametreleri, kışı ağaçta geçiren Valencia ve limonda don eşiği belirleyici. USDA ulusal rekoltesiyle anlamlı ilişki çıkmadı; model doğrulanmamış olarak kalıyor. TÜİK MEDAS otomatik indirilemediği için yalnızca CSV şablonu var. Sonuçlar: [m6-2-hava-riski.md](research/m6-2-hava-riski.md).
+
+**M6.3 — Hasat planı optimizasyonu**  
+Hasadın günlere bölünmesi Monte Carlo ve CVaR ile (Rockafellar–Uryasev LP) optimize edilir. Senaryolar tarihsel yıllardan çekilir, böylece fiyat ve verim birlikte hareket eder. Gerçek yıllarla geri test ve simülasyonda strateji karşılaştırması yapılır.
+
+**M6.4 — Karar destek paneli**  
+Ağaç/sezon sayfasında fiyat fanı, risk takvimi, risk tercihi ayarlı hasat önerisi ve model kartları gösterilir. Öneriler ve gerçekleşenler bir takip kaydında tutulur.
 
 **Bonus:** Arkadaşlara göstermek için bir testnet'e (ör. Base Sepolia) deploy.
 
@@ -852,6 +880,10 @@ Bunlar ilgili milestone'a gelindiğinde küçük ADR'lerle kapatılır.
 | Hava → verim etkisi | ✅ ADR-0003 | Don günü, çiçeklenme sıcağı ve yağış sapmasıyla açık kural; ML v0.3 |
 | Oracle tasarımı | ✅ ADR-0003 | EIP-712 imzalı tek feeder, heartbeat + sapma sınırı; Hal izinsiz senkronlar |
 | Ham verinin saklanması | ✅ ADR-0003 | Yerel önbellek, git'e girmez (lisans belirsiz) |
+| Fiyat tahmini hedefi ve değerlendirmesi | ✅ ADR-0004 | Haftalık reel fiyatın 1/4/8 haftalık log oranı; havuz model; yıllık genişleyen pencere; doğrulama 2021–22, test 2023–25, son kontrol 2026 |
+| Tahminde sızıntı ve oyunda geleceği görme | ✅ ADR-0004 | As-of değişkenler, origin'den önce kesilmiş model, geçmiş artıklarla conformal; `/analytics/prices` bugünde kesilir |
+| Hasat gününe bağlı kayıp ve kalite | ✅ ADR-0005 | Kural tabanlı ve doğrulanmamış; ağaçtaki meyvenin donu gün bazlı (sezon faktöründen çıkar); beklenen değerler yalnızca oynanan yıldan önceki yıllardan; risk kapalıyken hash'ler aynı |
+| Hava ile fiyatın aynı yıldan gelmesi | ✅ ADR-0005 | `weather.mode: dates`; eski `replay` (yılları sırayla dağıtan) korunur |
 | Testnet'e deploy | Açık | v0.1 sonrası, isteğe bağlı |
 
 Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
@@ -874,3 +906,5 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.2 | 3 Kasım 2026 | İnceleme sonrası revizyon: snapshot sırası ve yöntemi, claim modeli, standart partiler, gram birimi, lazy expiry, SimClock ve durum makineleri, üretici sözleşmesi, NPC Hal, SIWE, oracle'ın v0.1'den çıkarılması, Vite + React, tek Python backend, M1–M4 planı, karar ve açık konu listeleri |
 | 0.3 | 5 Kasım 2026 | M4: `HalBuyer`, senaryo v2 ve simülasyon koşucusu, para arzı ve stok raporları, Analytics, bahçe ızgarası, Playwright E2E; §19 kararları ADR-0002 ile kapatıldı |
 | 0.4 | 6 Kasım 2026 | M5 planı: gerçek veri kaynakları (hal.gov.tr, Open-Meteo, TÜFE), `CitrusPriceFeed` mock oracle, simülasyonda `replay`/`bootstrap`, invariant 16–17; ADR-0003. M5 tamamlandı (§13.1 durum notu) |
+| 0.5 | 7 Kasım 2026 | M6 planı (M6.1–M6.4); M6.1 fiyat tahmini: `citrus ml`, conformal aralıklar, as-of tahmin fanı, `/analytics/prices` bugünde kesilir; ADR-0004 |
+| 0.6 | 7 Kasım 2026 | M6.2 hasat riski: saatlik hava, kural tabanlı don/olgunluk/çatlama/yağış modeli, `harvest_risk` ve `weather.mode: dates`, `citrus risk`, sezon sayfasında risk kartı; ADR-0005 |

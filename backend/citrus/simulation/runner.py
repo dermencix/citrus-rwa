@@ -17,7 +17,7 @@ import math
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -31,6 +31,7 @@ from citrus.data.series import WeekPoint, content_hash, week_rows
 from citrus.db.models import (
     Actor,
     Crop,
+    HarvestRiskDay,
     Orchard,
     PriceObservation,
     ReportEvidence,
@@ -41,7 +42,8 @@ from citrus.db.models import (
 from citrus.db.session import session_scope
 from citrus.domain.evidence import evidence_hash
 from citrus.oracle.feeder import Feeder, Report
-from citrus.simulation import model, real
+from citrus.risk.store import load_archive
+from citrus.simulation import harvest_risk, model, real
 from citrus.simulation.scenario import (
     STREAM_BEHAVIOR,
     STREAM_GRADE,
@@ -86,6 +88,7 @@ class SeasonRun:
     harvest_day: dict[int, int] = field(default_factory=dict)
     planned_per_day: dict[int, int] = field(default_factory=lambda: defaultdict(int))
     weather: float = 1.0
+    risk: harvest_risk.SeasonRisk | None = None  # M6.2, only with `harvest_risk`
     started: bool = False
     finalized: bool = False
     approved: int = 0
@@ -134,6 +137,7 @@ class Simulator:
         self.data_parts: dict[str, str] = {}  # what real data this run used (-> data_hash)
         self.weather_years: list[int] = []
         self.price_week: dict[int, dict[int, WeekPoint]] = {}  # crop -> day -> real week behind it
+        self.price_real_date: dict[int, dict[int, date]] = {}  # crop -> day -> real date it replays
         self.hal_configured: dict[int, tuple[int, int]] = {}  # crop -> (marketing year, limit)
         has_feeder = any(a.key == "feeder" for a in scenario.actors)
         self.feeder = (
@@ -141,6 +145,7 @@ class Simulator:
         )
         self.feeder_txs_seen = 0
         self.feed_day: dict[int, int] = {}  # crop -> last day the feeder reported it
+        self.risk_evidence: dict[tuple[int, int], dict[str, object]] = {}  # (season, tree) -> M6.2 detail
 
     # ------------------------------------------------------------------ chain helpers
 
@@ -228,7 +233,7 @@ class Simulator:
                 self.data_parts[f"weather:{len(self.seasons)}"] = (
                     f"{self.sc.weather.location}:{year}:{run.weather:.6f}"
                 )
-            else:
+            elif self.sc.weather.mode == "model":
                 run.weather = model.season_weather(
                     make_rng(self.sc.seed, STREAM_WEATHER, schedule.crop_id, schedule.marketing_year),
                     self.sc.crop(schedule.crop_id),
@@ -254,6 +259,7 @@ class Simulator:
                 self.prices[crop.id] = rp.prices
                 self.price_source[crop.id] = rp.source
                 self.price_week[crop.id] = rp.week
+                self.price_real_date[crop.id] = rp.real_date
                 self.price_ref[crop.id] = {
                     d: content_hash([w]) for d, w in rp.week.items() if rp.source[d] == "halgov"
                 }
@@ -263,7 +269,13 @@ class Simulator:
                     f"fiyat {crop.code}: {self.sc.prices.mode}, "
                     f"{len(days) - filled} gün gerçek, {filled} gün dolduruldu"
                 )
+        if self.sc.weather.mode == "dates":
+            self.plan_dated_weather()
         with session_scope(self.engine) as s:
+            s.execute(delete(HarvestRiskDay))
+            risk_rows = self.risk_rows()
+            for i in range(0, len(risk_rows), 2_000):
+                s.execute(insert(HarvestRiskDay).values(risk_rows[i : i + 2_000]))
             s.execute(delete(PriceObservation))
             rows = [
                 {
@@ -273,6 +285,7 @@ class Simulator:
                     "price_per_gram_wei": Decimal(price),
                     "source": self.price_source[crop_id][day],
                     "source_ref": self.price_ref.get(crop_id, {}).get(day),
+                    "real_date": self.price_real_date.get(crop_id, {}).get(day),
                 }
                 for crop_id, series in self.prices.items()
                 for (day, grade), price in series.items()
@@ -280,6 +293,65 @@ class Simulator:
             for i in range(0, len(rows), 2_000):
                 s.execute(insert(PriceObservation).values(rows[i : i + 2_000]))
         return end
+
+    def plan_dated_weather(self) -> None:
+        """`weather.mode=dates`: each season's factor (and, with `harvest_risk`, its day-by-day risk)
+        from the real marketing year its prices replay (ADR-0005)."""
+        risk = self.sc.harvest_risk
+        archive = None
+        if risk is not None:
+            with session_scope(self.engine) as s:
+                archive = load_archive(s, self.sc.weather.location)
+            self.data_parts["weather_hourly"] = archive.content_hash
+        for i, run in enumerate(self.seasons):
+            spec, crop = run.spec, self.sc.crop(run.spec.crop_id)
+            real_date = self.price_real_date[crop.id]
+            year = real.marketing_year_of(real_date[spec.window_start_day])
+            on_tree = risk is not None and risk.params(crop.code) is not None
+            with session_scope(self.engine) as s:
+                run.weather = real.season_weather_of_year(s, self.sc, year, frost=not on_tree)
+            self.weather_years.append(year)
+            self.data_parts[f"weather:{i}"] = f"{self.sc.weather.location}:{year}:{run.weather:.6f}"
+            if archive is not None:
+                run.risk = harvest_risk.build(archive, self.sc, crop, spec, real_date, run.weather)
+                if run.risk is not None:
+                    e = run.risk.expected
+                    self.log(
+                        f"hasat riski {crop.code} {spec.marketing_year}: {run.risk.profile}, "
+                        f"gerçek yıl {year}, beklenen kalan %{100 * e.survival.min():.0f}"
+                        f"–%{100 * e.survival.max():.0f} ({e.years[0]}–{e.years[-1]})"
+                    )
+
+    def risk_rows(self) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+
+        def dec(x: object) -> Decimal:
+            return Decimal(f"{float(x):.6f}")  # type: ignore[arg-type]
+
+        for run in self.seasons:
+            r = run.risk
+            if r is None:
+                continue
+            e = r.expected
+            for i, day in enumerate(range(r.window_start_day, r.window_end_day + 1)):
+                rows.append(
+                    {
+                        "crop_id": run.spec.crop_id,
+                        "marketing_year": run.spec.marketing_year,
+                        "day": day,
+                        "profile": r.profile,
+                        "survival": dec(e.survival[i]),
+                        "p_a": dec(e.grades[i, 0]),
+                        "p_b": dec(e.grades[i, 1]),
+                        "p_c": dec(e.grades[i, 2]),
+                        "p_rain": dec(e.p_rain[i]),
+                        "p_frost": dec(e.p_frost[i]),
+                        "p_crack": dec(e.p_crack[i]),
+                        "reference_from": e.years[0],
+                        "reference_to": e.years[-1],
+                    }
+                )
+        return rows
 
     # ------------------------------------------------------------------ day 0
 
@@ -384,7 +456,8 @@ class Simulator:
                 continue  # forgets: the producer assigns a default day after the deadline
             free = [d for d in window if run.planned_per_day[d] < spec.daily_capacity]
             expected = model.expected_tree_grams(self.tree_by_id[tree_id], spec.marketing_year)
-            day = model.best_harvest_day(free, expected, self.sc, crop)
+            risk = run.risk.expected_by_day() if run.risk is not None else None
+            day = model.best_harvest_day(free, expected, self.sc, crop, risk)
             self.send(
                 seasons.functions.chooseHarvestDay(run.season_id, tree_id, day), run.beneficiaries[tree_id]
             )
@@ -420,10 +493,21 @@ class Simulator:
         for tree_id in todays:
             tree = self.tree_by_id[tree_id]
             stream = (spec.crop_id, spec.marketing_year, tree_id)
+            wet = False
+            if run.risk is not None and not run.risk.harvestable(self.today):
+                if self.postpone(run, tree_id):
+                    continue
+                wet = True  # no later day left in the window: picked in the rain
             grams = model.tree_yield_grams(
                 make_rng(self.sc.seed, STREAM_YIELD, *stream), tree, spec.marketing_year, run.weather
             )
-            grade = model.grade_for(make_rng(self.sc.seed, STREAM_GRADE, *stream), run.weather)
+            grade_rng = make_rng(self.sc.seed, STREAM_GRADE, *stream)
+            if run.risk is None:
+                grade = model.grade_for(grade_rng, run.weather)
+            else:
+                grams = max(1, grams * run.risk.survival_ppm(self.today) // model.PPM)
+                grade = model.grade_from_probs(grade_rng, run.risk.grades(self.today, wet=wet))
+                self.risk_evidence[(run.season_id, tree_id)] = run.risk.evidence(self.today, wet=wet)
             rejected_first = self.random() < self.sc.behavior.report_rejected_probability
             if rejected_first:
                 # A miskeyed scale reading (+10%), caught by the auditor and corrected.
@@ -449,6 +533,28 @@ class Simulator:
         if todays:
             self.log(f"gün {self.today}: {crop.code} {len(todays)} ağaç hasat edildi")
 
+    def postpone(self, run: SeasonRun, tree_id: int) -> bool:
+        """Rain day (M6.2): the producer moves the tree to the next day with capacity, as the contract
+        allows for weather (`producerSetHarvestDay`). False if the window has no such day left."""
+        spec = run.spec
+        later = next(
+            (
+                d
+                for d in range(self.today + 1, spec.window_end_day + 1)
+                if run.planned_per_day[d] < spec.daily_capacity
+            ),
+            None,
+        )
+        if later is None:
+            return False
+        seasons = self.c["CitrusSeasonManager"]
+        self.send(seasons.functions.producerSetHarvestDay(run.season_id, tree_id, later), "producer")
+        run.planned_per_day[run.harvest_day[tree_id]] -= 1
+        run.planned_per_day[later] += 1
+        run.harvest_day[tree_id] = later
+        self.records["postponements"].append([run.season_id, tree_id, self.today, later])
+        return True
+
     def submit(
         self, run: SeasonRun, tree: TreeSpec, grams: int, grade: int, run_id: int, *, reject: bool
     ) -> int:
@@ -466,6 +572,8 @@ class Simulator:
             "weather": round(run.weather, 6),
             "slip": f"S{run_id}-{self.report_seq:05d}",
         }
+        if (risk := self.risk_evidence.get((run.season_id, tree.tree_id))) is not None:
+            payload["harvest_risk"] = risk
         report_hash = evidence_hash(payload)
         with session_scope(self.engine) as s:
             s.merge(

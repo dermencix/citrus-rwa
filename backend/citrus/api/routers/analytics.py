@@ -44,11 +44,13 @@ def stock(db: Db) -> schemas.StockOut:
 
 @router.get("/analytics/prices")
 def prices(db: Db) -> schemas.PricesOut:
+    """Reference prices up to today. The simulation plans the whole series in advance; later days are
+    not shown, since no participant could know them yet (ADR-0004)."""
     series: dict[tuple[int, int], list[schemas.PricePointOut]] = defaultdict(list)
     for obs in db.scalars(
-        select(PriceObservation).order_by(
-            PriceObservation.crop_id, PriceObservation.grade, PriceObservation.day
-        )
+        select(PriceObservation)
+        .where(PriceObservation.day <= today(db))
+        .order_by(PriceObservation.crop_id, PriceObservation.grade, PriceObservation.day)
     ):
         series[(obs.crop_id, obs.grade)].append(
             schemas.PricePointOut(day=obs.day, price_per_gram=wei(obs.price_per_gram_wei), source=obs.source)

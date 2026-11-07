@@ -13,11 +13,11 @@ Citrus, eğitim amaçlı bir tarımsal dijital ikiz + blockchain + emtia piyasas
 | Klasör | İçerik | Durum |
 |---|---|---|
 | `contracts/` | Foundry projesi (Solidity) | M1 ✅ · `HalBuyer` M4 ✅ · `CitrusPriceFeed` M5 ✅ |
-| `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ |
+| `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ |
 | `scenarios/` | Senaryo YAML dosyaları: `kumluca-2026` (M1 akışı, tek ağaç), `kumluca-100` (M4 simülasyonu) | — |
 | `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ |
 | `scripts/` | Geliştirme ortamı script'leri | — |
-| `data/` | Gerçek veri önbelleği (`raw/`) ve üretilen veri setleri (`datasets/`); **git'e girmez** (ADR-0003) | — |
+| `data/` | Gerçek veri önbelleği (`raw/`), üretilen veri setleri (`datasets/`), model kartları ve geriye dönük tahminler (`ml/`), risk raporları (`risk/`); **git'e girmez** (ADR-0003) | — |
 | `docs/` | Tasarım dokümanı, ADR'ler, araştırma notları (`research/`) | — |
 
 ## Her şeyi yerelde çalıştırmak
@@ -99,12 +99,18 @@ uv run citrus sync-abis              # forge build sonrası ABI'leri kopyala
 uv run citrus simulate --scenario ../scenarios/kumluca-100.yaml [--seed N] [--until GÜN]  # boş yerel zincirde
 uv run citrus report [supply|stock|all]   # para arzı / stok raporu (tutarsızlıkta exit 1)
 uv run citrus openapi                # OpenAPI şemasını yazdır (web `npm run gen` kullanır)
-uv run citrus data fetch {halgov|antalya|weather|cpi|all} [--from --to]   # ham veri -> data/raw/ (yalnızca eksikler)
+uv run citrus data fetch {halgov|antalya|weather|weather-hourly|cpi|fx|supply|all} [--from --to]   # ham veri -> data/raw/ (yalnızca eksikler)
 uv run citrus data ingest [kaynak]   # data/raw -> Postgres (değişmeyen dosya atlanır)
 uv run citrus data check             # aykırı değerler, kapsam, sorunlar (kritikte exit 1)
 uv run citrus data build            # AI veri setleri + veri kartları -> data/datasets/
 uv run citrus data baseline         # naif haftalık fiyat tahmini, zamansal bölmede MAE/MAPE
 uv run citrus feed publish --crop 1 --grade 1 --price-per-kg 27.5   # feeder imzalı Hal fiyatı (yerel)
+uv run citrus ml run                # fiyat tahmini: bütün kesimlerde eğit, değerlendir, tahminleri + model kartlarını yaz (~1,5 dk)
+uv run citrus ml report             # son değerlendirmenin özet tablosu
+uv run citrus ml ablation           # hangi veri grubu işe yarıyor: grup setleri başına aynı değerlendirme (~8 dk, kaydetmez)
+uv run citrus risk sensitivity      # hasat riski kuralları: tornado + Sobol (~4 dk) -> data/risk/sensitivity.md
+uv run citrus risk check            # hava sinyalleri ile USDA ulusal rekoltesi (kaba kontrol) -> data/risk/check.md
+uv run citrus risk calendar         # haftalık don / yağış / sıcak olasılığı
 uv run citrus api                    # http://127.0.0.1:8000/docs
 uv run pytest                        # unit + api + integration (anvil 8546'da kendi zincirini kurar)
 uv run ruff check && uv run ruff format --check && uv run pyright
@@ -122,7 +128,10 @@ Ayarlar `CITRUS_` önekli ortam değişkenleriyle veya `backend/.env` ile deği�
 - İstisnalar `citrus simulate` ve `citrus feed` (fiyat feeder'ı): yerel aktör araçlarıdır, Anvil'in kilidi açık hesaplarından `eth_sendTransaction` ile işlem gönderir (anahtar yok). Yalnızca chain 31337'de ve boş (senaryo modunda deploy edilmiş) zincirde çalışır. Rastgelelik senaryo seed'i + NumPy PCG64; aynı seed aynı özet hash'ini vermelidir. Kararlar: [ADR-0002](docs/adr/0002-m4-simulasyon-kararlari.md).
 - Feeder, raporu Anvil hesabı 17 ile `eth_signTypedData_v4` üzerinden imzalar; raporun `sourceHash`'i `feed_evidence`'taki kanıt belgesinin keccak'ıdır. Kontrat imza, gün sırası, bayatlık ve sapma sınırını uygular (ADR-0003).
 - Gerçek veri (ADR-0003): her kaynak `citrus/data/sources/<ad>.py`'de; ayrıştırıcılar saftır ve `tests/data_fixtures.py`'deki **sentetik** örneklerle ağsız test edilir. Gerçek indirmeler (`data/raw/`) ve türetilmiş setler (`data/datasets/`) lisans belirsiz olduğu için commit edilmez. İndirici kaynağa nazik davranır (istekler arası ≥ 1 sn, yalnızca eksik günler).
-- Gerçek veri tabloları (`market_prices`, `weather_daily`, `cpi_monthly`, `data_issues`, `data_files`) yalnızca `citrus data` komutlarıyla yazılır; API yalnızca okur. Doğrulama kuralına takılan satır silinmez, `data_issues`'a yazılır ve serilere girmez.
+- Gerçek veri tabloları (`market_prices`, `weather_daily`, `cpi_monthly`, `fx_daily`, `supply_annual`, `data_issues`, `data_files`) yalnızca `citrus data` komutlarıyla yazılır; API yalnızca okur. Doğrulama kuralına takılan satır silinmez, `data_issues`'a yazılır ve serilere girmez.
+- Fiyat tahmini ([ADR-0004](docs/adr/0004-m6-fiyat-tahmini.md)): `citrus/ml/` saf modüllerdir (`store.py` hariç DB okumaz). Her tahmin **as-of**'tur: değişkenler yalnızca origin haftasına kadarki veriyi, model origin'den önceki bir kesimi, conformal kalibrasyon yalnızca o yıldan önce hedefi bilinen tahminleri kullanır. Yeni bir değişken veya model eklenirse `tests/ml/` sızıntı testleri genişletilir. Model seçimi yalnızca doğrulama dönemine bakar; test ve son kontrol dönemine bakarak ayar yapılmaz.
+- Hasat riski ([ADR-0005](docs/adr/0005-m6-2-hasat-riski.md)): `citrus/risk/` saf modüllerdir (`store.py` hariç DB okumaz). Kural tabanlı ve doğrulanmamıştır; arayüzde bu etiketle gösterilir. Beklenen değerler (klimatoloji) yalnızca oynanan pazarlama yılından önceki yılları kullanır; `harvest_risk_days` yalnızca `citrus simulate` ile yazılır ve gerçekleşen havayı saklamaz. `harvest_risk` olmayan senaryolarda davranış ve hash'ler M5 ile aynı kalır (`test_simulation.py`'deki sabit hash'ler). Yeni parametre eklenirse `params.py`'de aralığı ve araştırma notunda kaynağı yazılır.
+- `ml_evaluations` ve `price_forecasts` yalnızca `citrus ml run` ile yazılır; API okur. Simülasyonun önceden planladığı gelecek günlerin fiyatları API'de gösterilmez (`/analytics/prices` bugünde kesilir).
 - API okumaları istek başına tek snapshot görür (`REPEATABLE READ`); birden çok SELECT yapan uçlar indexer commit'inin ortasına düşmez.
 - API'de SIM-wei değerleri decimal **string**, gramlar `int`, adresler küçük harfli hex.
 

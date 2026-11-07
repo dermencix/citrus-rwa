@@ -138,6 +138,31 @@ def test_weather_replay_cycles_years_and_needs_complete_data(db: Session) -> Non
         real.season_weather(db, missing, 0)
 
 
+def test_dated_weather_uses_the_real_marketing_year_and_can_leave_out_frost(db: Session) -> None:
+    d = date(2019, 10, 1)
+    while d <= date(2022, 3, 31):
+        cold = d == date(2021, 1, 15)
+        db.add(
+            WeatherDaily(
+                location="kumluca",
+                day=d,
+                tmax=Decimal(20),
+                tmin=Decimal(-3 if cold else 5),
+                precipitation=Decimal(1),
+                et0=Decimal(1),
+                source="t",
+            )
+        )
+        d += timedelta(days=1)
+    db.flush()
+    sc = load_scenario_v2(SMALL)
+    assert real.marketing_year_of(date(2021, 1, 15)) == 2020
+    assert real.marketing_year_of(date(2021, 9, 1)) == 2021
+    with_frost = real.season_weather_of_year(db, sc, 2020)
+    without = real.season_weather_of_year(db, sc, 2020, frost=False)
+    assert without - with_frost == pytest.approx(sc.weather.rule.frost_per_day)
+
+
 def test_scenario_validation_for_real_modes() -> None:
     sc = load_scenario_v2(SMALL)
     raw = sc.model_dump()

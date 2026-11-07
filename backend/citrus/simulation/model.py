@@ -6,7 +6,7 @@ used only for intermediate factors; grams and wei leave this module as ints.
 """
 
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 from numpy.random import Generator
 
@@ -100,7 +100,12 @@ def grade_probabilities(weather: float) -> tuple[float, float, float]:
 
 def grade_for(rng: Generator, weather: float) -> int:
     """Quality class of one tree's harvest: 1 = A, 2 = B, 3 = C. Draws one number from `rng`."""
-    p_a, p_b, _ = grade_probabilities(weather)
+    return grade_from_probs(rng, grade_probabilities(weather))
+
+
+def grade_from_probs(rng: Generator, probs: Sequence[float]) -> int:
+    """A grade drawn from (P(A), P(B), P(C)) with one number from `rng` (M6.2: day-dependent mix)."""
+    p_a, p_b = probs[0], probs[1]
     u = float(rng.random())
     if u < p_a:
         return Grade.A.value
@@ -178,28 +183,45 @@ def expected_revenue(
     crop: CropSpecV2,
     grade_probs: Sequence[float] | None = None,
     cost_wei: int = 0,
+    survival_ppm: int | None = None,
 ) -> int:
-    """E[R(t)] = E[Y] * E[P(t)] - C(t) in SIM-wei, rounded down.
+    """E[R(t)] = E[Y(t)] * E[P(t)] - C(t) in SIM-wei, rounded down.
 
-    Y does not depend on the day in this model, so the choice is driven by the forecast price curve.
-    `grade_probs` defaults to normal weather (`grade_probabilities(1.0)`).
+    Without harvest risk Y does not depend on the day and the choice is driven by the forecast price
+    curve. With it (M6.2), `survival_ppm` is the expected share of the fruit left on day t and
+    `grade_probs` that day's expected grade mix. `grade_probs` defaults to `grade_probabilities(1.0)`.
     """
     probs = grade_probs if grade_probs is not None else grade_probabilities(1.0)
     weighted = sum(
         expected_price_per_gram(scenario, crop, day, grade) * _ppm(p)
         for grade, p in zip(GRADES, probs, strict=True)
     )
-    return expected_grams * weighted // PPM - cost_wei
+    grams = expected_grams if survival_ppm is None else expected_grams * survival_ppm // PPM
+    return grams * weighted // PPM - cost_wei
+
+
+DayRisk = tuple[int, Sequence[float]]  # (expected survival in ppm, expected grade mix)
 
 
 def best_harvest_day(
-    candidate_days: Iterable[int], expected_grams: int, scenario: ScenarioV2, crop: CropSpecV2
+    candidate_days: Iterable[int],
+    expected_grams: int,
+    scenario: ScenarioV2,
+    crop: CropSpecV2,
+    risk: Mapping[int, DayRisk] | None = None,
 ) -> int:
     """argmax over `candidate_days` of `expected_revenue`; ties go to the earliest day."""
     days = sorted(set(candidate_days))
     if not days:
         raise ValueError("no candidate days")
-    return max(days, key=lambda d: (expected_revenue(d, expected_grams, scenario, crop), -d))
+
+    def revenue(d: int) -> int:
+        if risk is None:
+            return expected_revenue(d, expected_grams, scenario, crop)
+        survival, probs = risk[d]
+        return expected_revenue(d, expected_grams, scenario, crop, probs, survival_ppm=survival)
+
+    return max(days, key=lambda d: (revenue(d), -d))
 
 
 # ---------------------------------------------------------------------------

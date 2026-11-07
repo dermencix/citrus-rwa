@@ -17,6 +17,7 @@ from numpy.random import PCG64, Generator, SeedSequence
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from citrus.data.specs import MarketSeriesSpec, PriceSourceSpec, WeatherSourceSpec
+from citrus.risk.params import PROFILES, RiskParams, profile
 
 WEI_PER_SIM = 10**18
 GRAMS_PER_KG = 1000
@@ -158,6 +159,30 @@ class BehaviorSpec(_Model):
         return self
 
 
+class HarvestRiskSpec(_Model):
+    """M6.2 (ADR-0005): the harvest day changes what is harvested. `crops` maps a crop code to a risk
+    profile (`citrus.risk.params.PROFILES`); crops not listed keep the day-independent model."""
+
+    crops: dict[str, str]
+    overrides: dict[str, dict[str, float]] = Field(default_factory=dict)
+    rain_block_mm: float = Field(default=2.0, gt=0)
+
+    @model_validator(mode="after")
+    def _check(self) -> HarvestRiskSpec:
+        for code, name in self.crops.items():
+            if name not in PROFILES:
+                raise ValueError(f"harvest_risk: {code} has unknown profile {name!r}")
+            profile(name, self.overrides.get(code))  # raises on unknown parameters
+        extra = set(self.overrides) - set(self.crops)
+        if extra:
+            raise ValueError(f"harvest_risk.overrides for crops without a profile: {sorted(extra)}")
+        return self
+
+    def params(self, code: str) -> RiskParams | None:
+        name = self.crops.get(code)
+        return None if name is None else profile(name, self.overrides.get(code))
+
+
 class ScenarioV2(_Model):
     name: str
     seed: int = Field(ge=0)
@@ -173,6 +198,7 @@ class ScenarioV2(_Model):
     behavior: BehaviorSpec
     prices: PriceSourceSpec = PriceSourceSpec()
     weather: WeatherSourceSpec = WeatherSourceSpec()
+    harvest_risk: HarvestRiskSpec | None = None  # M6.2; absent = M4/M5 behaviour, same hashes
 
     @model_validator(mode="after")
     def _check(self) -> ScenarioV2:
@@ -204,6 +230,14 @@ class ScenarioV2(_Model):
                 raise ValueError("prices.mode=replay needs prices.replay_start")
         if self.weather.mode == "replay" and not self.weather.years:
             raise ValueError("weather.mode=replay needs weather.years")
+        if self.weather.mode == "dates" and self.prices.mode == "model":
+            raise ValueError("weather.mode=dates needs real prices (prices.mode replay or bootstrap)")
+        if self.harvest_risk is not None:
+            if self.weather.mode != "dates":
+                raise ValueError("harvest_risk needs weather.mode=dates")
+            unknown = set(self.harvest_risk.crops) - {c.code for c in self.crops}
+            if unknown:
+                raise ValueError(f"harvest_risk: unknown crop code(s) {sorted(unknown)}")
         return self
 
     def crop(self, crop_id: int) -> CropSpecV2:
@@ -323,8 +357,10 @@ def expand_trees(scenario: ScenarioV2) -> list[TreeSpec]:
 
 
 def scenario_hash(scenario: ScenarioV2) -> str:
-    """sha256 hex of the scenario's canonical JSON (sorted keys, no whitespace)."""
-    canonical = json.dumps(
-        scenario.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    )
+    """sha256 hex of the scenario's canonical JSON (sorted keys, no whitespace). Keys added after M5
+    are left out while unset, so older scenarios keep their hash."""
+    data = scenario.model_dump(mode="json")
+    if data.get("harvest_risk") is None:
+        data.pop("harvest_risk", None)
+    canonical = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

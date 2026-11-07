@@ -3,11 +3,11 @@ reports stay consistent, projections match the chain, the same seed gives the sa
 prices go through the signed feed, and real (here: synthetic stand-in) market data can be replayed."""
 
 from collections.abc import Iterator
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, func, insert, select
 
 from citrus.config import BACKEND_ROOT, Settings
 from citrus.data.specs import MarketSeriesSpec, PriceSourceSpec, WeatherSourceSpec
@@ -17,26 +17,33 @@ from citrus.db.models import (
     HalProduct,
     HalPurchase,
     HarvestReport,
+    HarvestRiskDay,
     MarketPrice,
     PriceFeedReport,
     PriceObservation,
+    ReportEvidence,
     Season,
     SimulationRun,
     TreeSeason,
     WeatherDaily,
+    WeatherHourly,
 )
 from citrus.db.session import session_scope
 from citrus.domain import reports
 from citrus.indexer.service import index_once
 from citrus.indexer.verify import verify
 from citrus.simulation.runner import RunResult, SimulationError, Simulator
-from citrus.simulation.scenario import load_scenario_v2
+from citrus.simulation.scenario import HarvestRiskSpec, load_scenario_v2
 from tests.conftest import truncate_all
 from tests.integration.anvil import local_chain
 
 pytestmark = pytest.mark.integration
 
 SCENARIO = load_scenario_v2(BACKEND_ROOT / "tests" / "fixtures" / "scenario-small.yaml")
+
+# Pinned before M6.2: scenarios without `harvest_risk` must keep simulating bit for bit the same.
+PINNED_SMALL_SUMMARY = "0bbc56b291e340b44cb9468833518012202bbd5f42f530102e094f7553b864aa"
+PINNED_REPLAY_SUMMARY = "c5300d7df152d9d944c4cad4c26404347fdbff7ce73c25613ad2985492eec31c"
 
 
 @pytest.fixture(scope="module")
@@ -76,6 +83,10 @@ def test_scenario_runs_end_to_end_with_consistent_reports(first_run: RunResult) 
     assert totals["hal_grams"] > 0
 
 
+def test_summary_is_unchanged_since_m5(first_run: RunResult) -> None:
+    assert first_run.summary_hash == PINNED_SMALL_SUMMARY
+
+
 def test_same_seed_gives_the_same_summary(first_run: RunResult, engine: Engine, settings: Settings) -> None:
     truncate_all(engine)
     with local_chain(8548, settings, seed=False) as lc:
@@ -90,7 +101,7 @@ def test_refuses_a_chain_that_is_not_empty(engine: Engine, settings: Settings) -
         Simulator(lc.registry, engine, SCENARIO, log=lambda _: None).run()
 
 
-def _synthetic_market(engine: Engine) -> None:
+def _synthetic_market(engine: Engine, *, weather: bool = True) -> None:
     """Weekly PORTAKAL and NAR rows (Sep 2024 - Aug 2026), constant CPI, and two seasons of weather."""
     with session_scope(engine) as s:
         m = date(2024, 1, 1)
@@ -118,7 +129,7 @@ def _synthetic_market(engine: Engine) -> None:
             d += timedelta(days=7)
             i += 1
         d = date(2019, 10, 1)
-        while d <= date(2022, 3, 31):
+        while weather and d <= date(2022, 3, 31):
             s.add(
                 WeatherDaily(
                     location="kumluca",
@@ -131,6 +142,81 @@ def _synthetic_market(engine: Engine) -> None:
                 )
             )
             d += timedelta(days=1)
+
+
+FROST_NIGHT = date(2024, 12, 20)  # inside the 2026/27 Washington window (it replays 2024/25)
+RAIN_DAYS = {date(2024, 11, d) for d in range(1, 8)}  # the window's first week
+
+
+def _synthetic_weather(engine: Engine) -> None:
+    """Mild daily and hourly weather 2018/19-2025/26, one hard frost night and a rainy first week."""
+    daily, hourly = [], []
+    d = date(2018, 9, 1)
+    while d <= date(2026, 8, 31):
+        frost = d == FROST_NIGHT
+        daily.append(
+            {
+                "location": "kumluca",
+                "day": d,
+                "tmax": Decimal(22),
+                "tmin": Decimal(-5 if frost else 8),
+                "precipitation": Decimal(10 if d in RAIN_DAYS else 0),
+                "et0": Decimal(2),
+                "source": "test",
+            }
+        )
+        for h in range(24):
+            t = -5 if frost and 2 <= h <= 6 else 12
+            ts = datetime(d.year, d.month, d.day, h) - timedelta(hours=3)
+            hourly.append({"location": "kumluca", "ts": ts, "temperature": Decimal(t), "source": "test"})
+        d += timedelta(days=1)
+    with session_scope(engine) as s:
+        s.execute(insert(WeatherDaily), daily)
+        for i in range(0, len(hourly), 10_000):
+            s.execute(insert(WeatherHourly), hourly[i : i + 10_000])
+
+
+def test_harvest_risk_makes_the_day_matter(engine: Engine, settings: Settings) -> None:
+    truncate_all(engine)
+    _synthetic_market(engine, weather=False)
+    _synthetic_weather(engine)
+    series = {"WASHINGTON": ("PORTAKAL",), "POMEGRANATE": ("NAR",)}
+    crops = [
+        c.model_copy(update={"market_series": MarketSeriesSpec(products=series[c.code])})
+        for c in SCENARIO.crops
+    ]
+    scenario = SCENARIO.model_copy(
+        update={
+            "crops": crops,
+            "prices": PriceSourceSpec(mode="replay", replay_start=date(2024, 9, 1)),
+            "weather": WeatherSourceSpec(mode="dates"),
+            "harvest_risk": HarvestRiskSpec(crops={"WASHINGTON": "orange", "POMEGRANATE": "pomegranate"}),
+        }
+    )
+    with local_chain(8553, settings, seed=False) as lc:
+        result = Simulator(lc.registry, engine, scenario, log=lambda _: None).run()
+        index_once(engine, lc.registry, lc.settings)
+        with session_scope(engine) as s:
+            assert verify(s, lc.registry) == []
+            money = reports.money_supply(s, lc.registry.deployment.addresses["HalBuyer"].lower())
+            stock = reports.stock(s)
+            assert all(c.ok for c in money.checks) and all(c.ok for c in stock.checks)
+            assert [x.state for x in s.scalars(select(Season))] == ["Finalized"] * 3
+            windows = (90 - 14 + 1) + 2 * (152 - 61 + 1)
+            assert s.scalar(select(func.count()).select_from(HarvestRiskDay)) == windows
+            evidence = [e.payload for e in s.scalars(select(ReportEvidence)) if "harvest_risk" in e.payload]
+            washington_2026 = [
+                e for e in evidence if e["harvest_risk"]["profile"] == "orange" and e["day"] <= 152
+            ]
+            assert washington_2026
+            for e in washington_2026:
+                when = date(2024, 9, 1) + timedelta(days=e["day"])
+                assert when not in RAIN_DAYS or e["harvest_risk"]["wet_harvest"]
+                survival = e["harvest_risk"]["survival"]
+                assert (survival < 0.9) == (when >= FROST_NIGHT), (when, survival)
+            # Rain on the window's first week moved trees through the contract's weather path.
+            assert result.summary["records"]["postponements"]
+    assert result.summary_hash != PINNED_REPLAY_SUMMARY
 
 
 def test_replay_mode_uses_real_prices_and_weather(engine: Engine, settings: Settings) -> None:
@@ -158,7 +244,11 @@ def test_replay_mode_uses_real_prices_and_weather(engine: Engine, settings: Sett
             assert all(c.ok for c in money.checks) and all(c.ok for c in stock.checks)
             sources = set(s.scalars(select(PriceObservation.source).distinct()))
             assert sources == {"halgov", "model-fill"}
+            # Every day knows the real date it replays (the as-of anchor of the price forecast).
+            replayed = s.execute(select(PriceObservation.day, PriceObservation.real_date)).all()
+            assert replayed and all(r == date(2024, 9, 1) + timedelta(days=d) for d, r in replayed)
             real_evidence = [e for e in s.scalars(select(FeedEvidence)) if e.payload["kind"] == "halgov"]
             assert real_evidence and all(e.payload["rows"] for e in real_evidence)
     assert result.summary["data_hash"] is not None
     assert result.summary["totals"]["seasons"] == 3
+    assert result.summary_hash == PINNED_REPLAY_SUMMARY

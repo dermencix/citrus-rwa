@@ -16,6 +16,9 @@ dependencies = [
     "typer>=0.27.3",
     "uvicorn[standard]>=0.54.0",
     "web3>=8.0.0",
+    "scikit-learn>=1.9",
+    "catboost>=1.2.10",
+    "scipy>=1.18",
 ]
 
 [project.scripts]

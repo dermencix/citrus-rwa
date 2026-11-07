@@ -1,0 +1,57 @@
+# ADR-0004: M6.1 fiyat tahmini kararları
+
+- **Durum:** Kabul edildi
+- **Tarih:** 7 Kasım 2026
+- **Milestone:** M6.1
+- **Öneri ve sonuçlar:** [docs/research/m6-oneri.md](../research/m6-oneri.md), [docs/research/m6-1-fiyat-tahmini.md](../research/m6-1-fiyat-tahmini.md)
+
+## Bağlam
+
+M5, altı ürün için 2017-06 → 2026-11 arası haftalık reel Hal fiyatını üretti. M6.1 bu seriden 1/4/8 hafta sonrasını tahmin ediyor: naif yöntemler, Ridge ve CatBoost karşılaştırılıyor; nokta ve aralık metrikleri ölçülüyor; tahmin oyunda gösteriliyor.
+
+İki risk tasarımı belirledi:
+- **Zaman serisinde sızıntı.** Gelecekteki veri, eğitim, değişken veya kalibrasyon yoluyla tahmine karışabilir.
+- **Oyunda geleceği görme.** Simülasyon bütün fiyat serisini önceden planlıyor. Gerçek veriyle eğitilmiş bir model ise replay'de oynanan yılı zaten görmüş olabilir.
+
+## Kararlar
+
+| Konu | Karar |
+|---|---|
+| Hedef | Ürün başına haftalık hacim ağırlıklı reel Hal fiyatı (ADR-0003). Ufuk h ∈ {1, 4, 8} hafta için `log(p[w+h] / p[w])`, ufuk başına ayrı model. Origin ve hedef haftası mevsim içi olmalı |
+| As-of kuralı | Hafta w (Pazartesi tarihli) w+7 günü tamamlanır. Origin w'nin değişkenleri yalnızca w ve öncesindeki haftaları ve w'nin Pazartesi gününe kadarki havayı kullanır. `tests/ml/test_features.py` w'den sonraki veriyi bozup değişkenlerin değişmediğini doğrular |
+| Kabul edilen küçük sızıntı | Reel fiyat aynı ayın TÜFE'siyle deflate edilir, TÜFE ise ~1 ay sonra yayımlanır. TÜFE revize edilmez ve hedef bir oran olduğu için etkisi küçüktür; model kartında yazılır |
+| Havuz model | Altı ürün tek modelde, ürün kategorik değişken. Ürün başına ~490 hafta tek başına CatBoost için az |
+| Değişkenler | Log getiriler (1, 2, 4, 8, 52 hafta), haftanın sin/cos'u, mevsim içi seri uzunluğu ve yoğunluğu, mevsim profili değişimi, geçen yılın aynı haftası, hacim değişimleri, Kumluca'nın son 28 günlük don, yağış ve en düşük Tmin değerleri |
+| Mevsim profili | Ürün × yılın haftası başına, her pazarlama yılı kendi ortalamasından arındırılmış log fiyat (±2 hafta yumuşatma). Yalnızca kesime kadar tamamlanan haftalardan hesaplanır, yani modelin parçasıdır |
+| Modeller | `naive_last` (değişim yok), `naive_seasonal` (profil değişimi), `naive_last_year`; Ridge (α ∈ {0,1; 1; 10}); CatBoost MultiQuantile (q = 0,05 / 0,10 / 0,50 / 0,90 / 0,95), depth 4, 600 iterasyon, lr 0,05, one-hot ürün, plain boosting, sabit seed ve `thread_count` |
+| Kesimler | Yıllık genişleyen pencere: 31 Aralık 2019…2025 ve "son tam hafta" (canlı tahmin). Eğitim satırlarında hedef haftası kesime kadar tamamlanmış olmalı. Origin w, `c ≤ w + 6 gün` olan en büyük kesimin modelini kullanır |
+| Bootstrap | Ayrı bir yıl dışarıda bırakan model gerekmez (m6-oneri.md'deki 3. karar sadeleşti). Her tahmin, origin'den önce kesilmiş bir modelden gelir; oynanan yıl sonradan nasıl seçilirse seçilsin model o yılı görmemiştir |
+| Dönemler (origin yılı) | 2020 ısınma (kalibrasyon birikir); 2021–2022 doğrulama; 2023–2025 test, yıl yıl raporlanır; 2026 son kontrol. Ridge α'sı ve ufuk başına "seçilen aile" **yalnızca doğrulama MAE'siyle** belirlenir |
+| Aralıklar | Split conformal. Origin yılı Y'nin düzeltmesi, Y'den önceki 104 haftanın origin'lerinden ve 1 Ocak Y'den önce hedefi bilinen geriye dönük tahminlerden gelir; ürünler havuzlanır. Naif ve Ridge için işaretli artık quantile'ları, CatBoost için CQR. Medyan değişmez. 30'dan az kalibrasyon satırı varsa ham aralık kalır; bu yüzden 2020'nin aralıkları anlamsızdır. %95 yerine %90 aralık saklanır, çünkü veri az |
+| Metrikler | Fiyat düzeyinde MAE (TL/kg) ve MAPE; `1 − MAE/MAE(naive_last)` becerisi; %80 ve %90 kapsama; %80 genişlik; pinball kaybı. Yalnızca mevsim içi hedefler sayılır. Kırılım: aile × ufuk × dönem/yıl × (havuz + ürün) |
+| Saklama | `ml_evaluations` (config, metrikler, seçim, data_hash) ve `price_forecasts` (kalibre edilmiş log oran quantile'ları). Yalnızca `citrus ml run` yazar, API okur. Model dosyası saklanmaz. Model kartları ve `backtest.csv` `data/ml/` altına yazılır ve git'e girmez (ADR-0003'ün lisans gerekçesi) |
+| Oyun bağlantısı | `price_observations.real_date`: simülasyon gününün oynadığı gerçek tarih. `/analytics/forecast` o tarihte tamamlanmış son mevsim içi haftayı origin alır ve seçilen ailenin tahminini simülasyonun o haftaki B kalite fiyatına oran olarak uygular (SIM-wei). Origin 2 haftadan eskiyse "mevsim dışı" döner |
+| Geleceği gizleme | `/analytics/prices` yalnızca `day ≤ bugün` döndürür. Simülasyonun önceden planladığı fiyatlar arayüzde görünmez |
+| Bağımlılıklar | `scikit-learn` 1.9, `catboost` 1.2.10, `scipy` 1.18. Hepsinin Python 3.14 / Windows wheel'i var. CatBoost ayarları skora değil, çalışma süresine göre seçildi: ilk koşu ~10 dk, son hali ~1,5 dk |
+
+## Sonuçlar
+
+- Bütün koşu yaklaşık 1,5 dakika sürer ve aynı veriyle aynı seed aynı tahminleri verir (test edildi).
+- Conformal aralıklar test döneminde nominal kapsamaya yakındır (%80 → 0,80–0,84). CatBoost'un ham quantile'ları ise %52–65 kapsıyor; kalibrasyonun değeri bu.
+- Doğrulama dönemi üç ufukta da `naive_seasonal`'ı seçti. ML modelleri test döneminde biraz daha iyi, son kontrolde ise geride; sayılar araştırma notunda.
+- M6.2–M6.3 bu tahmin dağılımını yakın ufukta kullanacak; ötesi için mevsim profili ve tarihsel yıllar kullanılacak.
+
+## Ek: M6.1b — ek veri ve modeller (7 Kasım 2026)
+
+Araştırma ve sonuçlar: [m6-1b-ek-veri-ve-modeller.md](../research/m6-1b-ek-veri-ve-modeller.md).
+
+| Konu | Karar |
+|---|---|
+| Yeni kaynaklar | Open-Meteo'dan Mersin (Erdemli), Adana (Kozan) ve Hatay (Dörtyol) havası; ECB referans kurları (`fx_daily`, USD/TRY = EUR/TRY ÷ EUR/USD); USDA FAS PSD'den Türkiye narenciye üretimi ve ihracatı (`supply_annual`). Yalnızca `citrus data fetch/ingest fx|supply` yazar |
+| Değişken grupları | `base` her zaman açık. `region`, `fx`, `supply` ve `market` isteğe bağlı; her biri as-of (`tests/ml/test_features.py` hepsini bozup kontrol eder) |
+| Kur as-of | Origin gününe kadar yayımlanmış son kur. Reel kur değişiminde, origin ayından iki ay önceki TÜFE kullanılır |
+| Rekolte as-of | PSD'de yalnızca son revizyon var. Y/Y+1 sezonu 1 Ocak Y+1'den itibaren kullanılır (USDA'nın Aralık raporu). Revizyonlar küçük bir sızıntıdır; bu yüzden grup varsayılan değildir |
+| Yeni modeller | `ridge_resid` ve `catboost_resid` mevsimsel naifin artığını öğrenir. `combo` = mevsimsel naif, Ridge@1 ve CatBoost medyanlarının eşit ağırlıklı ortalaması, önceden sabit; aralığı conformal |
+| Grup seçimi | `citrus ml ablation` ile, yalnızca doğrulama dönemine bakılarak. Varsayılan `DEFAULT_GROUPS = base + region` (CatBoost-artık doğrulama oranı 0,995; "hepsi" 0,994 ama rekolte sızıntısı taşıyor) |
+| Sonuç | Doğrulama: 1 ve 4 haftada `combo`, 8 haftada `catboost_resid`. Test (2023–2025) hatası mevsimsel naife göre %4–6 düşük; 2026 son kontrolünde bütün ML aileleri mevsimsel naifin gerisinde |
+| Seçim kuralı | Doğrulama MAE'si en düşük aile seçilir. Tek bir öğrenen model ise ancak `combo`'yu %2'den (`COMBO_MARGIN`) fazla geçerse seçilir; aksi halde `combo`. Bu kuralla üç ufukta da `combo` seçilir. Kural 2026 görüldükten sonra yazıldı; araştırma notu §5.4'te not edildi |

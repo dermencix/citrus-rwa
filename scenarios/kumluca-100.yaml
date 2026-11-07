@@ -33,7 +33,7 @@ crops:
     reference_price: { base_sim_per_kg: 25, seasonal_amplitude: 0.15, daily_volatility: 0.02 }
     # hal.gov.tr satırları (M5). Washington hem ayrı ürün adıyla hem PORTAKAL/FİNİKE çeşidiyle geçer;
     # PORTAKAL/DİĞER bütün portakalları karıştırdığı için dışarıda.
-    market_series: { products: [PORTAKAL, PORTAKAL WASHİNGTON], varieties: [FİNİKE, PORTAKAL WASHİNGTON] }
+    market_series: { products: [PORTAKAL, PORTAKAL WASHİNGTON], varieties: [FİNİKE, PORTAKAL WASHİNGTON], supply: oranges }
 
   - id: 2
     code: VALENCIA
@@ -50,7 +50,7 @@ crops:
     storage_class: 1
     alternate_bearing: false
     reference_price: { base_sim_per_kg: 22, seasonal_amplitude: 0.12, daily_volatility: 0.02 }
-    market_series: { products: [PORTAKAL], varieties: [VALENCİA] }
+    market_series: { products: [PORTAKAL], varieties: [VALENCİA], supply: oranges }
 
   - id: 3
     code: BLOOD_ORANGE
@@ -67,7 +67,7 @@ crops:
     storage_class: 1
     alternate_bearing: false
     reference_price: { base_sim_per_kg: 30, seasonal_amplitude: 0.15, daily_volatility: 0.025 }
-    market_series: { products: [PORTAKAL] } # kan portakalı hacmi çok düşük: ürün düzeyi
+    market_series: { products: [PORTAKAL], supply: oranges } # kan portakalı hacmi çok düşük: ürün düzeyi
 
   - id: 4
     code: LEMON
@@ -84,7 +84,7 @@ crops:
     storage_class: 1
     alternate_bearing: false
     reference_price: { base_sim_per_kg: 18, seasonal_amplitude: 0.2, daily_volatility: 0.02 }
-    market_series: { products: [LİMON] }
+    market_series: { products: [LİMON], supply: lemons }
 
   - id: 5
     code: MANDARIN
@@ -101,7 +101,7 @@ crops:
     storage_class: 1
     alternate_bearing: true # periyodisite: bir yıl bol (x1,25), bir yıl az (x0,75)
     reference_price: { base_sim_per_kg: 20, seasonal_amplitude: 0.15, daily_volatility: 0.03 }
-    market_series: { products: [MANDALİNA SATSUMA, MANDALİNA] }
+    market_series: { products: [MANDALİNA SATSUMA, MANDALİNA], supply: mandarins }
 
   - id: 6
     code: POMEGRANATE
@@ -167,11 +167,19 @@ price_scenarios:
   kitlik: 1.3
 
 # Gerçek veri (M5, ADR-0003). replay: simülasyon günü d, `replay_start + d` tarihinin haftalık reel
-# hal.gov.tr fiyatını alır (Ekim 2026 TL'si; 1 SIM = 1 TL). 2026/27 ve 2027/28 sezonları böylece
-# gerçek 2024/25 ve 2025/26 piyasasını ve havasını (2024 donu, 2025 don + çiçeklenme sıcağı) yaşar.
-# Sentetik fiyatlar için: prices: { mode: model }, weather: { mode: model }.
+# hal.gov.tr fiyatını alır (Ekim 2026 TL'si; 1 SIM = 1 TL). weather.mode=dates (M6.2): her gün, fiyatı
+# oynanan gerçek tarihin havasını alır. 2026/27 ve 2027/28 sezonları böylece gerçek 2024/25 ve 2025/26
+# piyasasını ve havasını (2024/25 donu, 2025 çiçeklenme sıcağı) birlikte yaşar.
+# Sentetik fiyatlar için: prices: { mode: model }, weather: { mode: model } ve harvest_risk satırı silinir.
 prices: { mode: replay, replay_start: 2024-09-01, base_month: 2026-10-01, min_weekly_volume_t: 20 }
-weather: { mode: replay, location: kumluca, years: [2024, 2025] }
+weather: { mode: dates, location: kumluca }
+
+# Hasat riski (M6.2, ADR-0005): ağaçta bekleyen meyve dona ve çatlamaya kaybedilir, olgunluğa göre
+# kalitesi değişir, yağışlı günde hasat ertelenir. Kural tabanlı ve doğrulanmamış bir model; profiller
+# ve parametre aralıkları `citrus/risk/params.py`'de. Ön koşul: `citrus data fetch weather-hourly`.
+harvest_risk:
+  crops: { WASHINGTON: orange, VALENCIA: orange, BLOOD_ORANGE: blood_orange, LEMON: lemon, MANDARIN: satsuma, POMEGRANATE: pomegranate }
+  rain_block_mm: 2.0 # günlük yağış bunu aşarsa o gün hasat yapılmaz
 
 # Üretici sözleşmesi (§4.6); sezon bazında `agreement` ile değiştirilebilir.
 default_agreement: { kind: harvest_share, beneficiary_share_bps: 7000 }

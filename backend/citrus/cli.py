@@ -2,7 +2,7 @@
 
 from datetime import date
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import typer
 from alembic import command
@@ -199,7 +199,7 @@ def api(host: str = "127.0.0.1", port: int = 8000, reload: bool = False) -> None
 data_app = typer.Typer(no_args_is_help=True, help="Real market and weather data (ADR-0003).")
 app.add_typer(data_app, name="data")
 
-DATA_SOURCES = ("halgov", "antalya", "weather", "cpi")
+DATA_SOURCES = ("halgov", "antalya", "weather", "weather-hourly", "cpi", "fx", "supply")
 
 
 def _parse_day(value: str | None) -> date | None:
@@ -208,10 +208,15 @@ def _parse_day(value: str | None) -> date | None:
 
 @data_app.command("fetch")
 def data_fetch(
-    source: str = typer.Argument(..., help="halgov, antalya, weather, cpi or all"),
+    source: str = typer.Argument(
+        ..., help="halgov, antalya, weather, weather-hourly, cpi, fx, supply or all"
+    ),
     start: str | None = typer.Option(None, "--from", help="First day (YYYY-MM-DD); default: source start"),
     end: str | None = typer.Option(None, "--to", help="Last day (YYYY-MM-DD); default: today"),
-    location: list[str] = typer.Option(["kumluca", "finike"], help="Weather location(s)"),
+    location: list[str] = typer.Option(
+        ["kumluca", "finike", "mersin", "adana", "hatay"], help="Weather location(s)"
+    ),
+    hourly_location: list[str] = typer.Option(["kumluca"], help="Hourly weather location(s) (M6.2)"),
 ) -> None:
     """Download raw files into data/raw/ (only what is not cached yet)."""
     from citrus.data import fetch
@@ -242,6 +247,17 @@ def data_fetch(
                     r = fetch.fetch_weather(store, client, loc, first or openmeteo.FIRST_DAY, today=today)
                     typer.echo(f"weather {loc}: {r.summary()}")
                 continue
+            elif name == "weather-hourly":
+                for loc in hourly_location:
+                    r = fetch.fetch_weather_hourly(
+                        store, client, loc, first or openmeteo.HOURLY_FIRST_DAY, today=today, log=typer.echo
+                    )
+                    typer.echo(f"weather-hourly {loc}: {r.summary()}")
+                continue
+            elif name == "fx":
+                r = fetch.fetch_fx(store, client)
+            elif name == "supply":
+                r = fetch.fetch_supply(store, client)
             else:
                 r = fetch.fetch_cpi(store, client)
             typer.echo(f"{name}: {r.summary()}")
@@ -251,14 +267,26 @@ def data_fetch(
 
 
 @data_app.command("ingest")
-def data_ingest(source: str = typer.Argument("all", help="halgov, antalya, weather, cpi or all")) -> None:
+def data_ingest(
+    source: str = typer.Argument(
+        "all", help="halgov, antalya, weather, weather-hourly, cpi, fx, supply or all"
+    ),
+) -> None:
     """Parse cached raw files into Postgres (idempotent; unchanged files are skipped)."""
     from citrus.data.ingest import INGESTERS
     from citrus.data.store import RawStore
     from citrus.db.session import session_scope
 
     store = RawStore(get_settings().data_dir / "raw")
-    keys = {"halgov": "halgov", "antalya": "antalya", "weather": "openmeteo", "cpi": "tcmb"}
+    keys = {
+        "halgov": "halgov",
+        "antalya": "antalya",
+        "weather": "openmeteo",
+        "weather-hourly": "openmeteo_hourly",
+        "cpi": "tcmb",
+        "fx": "ecb",
+        "supply": "usda_psd",
+    }
     names = DATA_SOURCES if source == "all" else (source,)
     if any(n not in keys for n in names):
         raise typer.BadParameter(f"unknown source {source!r}")
@@ -408,6 +436,272 @@ def feed_publish(
     typer.echo(
         f"day {day}: crop {crop} grade {grade} = {price_per_kg} SIM/kg, {how}; sourceHash {source_hash}"
     )
+
+
+# ---------------------------------------------------------------------------- price forecasts (M6.1)
+
+ml_app = typer.Typer(no_args_is_help=True, help="Price forecasts and their evaluation (ADR-0004).")
+app.add_typer(ml_app, name="ml")
+
+
+def _split(value: str) -> list[str]:
+    return [v.strip() for v in value.split(",") if v.strip()]
+
+
+@ml_app.command("run")
+def ml_run(
+    scenario: Path = typer.Option(DEFAULT_DATA_SCENARIO, help="Scenario with the crops' market_series"),
+    seed: int = typer.Option(0, help="CatBoost random seed"),
+    groups: str | None = typer.Option(
+        None, help="Feature groups, comma separated (base is always on); default: DEFAULT_GROUPS"
+    ),
+) -> None:
+    """Train every model at every cutoff, evaluate on rolling origins, store forecasts and model cards."""
+    from dataclasses import asdict
+
+    from citrus.db.session import session_scope
+    from citrus.ml import evaluate, report, store
+    from citrus.ml.features import DEFAULT_GROUPS
+    from citrus.simulation.scenario import load_scenario_v2
+
+    sc = load_scenario_v2(scenario)
+    with session_scope() as s:
+        crops, ctx, data_hash = store.load_inputs(s, sc)
+    ctx = ctx.with_groups(_split(groups) if groups is not None else DEFAULT_GROUPS)
+    typer.echo(
+        f"{len(crops)} crop(s), groups {'+'.join(ctx.groups)}, data {data_hash[:18]}…; "
+        "training (a few minutes)"
+    )
+    ev = evaluate.run(crops, ctx, data_hash=data_hash, seed=seed)
+    with session_scope() as s:
+        evaluation_id = store.save(s, ev)
+    metrics = [asdict(m) for m in ev.metrics]
+    selected = {str(h): f for h, f in ev.selected.items()}
+    out = get_settings().data_dir / "ml"
+    report.write_outputs(out, metrics, selected, ev.config, data_hash, ev.forecasts)
+    for line in report.summary_lines(metrics, selected):
+        typer.echo(line)
+    typer.echo(f"evaluation #{evaluation_id}: {len(ev.forecasts)} forecast(s); model cards in {out}")
+
+
+@ml_app.command("ablation")
+def ml_ablation(
+    scenario: Path = typer.Option(DEFAULT_DATA_SCENARIO, help="Scenario with the crops' market_series"),
+    seed: int = typer.Option(0, help="CatBoost random seed"),
+    sets: str = typer.Option(
+        "base;base,region;base,fx;base,supply;base,market;base,region,fx,supply,market",
+        help="Feature group sets to compare, separated by ';'",
+    ),
+    families: str = typer.Option("naive_seasonal,ridge_resid,catboost_resid", help="Model families"),
+) -> None:
+    """Which data helps: the same evaluation per feature-group set (nothing is stored). Choose on the
+    validation column; test and holdout are for reporting."""
+    from citrus.db.session import session_scope
+    from citrus.ml import evaluate, report, store
+    from citrus.simulation.scenario import load_scenario_v2
+
+    sc = load_scenario_v2(scenario)
+    with session_scope() as s:
+        crops, ctx, data_hash = store.load_inputs(s, sc)
+    results: list[tuple[str, evaluate.Evaluation]] = []
+    for group_set in sets.split(";"):
+        names = _split(group_set)
+        label = "+".join(ctx.with_groups(names).groups)
+        typer.echo(f"… {label}")
+        ev = evaluate.run(
+            crops, ctx.with_groups(names), data_hash=data_hash, seed=seed, families=_split(families)
+        )
+        results.append((label, ev))
+    lines = report.ablation_lines(results)
+    for line in lines:
+        typer.echo(line)
+    out = get_settings().data_dir / "ml"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "ablation.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    typer.echo(f"written to {out / 'ablation.txt'}")
+
+
+@ml_app.command("report")
+def ml_report() -> None:
+    """Print the latest stored evaluation."""
+    from citrus.db.session import session_scope
+    from citrus.ml import report, store
+
+    with session_scope() as s:
+        ev = store.latest(s)
+        if ev is None:
+            typer.echo("no evaluation yet; run `citrus ml run`", err=True)
+            raise typer.Exit(1)
+        typer.echo(f"evaluation #{ev.id} ({ev.created_at:%Y-%m-%d %H:%M}), data {ev.data_hash[:18]}…")
+        for line in report.summary_lines(ev.metrics, ev.selected):
+            typer.echo(line)
+
+
+risk_app = typer.Typer(no_args_is_help=True, help="Harvest risk rules (M6.2, ADR-0005).")
+app.add_typer(risk_app, name="risk")
+
+
+def _risk_setup(scenario: Path) -> tuple[ScenarioV2, Any]:
+    from citrus.db.session import session_scope
+    from citrus.risk.store import load_archive
+    from citrus.simulation.scenario import load_scenario_v2
+
+    sc = load_scenario_v2(scenario)
+    if sc.harvest_risk is None:
+        typer.echo(f"{scenario.name}: no harvest_risk section", err=True)
+        raise typer.Exit(1)
+    with session_scope() as s:
+        archive = load_archive(s, sc.weather.location)
+    return sc, archive
+
+
+def _write_report(name: str, lines: list[str]) -> None:
+    out = get_settings().data_dir / "risk"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    typer.echo(f"written to {out / name}")
+
+
+@risk_app.command("sensitivity")
+def risk_sensitivity(
+    scenario: Path = typer.Option(DEFAULT_DATA_SCENARIO, help="Scenario with a harvest_risk section"),
+    crop: list[str] = typer.Option([], help="Crop code(s); default: every crop with a profile"),
+    samples: int = typer.Option(1024, help="Sobol base sample size N (cost: N x (k + 2) runs)"),
+    last_year: int = typer.Option(2024, help="Last marketing year in the sweep"),
+    seed: int = typer.Option(0, help="Sobol sampling seed"),
+) -> None:
+    """Tornado and Sobol indices of the rule parameters over past years (nothing is stored)."""
+    import numpy as np
+    from numpy.random import default_rng
+
+    from citrus.risk import calendar, sensitivity
+    from citrus.risk.params import swept
+    from citrus.risk.report import CropSensitivity, sensitivity_lines
+    from citrus.simulation.model import grade_probabilities
+
+    sc, archive = _risk_setup(scenario)
+    assert sc.harvest_risk is not None
+    base = np.asarray(grade_probabilities(1.0))
+    results = []
+    for c in sc.crops:
+        p = sc.harvest_risk.params(c.code)
+        if p is None or (crop and c.code not in crop):
+            continue
+        first = calendar.first_offset(p, c.harvest_window)
+        temps, rain, years = calendar.stack(
+            archive, calendar.reference_years(last_year + 1), first, c.harvest_window[1]
+        )
+        start = c.harvest_window[0] - first
+
+        def g(q: Any, temps: Any = temps, rain: Any = rain, start: int = start) -> float:
+            return sensitivity.outcome(q, temps, rain, start, base)
+
+        names = swept(p)
+        typer.echo(f"… {c.code}: {len(years)} year(s), {len(names)} parameter(s)")
+        bars = sensitivity.tornado(p, names, g)
+        sob = sensitivity.model_sobol(p, names, g, samples, default_rng(seed))
+        results.append(CropSensitivity(c.code, sc.harvest_risk.crops[c.code], years, g(p), bars, sob))
+    lines = sensitivity_lines(results)
+    for line in lines:
+        typer.echo(line)
+    _write_report("sensitivity.md", lines)
+
+
+@risk_app.command("check")
+def risk_check(
+    scenario: Path = typer.Option(DEFAULT_DATA_SCENARIO, help="Scenario with a harvest_risk section"),
+    first_year: int = typer.Option(1990, help="First marketing year compared"),
+) -> None:
+    """Rank correlation of the weather signals with detrended national production (USDA PSD)."""
+    from sqlalchemy import select
+
+    from citrus.data.series import season_features, weather_factor
+    from citrus.data.sources.openmeteo import PRODUCING_REGIONS
+    from citrus.db.models import SupplyAnnual
+    from citrus.db.session import session_scope
+    from citrus.risk import calendar, check
+    from citrus.risk.rules import path
+    from citrus.simulation.model import grade_probabilities
+
+    sc, archive = _risk_setup(scenario)
+    assert sc.harvest_risk is not None
+    years = list(range(first_year, 2026))
+    with session_scope() as s:
+        production: dict[str, dict[int, float]] = {}
+        for commodity, year, value in s.execute(
+            select(SupplyAnnual.commodity, SupplyAnnual.market_year, SupplyAnnual.value_kt).where(
+                SupplyAnnual.attribute == "production"
+            )
+        ):
+            production.setdefault(commodity, {})[year] = float(value)
+        factors: dict[int, list[float]] = {}
+        for loc in PRODUCING_REGIONS:
+            for f in season_features(s, loc, years):
+                if f.complete:
+                    factors.setdefault(f.year, []).append(weather_factor(f, sc.weather.rule))
+    factor = {y: sum(v) / len(v) for y, v in factors.items() if len(v) == len(PRODUCING_REGIONS)}
+    results = []
+    seen: set[str] = set()
+    for c in sc.crops:
+        p = sc.harvest_risk.params(c.code)
+        commodity = c.market_series.supply if c.market_series else None
+        if p is None or commodity is None or commodity in seen or commodity not in production:
+            continue
+        seen.add(commodity)
+        first = calendar.first_offset(p, c.harvest_window)
+        temps, rain, used = calendar.stack(archive, years, first, c.harvest_window[1])
+        values = (
+            path(p, temps, rain, c.harvest_window[0] - first, grade_probabilities(1.0), float("inf"))
+            .value()
+            .mean(axis=1)
+        )
+        rule_value = {y: float(v) for y, v in zip(used, values, strict=True)}
+        results.append(
+            check.compare(
+                commodity,
+                sc.harvest_risk.crops[c.code],
+                production[commodity],
+                factor,
+                rule_value,
+                first_year,
+            )
+        )
+    lines = check.report_lines(results)
+    for line in lines:
+        typer.echo(line)
+    _write_report("check.md", lines)
+
+
+@risk_app.command("calendar")
+def risk_calendar(
+    location: str = typer.Option("kumluca", help="Weather location"),
+    last_year: int = typer.Option(2024, help="Last marketing year averaged"),
+) -> None:
+    """Weekly frost, rain and heat probabilities (marketing-year weeks from 1 September)."""
+    from sqlalchemy import select
+
+    from citrus.db.models import WeatherDaily
+    from citrus.db.session import session_scope
+    from citrus.risk.calendar import reference_years, weekly_calendar
+    from citrus.risk.report import calendar_lines
+
+    with session_scope() as s:
+        daily = {
+            d: (
+                None if a is None else float(a),
+                None if b is None else float(b),
+                None if r is None else float(r),
+            )
+            for d, a, b, r in s.execute(
+                select(
+                    WeatherDaily.day, WeatherDaily.tmax, WeatherDaily.tmin, WeatherDaily.precipitation
+                ).where(WeatherDaily.location == location)
+            )
+        }
+    years = reference_years(last_year + 1)
+    lines = calendar_lines(location, years, weekly_calendar(daily, years))
+    for line in lines:
+        typer.echo(line)
 
 
 if __name__ == "__main__":

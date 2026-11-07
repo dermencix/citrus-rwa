@@ -125,3 +125,23 @@ export const useFeed = () =>
 
 export const useDataSources = () =>
   useQuery({ queryKey: [KEY, "data", "sources"], queryFn: () => unwrap(api.GET("/data/sources")) });
+
+export const useForecast = (cropId: number | undefined) =>
+  useQuery({
+    queryKey: [KEY, "forecast", cropId],
+    queryFn: () => unwrap(api.GET("/analytics/forecast", { params: { query: { crop_id: cropId! } } })),
+    enabled: cropId !== undefined,
+  });
+
+export const useMlEvaluation = () =>
+  useQuery({ queryKey: [KEY, "ml", "evaluation"], queryFn: () => unwrap(api.GET("/ml/evaluation")) });
+
+export const useSeasonRisk = (seasonId: number) =>
+  useQuery({
+    queryKey: [KEY, "seasons", seasonId, "risk"],
+    queryFn: () =>
+      unwrap(api.GET("/seasons/{season_id}/risk", { params: { path: { season_id: seasonId } } })),
+  });
+
+export const useRiskCalendar = () =>
+  useQuery({ queryKey: [KEY, "risk-calendar"], queryFn: () => unwrap(api.GET("/analytics/risk-calendar")) });

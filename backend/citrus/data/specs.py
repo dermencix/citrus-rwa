@@ -21,6 +21,9 @@ class MarketSeriesSpec(_Spec):
     products: tuple[str, ...] = Field(min_length=1)
     varieties: tuple[str, ...] = ()
     kinds: tuple[str, ...] = DEFAULT_KINDS
+    # USDA PSD commodity whose national supply stands for this crop (M6.1 supply features):
+    # oranges | mandarins | lemons | grapefruit; None = no annual supply series (e.g. pomegranate).
+    supply: Literal["oranges", "mandarins", "lemons", "grapefruit"] | None = None
 
 
 class WeatherRule(_Spec):
@@ -47,9 +50,11 @@ class PriceSourceSpec(_Spec):
 
 class WeatherSourceSpec(_Spec):
     """`model`: M4's random season weather. `replay`: the scenario's seasons take the real weather of
-    `years` in order (cycling), turned into a factor by `rule`."""
+    `years` in order (cycling), turned into a factor by `rule`. `dates` (M6.2): every day takes the
+    weather of the real date its price replays, and a season's factor comes from that real marketing
+    year, so weather and prices always come from the same year (`years` is not used)."""
 
-    mode: Literal["model", "replay"] = "model"
+    mode: Literal["model", "replay", "dates"] = "model"
     location: str = "kumluca"
     years: tuple[int, ...] = ()
     rule: WeatherRule = WeatherRule()

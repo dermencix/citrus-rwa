@@ -7,7 +7,7 @@ Validation is per row: a row that breaks a rule is recorded in `data_issues` and
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -16,9 +16,18 @@ from sqlalchemy import delete, insert, select
 from sqlalchemy.orm import Session
 
 from citrus.data.http import SourceError
-from citrus.data.sources import antalya, halgov, openmeteo, tcmb
+from citrus.data.sources import antalya, ecb, halgov, openmeteo, tcmb, usda_psd
 from citrus.data.store import RawStore, sha256
-from citrus.db.models import CpiMonthly, DataFile, DataIssue, MarketPrice, WeatherDaily
+from citrus.db.models import (
+    CpiMonthly,
+    DataFile,
+    DataIssue,
+    FxDaily,
+    MarketPrice,
+    SupplyAnnual,
+    WeatherDaily,
+    WeatherHourly,
+)
 
 Log = Callable[[str], None]
 
@@ -253,6 +262,48 @@ def ingest_weather(s: Session, store: RawStore, log: Log = print) -> IngestResul
     return _ingest_files(s, openmeteo.SOURCE, store.files(openmeteo.SOURCE, "*.json"), _weather_file, log)
 
 
+def _hourly_file(s: Session, name: str, data: bytes, issues: _Issues) -> int:
+    location, year = name.removesuffix(".json").rsplit("-", 1)
+    parsed = openmeteo.parse_hourly(data)
+    s.execute(
+        delete(WeatherHourly).where(
+            WeatherHourly.location == location,
+            WeatherHourly.ts >= datetime(int(year), 1, 1),
+            WeatherHourly.ts < datetime(int(year) + 1, 1, 1),
+        )
+    )
+    rows: list[dict[str, Any]] = []
+    for r in parsed:
+        if r.ts.year != int(year):
+            issues.add("outside_file_year", "warning", r.ts.date(), location=location, ts=r.ts.isoformat())
+            continue
+        if r.precipitation is not None and r.precipitation < 0:
+            issues.add("negative_precipitation", "warning", r.ts.date(), location=location)
+            continue
+        if r.temperature is not None and not (-40 <= r.temperature <= 55):
+            issues.add("implausible_temperature", "warning", r.ts.date(), location=location, t=r.temperature)
+            continue
+        if r.temperature is None:
+            continue  # the archive's not-yet-available tail
+        rows.append(
+            {
+                "location": location,
+                "ts": r.ts,
+                "temperature": r.temperature,
+                "precipitation": r.precipitation,
+                "source": openmeteo.HOURLY_SOURCE,
+            }
+        )
+    for i in range(0, len(rows), 5_000):
+        s.execute(insert(WeatherHourly), rows[i : i + 5_000])
+    return len(rows)
+
+
+def ingest_weather_hourly(s: Session, store: RawStore, log: Log = print) -> IngestResult:
+    files = store.files(openmeteo.HOURLY_SOURCE, "*.json")
+    return _ingest_files(s, openmeteo.HOURLY_SOURCE, files, _hourly_file, log)
+
+
 # ---------------------------------------------------------------------------- CPI
 
 
@@ -273,11 +324,70 @@ def ingest_cpi(s: Session, store: RawStore, log: Log = print) -> IngestResult:
     return _ingest_files(s, tcmb.SOURCE, store.files(tcmb.SOURCE, "*.html"), _cpi_file, log)
 
 
+# ---------------------------------------------------------------------------- FX and supply (M6.1)
+
+
+def _fx_file(s: Session, name: str, data: bytes, issues: _Issues) -> int:
+    parsed = ecb.parse_zip(data)
+    s.execute(delete(FxDaily))
+    rows: list[dict[str, Any]] = []
+    for r in parsed:
+        if (r.eur_usd is not None and r.eur_usd <= 0) or (r.eur_try is not None and r.eur_try <= 0):
+            issues.add("non_positive_rate", "warning", r.day, eur_usd=r.eur_usd, eur_try=r.eur_try)
+            continue
+        rows.append(
+            {
+                "day": r.day,
+                "eur_usd": r.eur_usd,
+                "eur_try": r.eur_try,
+                "usd_try": r.usd_try,
+                "source": ecb.SOURCE,
+            }
+        )
+    for i in range(0, len(rows), 5_000):
+        s.execute(insert(FxDaily), rows[i : i + 5_000])
+    return len(rows)
+
+
+def ingest_fx(s: Session, store: RawStore, log: Log = print) -> IngestResult:
+    return _ingest_files(s, ecb.SOURCE, store.files(ecb.SOURCE, "*.zip"), _fx_file, log)
+
+
+def _supply_file(s: Session, name: str, data: bytes, issues: _Issues) -> int:
+    parsed = usda_psd.parse_zip(data)
+    s.execute(delete(SupplyAnnual).where(SupplyAnnual.source == usda_psd.SOURCE))
+    rows: list[dict[str, Any]] = []
+    for r in parsed:
+        if r.value_kt < 0:
+            issues.add("negative_value", "warning", None, commodity=r.commodity, year=r.market_year)
+            continue
+        rows.append(
+            {
+                "source": usda_psd.SOURCE,
+                "commodity": r.commodity,
+                "market_year": r.market_year,
+                "attribute": r.attribute,
+                "value_kt": r.value_kt,
+                "revised": r.revised,
+            }
+        )
+    if rows:
+        s.execute(insert(SupplyAnnual), rows)
+    return len(rows)
+
+
+def ingest_supply(s: Session, store: RawStore, log: Log = print) -> IngestResult:
+    return _ingest_files(s, usda_psd.SOURCE, store.files(usda_psd.SOURCE, "*.zip"), _supply_file, log)
+
+
 INGESTERS: dict[str, Callable[[Session, RawStore, Log], IngestResult]] = {
     halgov.SOURCE: ingest_halgov,
     antalya.SOURCE: ingest_antalya,
     openmeteo.SOURCE: ingest_weather,
+    openmeteo.HOURLY_SOURCE: ingest_weather_hourly,
     tcmb.SOURCE: ingest_cpi,
+    ecb.SOURCE: ingest_fx,
+    usda_psd.SOURCE: ingest_supply,
 }
 
 

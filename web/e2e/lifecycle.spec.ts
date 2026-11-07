@@ -72,6 +72,9 @@ test("admin opens the season and takes the snapshot", async () => {
 
 test("Ayşe, the season beneficiary, picks day 100", async () => {
   await openAs("ayse", "/seasons/1");
+  // M6.2: the M1 scenario has no harvest risk, and the card says so.
+  await expect(page.getByText("Doğrulanmamış kural modeli")).toBeVisible();
+  await expect(page.getByText(/Bu senaryoda hasat riski kapalı/)).toBeVisible();
   await page.getByTitle("Gün 100").click();
   await page.getByRole("button", { name: "Hasat gününü kaydet" }).click();
   await expectDone();
@@ -213,6 +216,10 @@ test("analytics: money and stock reports are consistent", async () => {
   await page.goto("/analytics");
   await expect(page.getByText(/^Tutarlı:/)).toHaveCount(3);
   await expect(page.getByText(/^Tutarsız:/)).toHaveCount(0);
+  // No forecast models in this stack: the card says so instead of showing numbers (M6.1).
+  await expect(page.getByRole("heading", { name: "Fiyat tahmini modelleri" })).toBeVisible();
+  await expect(page.getByText("Henüz değerlendirme yok:")).toBeVisible();
+  await expect(page.getByText(/Sentetik havada takvim yok/)).toBeVisible();
   const stock = await api<{ total: Record<string, number> }>("/analytics/stock");
   expect(stock.total).toMatchObject({
     approved: 73_470,

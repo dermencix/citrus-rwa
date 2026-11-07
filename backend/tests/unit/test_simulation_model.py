@@ -11,6 +11,7 @@ from citrus.simulation.model import (
     expected_revenue,
     expected_tree_grams,
     grade_for,
+    grade_from_probs,
     grade_probabilities,
     hal_daily_limit_grams,
     hal_quote,
@@ -156,6 +157,14 @@ def test_grade_a_most_common_in_normal_weather() -> None:
     assert grade_probabilities(1.2)[0] > grade_probabilities(1.0)[0] > grade_probabilities(0.7)[0]
 
 
+def test_grade_from_probs_matches_grade_for() -> None:
+    for w in (0.7, 1.0, 1.2):
+        a = [grade_for(make_rng(9, i), w) for i in range(200)]
+        b = [grade_from_probs(make_rng(9, i), grade_probabilities(w)) for i in range(200)]
+        assert a == b
+    assert grade_from_probs(make_rng(1), (0.0, 0.0, 1.0)) == 3
+
+
 def test_alternate_bearing_flips_between_years(trees: list[TreeSpec]) -> None:
     mandarins = [t for t in trees if t.crop_id == MANDARIN]
     for t in mandarins:
@@ -197,6 +206,21 @@ def test_best_harvest_day_maximizes_expected_revenue(scenario: ScenarioV2) -> No
     assert expected_revenue(best, 80_000, scenario, crop, cost_wei=10**18) == revenue - 10**18
     with pytest.raises(ValueError):
         best_harvest_day([], 1, scenario, crop)
+
+
+def test_harvest_risk_moves_the_best_day(scenario: ScenarioV2) -> None:
+    crop = scenario.crop(WASHINGTON)
+    days = range(61, 242)
+    normal = grade_probabilities(1.0)
+    # Late days lose half the fruit: the early window edge wins.
+    risk = {d: (1_000_000 if d < 150 else 500_000, normal) for d in days}
+    assert best_harvest_day(days, 80_000, scenario, crop, risk) == 61
+    assert expected_revenue(61, 80_000, scenario, crop, normal, survival_ppm=500_000) == pytest.approx(
+        expected_revenue(61, 80_000, scenario, crop) / 2, rel=1e-6
+    )
+    # A frost-free late edge with all-A fruit beats an early edge with all-C fruit.
+    graded = {d: (1_000_000, (0.0, 0.0, 1.0) if d < 150 else (1.0, 0.0, 0.0)) for d in days}
+    assert best_harvest_day(days, 80_000, scenario, crop, graded) == 241
 
 
 def test_hal_daily_limit(scenario: ScenarioV2, trees: list[TreeSpec]) -> None:

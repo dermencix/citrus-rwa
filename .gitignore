@@ -31,3 +31,5 @@ web/playwright-report/
 # Real data cache and built datasets (ADR-0003: never committed)
 data/raw/
 data/datasets/
+data/ml/
+data/risk/

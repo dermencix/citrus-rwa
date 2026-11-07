@@ -1,9 +1,18 @@
 import { useState } from "react";
 
-import { DayBars, LineChart, StackedBars } from "../components/charts";
-import { Card, Kg, QueryView, Sim, Stat, TableScroll } from "../components/ui";
+import { type Band, DayBars, LineChart, StackedBars, seriesColor } from "../components/charts";
+import { Badge, Card, Kg, QueryView, Sim, Stat, TableScroll } from "../components/ui";
 import type { S } from "../lib/api";
-import { useDataSources, useHalProducts, useMoneySupply, usePrices, useStock } from "../lib/queries";
+import {
+  useDataSources,
+  useForecast,
+  useHalProducts,
+  useMlEvaluation,
+  useMoneySupply,
+  usePrices,
+  useRiskCalendar,
+  useStock,
+} from "../lib/queries";
 import { useSimCalendar } from "../lib/time";
 import { formatKg, formatMilliSim, weiToMilliSim } from "../lib/units";
 import { useCropName } from "./Seasons";
@@ -164,6 +173,8 @@ function PriceSection({ prices }: { prices: S["PricesOut"] }) {
   const halDays = prices.hal_daily
     .filter((d) => d.crop_id === selected)
     .map((d) => ({ x: d.day, y: d.grams }));
+  const forecast = useForecast(selected);
+  const band = forecast.data ? forecastBand(forecast.data) : undefined;
 
   return (
     <Card
@@ -188,8 +199,9 @@ function PriceSection({ prices }: { prices: S["PricesOut"] }) {
         <div className="grid gap-6 lg:grid-cols-2">
           <div>
             <div className="label">Referans fiyat (SIM/kg)</div>
-            <LineChart series={series} formatY={(v) => formatMilliSim(v)} formatX={shortDay} />
+            <LineChart series={series} band={band} formatY={(v) => formatMilliSim(v)} formatX={shortDay} />
             <PriceSourceNote days={sourceDays} />
+            {forecast.data && <ForecastNote forecast={forecast.data} />}
           </div>
           <div>
             <div className="label">Hal'in günlük alımı (kg)</div>
@@ -272,14 +284,227 @@ function PriceSourceNote({ days }: { days: Map<string, number> }) {
   );
 }
 
+// wei per gram -> milli-SIM per kg (integer), as for the observed series
+const milliSimPerKg = (weiPerGram: string) => weiToMilliSim(BigInt(weiPerGram) * 1000n);
+
+/** The grade-B forecast fan: from the origin week's price to the 1/4/8-week 80% intervals. */
+function forecastBand(f: S["ForecastOut"]): Band | undefined {
+  if (!f.available || f.origin_day == null || f.origin_price_per_gram == null) return undefined;
+  const origin = milliSimPerKg(f.origin_price_per_gram);
+  return {
+    label: "B kalite tahmini (%80 aralık)",
+    color: seriesColor(1),
+    points: [
+      { x: f.origin_day, lo: origin, mid: origin, hi: origin },
+      ...(f.points ?? []).map((p) => ({
+        x: p.target_day,
+        lo: milliSimPerKg(p.q10),
+        mid: milliSimPerKg(p.q50),
+        hi: milliSimPerKg(p.q90),
+      })),
+    ],
+  };
+}
+
+const FAMILY_LABEL: Record<string, string> = {
+  naive_last: "Naif: geçen hafta",
+  naive_seasonal: "Naif: mevsimsel değişim",
+  naive_last_year: "Naif: geçen yılın aynı haftası",
+  ridge: "Ridge regresyon",
+  catboost: "CatBoost",
+  catboost_raw: "CatBoost (ham aralık)",
+  ridge_resid: "Ridge (mevsimsel naif üstüne)",
+  catboost_resid: "CatBoost (mevsimsel naif üstüne)",
+  catboost_resid_raw: "CatBoost artık (ham aralık)",
+  combo: "Kombinasyon (naif + Ridge + CatBoost)",
+};
+
+const FORECAST_REASON: Record<string, string> = {
+  no_evaluation: "Henüz tahmin modeli yok: citrus ml run.",
+  synthetic_prices:
+    "Simülasyon sentetik fiyatla çalışıyor; tahmin yalnızca gerçek veriyle (replay/bootstrap) gösterilir.",
+  no_price: "Bu gün için fiyat yok.",
+  off_season: "Mevsim dışı: son iki haftada bu ürünün mevsim içi fiyatı yok.",
+  no_forecast: "Bu hafta için tahmin yok.",
+};
+
+function ForecastNote({ forecast }: { forecast: S["ForecastOut"] }) {
+  if (!forecast.available) {
+    return (
+      <p className="mt-1 text-xs text-stone-500">
+        Tahmin: {FORECAST_REASON[forecast.reason ?? ""] ?? "gösterilemiyor."}
+      </p>
+    );
+  }
+  const points = forecast.points ?? [];
+  const first = points[0];
+  const families = [...new Set(points.map((p) => FAMILY_LABEL[p.family] ?? p.family))];
+  return (
+    <p className="mt-1 text-xs text-stone-500">
+      Tahmin ({points.map((p) => p.horizon).join("/")} hafta): {families.join(", ")};{" "}
+      {first ? `${first.cutoff} tarihine kadarki veriyle eğitildi, ` : ""}
+      {forecast.origin_week} haftasına kadar bilinen fiyattan. Kesikli çizgi medyan, alan %80 aralık. Karar
+      desteğidir, garanti değildir.
+    </p>
+  );
+}
+
+const pct = (v: number) => `%${(100 * v).toFixed(0)}`;
+const signed = (v: number | null | undefined) =>
+  v == null ? "—" : `${v >= 0 ? "+" : ""}${(100 * v).toFixed(0)}%`;
+
+/** Selected model per horizon with its test-period scores against the naive "last week" forecast. */
+function ForecastModels({ ev }: { ev: S["MlEvaluationOut"] | null }) {
+  if (!ev) {
+    return (
+      <Card title="Fiyat tahmini modelleri">
+        <p className="text-sm text-stone-500">
+          Henüz değerlendirme yok: <code className="font-mono">citrus ml run</code>.
+        </p>
+      </Card>
+    );
+  }
+  const pick = (family: string, horizon: number, period: string) =>
+    ev.metrics.find(
+      (m) => m.family === family && m.horizon === horizon && m.period === period && m.crop === "ALL",
+    );
+  const horizons = Object.keys(ev.selected)
+    .map(Number)
+    .sort((a, b) => a - b);
+  const test = ev.periods.test ?? [];
+  return (
+    <Card title="Fiyat tahmini modelleri">
+      <TableScroll>
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Ufuk</th>
+              <th>Seçilen model</th>
+              <th className="text-right">MAE (TL/kg)</th>
+              <th className="text-right">MAPE</th>
+              <th className="text-right">Naife göre</th>
+              <th className="text-right">%80 kapsama</th>
+              <th className="text-right">En iyi test MAE</th>
+            </tr>
+          </thead>
+          <tbody>
+            {horizons.map((h) => {
+              const family = ev.selected[String(h)] ?? "";
+              const m = pick(family, h, "test");
+              const best = ev.metrics
+                .filter(
+                  (x) =>
+                    x.horizon === h && x.period === "test" && x.crop === "ALL" && !x.family.endsWith("_raw"),
+                )
+                .sort((a, b) => a.mae - b.mae)[0];
+              return (
+                <tr key={h}>
+                  <td>{h} hafta</td>
+                  <td>{FAMILY_LABEL[family] ?? family}</td>
+                  <td className="text-right">{m ? m.mae.toFixed(2) : "—"}</td>
+                  <td className="text-right">{m ? `%${m.mape.toFixed(1)}` : "—"}</td>
+                  <td className="text-right">{signed(m?.skill)}</td>
+                  <td className="text-right">{m ? pct(m.coverage80) : "—"}</td>
+                  <td className="text-right">
+                    {best ? `${FAMILY_LABEL[best.family] ?? best.family} · ${best.mae.toFixed(2)}` : "—"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </TableScroll>
+      <p className="mt-2 text-xs text-stone-500">
+        Model, doğrulama döneminin ({(ev.periods.validation ?? []).join("–")}) hatasına göre seçilir (tek bir
+        model kombinasyonu %2'den fazla geçmiyorsa kombinasyon); tablo test dönemini ({test.join("–")})
+        gösterir. "Naife göre": "geçen haftanın fiyatı" tahminine göre hata azalması. Reel Hal fiyatı, Ekim
+        2026 TL'si. Değerlendirme #{ev.id}, veri {ev.data_hash.slice(0, 10)}….
+      </p>
+    </Card>
+  );
+}
+
 const DATA_SOURCE_LABEL: Record<string, string> = {
   halgov: "Hal fiyatları (hal.gov.tr)",
   antalya: "Antalya Toptancı Hali",
   tcmb: "TÜFE (TCMB)",
+  ecb: "Döviz kuru (ECB)",
+  usda_psd: "Rekolte ve ihracat (USDA PSD)",
 };
+
+const MONTHS = ["Eyl", "Eki", "Kas", "Ara", "Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu"];
+const RISK_ROWS: { key: "p_frost" | "p_hard_frost" | "rain_day_share" | "p_heat"; label: string }[] = [
+  { key: "p_frost", label: "Don gecesi (≤ 0 °C) olan hafta" },
+  { key: "p_hard_frost", label: "Sert don (≤ −2 °C) olan hafta" },
+  { key: "rain_day_share", label: "Yağışlı gün (≥ 2 mm)" },
+  { key: "p_heat", label: "Sıcak gün (≥ 35 °C) olan hafta" },
+];
+
+/** M6.2: monthly means of the weekly climatology, years before the one being played (ADR-0005). */
+function RiskCalendar({ cal }: { cal: S["RiskCalendarOut"] }) {
+  if (!cal.available) {
+    return (
+      <Card title="Hava riski takvimi">
+        <p className="text-sm text-stone-500">
+          Sentetik havada takvim yok; gerçek hava oynatan bir senaryoda (kumluca-100) görünür.
+        </p>
+      </Card>
+    );
+  }
+  const weeks = cal.weeks ?? [];
+  const byMonth = MONTHS.map((_, m) => weeks.filter((w) => (new Date(w.start).getUTCMonth() + 4) % 12 === m));
+  const mean = (ws: typeof weeks, key: (typeof RISK_ROWS)[number]["key"]) =>
+    ws.length ? ws.reduce((a, w) => a + w[key], 0) / ws.length : 0;
+  return (
+    <Card title={`Hava riski takvimi · ${cal.location}`} actions={<Badge tone="amber">Klimatoloji</Badge>}>
+      <TableScroll>
+        <table className="table text-xs">
+          <thead>
+            <tr>
+              <th />
+              {MONTHS.map((m) => (
+                <th key={m} className="text-center">
+                  {m}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {RISK_ROWS.map((row) => (
+              <tr key={row.key}>
+                <td className="whitespace-nowrap">{row.label}</td>
+                {byMonth.map((ws, m) => {
+                  const v = mean(ws, row.key);
+                  return (
+                    <td
+                      key={m}
+                      className="text-center tabular-nums"
+                      style={{ backgroundColor: `rgba(217, 119, 6, ${Math.min(0.6, v)})` }}
+                    >
+                      {v >= 0.005 ? `%${Math.round(100 * v)}` : "·"}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TableScroll>
+      <p className="mt-2 text-xs text-stone-500">
+        {cal.reference_from}/{((cal.reference_from ?? 0) + 1) % 100}–{cal.reference_to}/
+        {((cal.reference_to ?? 0) + 1) % 100} sezonlarının ortalaması (oynanan {cal.played_year}/
+        {((cal.played_year ?? 0) + 1) % 100} sezonu dahil değil). Kaynak: Open-Meteo ERA5 ızgarası; vadi
+        tabanındaki don bundan sert olabilir. Hasat gününe etkisi sezon sayfasındaki doğrulanmamış kural
+        modelinde.
+      </p>
+    </Card>
+  );
+}
 
 function sourceLabel(source: string): string {
   if (source.startsWith("openmeteo:")) return `Hava · ${source.slice("openmeteo:".length)}`;
+  if (source.startsWith("openmeteo_hourly:"))
+    return `Saatlik hava · ${source.slice("openmeteo_hourly:".length)}`;
   return DATA_SOURCE_LABEL[source] ?? source;
 }
 
@@ -356,6 +581,8 @@ export function Analytics() {
   const prices = usePrices();
   const hal = useHalProducts();
   const data = useDataSources();
+  const ml = useMlEvaluation();
+  const riskCalendar = useRiskCalendar();
   const allChecks = [...(money.data?.checks ?? []), ...(stock.data?.checks ?? [])];
   return (
     <>
@@ -379,6 +606,8 @@ export function Analytics() {
       <QueryView query={stock}>{(s) => <StockSection stock={s} />}</QueryView>
       <QueryView query={money}>{(m) => <MoneySection money={m} />}</QueryView>
       <QueryView query={prices}>{(p) => <PriceSection prices={p} />}</QueryView>
+      <QueryView query={ml}>{(e) => <ForecastModels ev={e} />}</QueryView>
+      <QueryView query={riskCalendar}>{(c) => <RiskCalendar cal={c} />}</QueryView>
       <QueryView query={hal}>{(h) => <HalSection products={h} />}</QueryView>
       <QueryView query={data}>{(d) => <DataSection data={d} />}</QueryView>
     </>

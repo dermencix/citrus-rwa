@@ -1,7 +1,20 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from citrus.api.routers import accounts, analytics, auth, data, lots, market, metadata, seasons, system, trees
+from citrus.api.routers import (
+    accounts,
+    analytics,
+    auth,
+    data,
+    lots,
+    market,
+    metadata,
+    ml,
+    risk,
+    seasons,
+    system,
+    trees,
+)
 from citrus.config import get_settings
 
 
@@ -20,7 +33,7 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type"],
     )
-    for module in (system, auth, trees, seasons, lots, market, accounts, analytics, data, metadata):
+    for module in (system, auth, trees, seasons, lots, market, accounts, analytics, data, ml, risk, metadata):
         app.include_router(module.router)
     return app
 

@@ -63,6 +63,19 @@ class WeatherDaily(Base):
     source: Mapped[str] = mapped_column(String(20))
 
 
+class WeatherHourly(Base):
+    """Hourly reanalysis weather (M6.2, ADR-0005): the on-tree frost rule needs hours below a
+    threshold, not just the daily minimum. `ts` is UTC."""
+
+    __tablename__ = "weather_hourly"
+
+    location: Mapped[str] = mapped_column(String(30), primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=False), primary_key=True)
+    temperature: Mapped[Decimal | None] = mapped_column(Measure)
+    precipitation: Mapped[Decimal | None] = mapped_column(Measure)
+    source: Mapped[str] = mapped_column(String(20))
+
+
 class CpiMonthly(Base):
     """Consumer price index (TÜİK TÜFE) used to turn nominal TL into base-month TL."""
 
@@ -71,6 +84,32 @@ class CpiMonthly(Base):
     month: Mapped[date] = mapped_column(primary_key=True)  # first day of the month
     index: Mapped[Decimal] = mapped_column(Numeric(14, 4))
     source: Mapped[str] = mapped_column(String(60))
+
+
+class FxDaily(Base):
+    """ECB reference rates (M6.1): euro against the US dollar and the Turkish lira, per business day."""
+
+    __tablename__ = "fx_daily"
+
+    day: Mapped[date] = mapped_column(primary_key=True)
+    eur_usd: Mapped[Decimal | None] = mapped_column(Numeric(14, 6))
+    eur_try: Mapped[Decimal | None] = mapped_column(Numeric(14, 6))
+    usd_try: Mapped[Decimal | None] = mapped_column(Numeric(14, 6))
+    source: Mapped[str] = mapped_column(String(20))
+
+
+class SupplyAnnual(Base):
+    """Annual supply balance per commodity and marketing year (M6.1): USDA PSD, Turkey's citrus.
+    Latest revision only; `revised` is when the row last changed (ADR-0004)."""
+
+    __tablename__ = "supply_annual"
+
+    source: Mapped[str] = mapped_column(String(20), primary_key=True)
+    commodity: Mapped[str] = mapped_column(String(30), primary_key=True)
+    market_year: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    attribute: Mapped[str] = mapped_column(String(20), primary_key=True)
+    value_kt: Mapped[Decimal] = mapped_column(Numeric(14, 3))
+    revised: Mapped[date | None]
 
 
 class DataIssue(Base):

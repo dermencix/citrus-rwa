@@ -141,19 +141,29 @@ function niceTicks(max: number, count = 4): number[] {
   return Array.from({ length: Math.floor(max / nice) + 1 }, (_, i) => i * nice);
 }
 
-/** Line chart over days with a crosshair tooltip. One shared y-axis (never dual). */
+export type Band = {
+  label: string;
+  color: string;
+  points: { x: number; lo: number; mid: number; hi: number }[];
+};
+
+/** Line chart over days with a crosshair tooltip. One shared y-axis (never dual). An optional band
+ * draws a forecast interval (filled) and its median (dashed) after the observed series. */
 export function LineChart({
   series,
+  band,
   formatY,
   formatX,
 }: {
   series: { label: string; points: { x: number; y: number }[] }[];
+  band?: Band;
   formatY: (v: number) => string;
   formatX: (v: number) => string;
 }) {
   const [hoverX, setHoverX] = useState<number>();
-  const xs = series.flatMap((s) => s.points.map((p) => p.x));
-  const ys = series.flatMap((s) => s.points.map((p) => p.y));
+  const bandPoints = band?.points ?? [];
+  const xs = [...series.flatMap((s) => s.points.map((p) => p.x)), ...bandPoints.map((p) => p.x)];
+  const ys = [...series.flatMap((s) => s.points.map((p) => p.y)), ...bandPoints.map((p) => p.hi)];
   if (xs.length === 0) return <p className="py-6 text-center text-sm text-stone-500">Veri yok.</p>;
   const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
   const ticks = niceTicks(Math.max(...ys) * 1.05);
@@ -162,12 +172,19 @@ export function LineChart({
   const sy = (y: number) => H - PAD.bottom - (y / yMax) * (H - PAD.top - PAD.bottom);
   const nearest = (s: (typeof series)[number], x: number) =>
     s.points.reduce((best, p) => (Math.abs(p.x - x) < Math.abs(best.x - x) ? p : best), s.points[0]!);
+  const bandAt = (x: number) =>
+    bandPoints.length > 0 && x >= bandPoints[0]!.x && x <= bandPoints[bandPoints.length - 1]!.x
+      ? bandPoints.reduce((best, p) => (Math.abs(p.x - x) < Math.abs(best.x - x) ? p : best))
+      : undefined;
+  const legend = [
+    ...series.map((s, i) => ({ label: s.label, color: seriesColor(i) })),
+    ...(band ? [{ label: band.label, color: band.color }] : []),
+  ];
+  const hoveredBand = hoverX === undefined ? undefined : bandAt(hoverX);
 
   return (
     <div className="relative space-y-2">
-      {series.length > 1 && (
-        <Legend items={series.map((s, i) => ({ label: s.label, color: seriesColor(i) }))} />
-      )}
+      {legend.length > 1 && <Legend items={legend} />}
       <svg
         viewBox={`0 0 ${W} ${H}`}
         className="w-full"
@@ -207,6 +224,26 @@ export function LineChart({
             {formatX(x)}
           </text>
         ))}
+        {band && bandPoints.length > 1 && (
+          <g>
+            <polygon
+              points={[
+                ...bandPoints.map((p) => `${sx(p.x)},${sy(p.hi)}`),
+                ...[...bandPoints].reverse().map((p) => `${sx(p.x)},${sy(p.lo)}`),
+              ].join(" ")}
+              fill={band.color}
+              fillOpacity={0.18}
+              stroke="none"
+            />
+            <polyline
+              points={bandPoints.map((p) => `${sx(p.x)},${sy(p.mid)}`).join(" ")}
+              fill="none"
+              stroke={band.color}
+              strokeWidth={2}
+              strokeDasharray="5 4"
+            />
+          </g>
+        )}
         {series.map((s, i) => (
           <polyline
             key={s.label}
@@ -252,6 +289,12 @@ export function LineChart({
               {s.label}: {formatY(nearest(s, hoverX).y)}
             </div>
           ))}
+          {band && hoveredBand && (
+            <div className="flex items-center gap-1.5">
+              <span className="size-2 rounded-sm" style={{ background: band.color }} />
+              {band.label}: {formatY(hoveredBand.mid)} ({formatY(hoveredBand.lo)}–{formatY(hoveredBand.hi)})
+            </div>
+          )}
         </div>
       )}
     </div>

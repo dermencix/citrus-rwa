@@ -9,7 +9,7 @@ from citrus.api import schemas
 from citrus.api.deps import Db, today
 from citrus.api.views import wei
 from citrus.data.check import coverage
-from citrus.data.sources import openmeteo
+from citrus.data.sources import ecb, openmeteo, usda_psd
 from citrus.db.models import DataIssue, FeedEvidence, OracleConfig, PriceFeedLatest, PriceFeedReport
 
 router = APIRouter(tags=["data"])
@@ -19,6 +19,8 @@ ATTRIBUTIONS = [
     "Antalya Toptancı Hali: Antalya Büyükşehir Belediyesi günlük fiyat bülteni",
     f"Hava: {openmeteo.ATTRIBUTION}",
     "TÜFE: TÜİK, TCMB üzerinden (aylık % değişimlerden zincirlenmiş endeks)",
+    ecb.ATTRIBUTION,
+    usda_psd.ATTRIBUTION,
 ]
 
 

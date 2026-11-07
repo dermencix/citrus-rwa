@@ -4,7 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, SmallInteger, String, Text, func
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, Numeric, SmallInteger, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -36,6 +36,28 @@ class Actor(Base):
     anvil_index: Mapped[int] = mapped_column(SmallInteger)
 
 
+class HarvestRiskDay(Base):
+    """M6.2 (ADR-0005): the expected harvest risk of one window day of a crop season, from the
+    climatology of the years before the one being played. Written only by `citrus simulate`; the
+    realized weather is never stored here, so the API cannot show the future."""
+
+    __tablename__ = "harvest_risk_days"
+
+    crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    marketing_year: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    day: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    profile: Mapped[str] = mapped_column(String(20))
+    survival: Mapped[Decimal] = mapped_column(Numeric(8, 6))  # expected share of the fruit left
+    p_a: Mapped[Decimal] = mapped_column(Numeric(8, 6))
+    p_b: Mapped[Decimal] = mapped_column(Numeric(8, 6))
+    p_c: Mapped[Decimal] = mapped_column(Numeric(8, 6))
+    p_rain: Mapped[Decimal] = mapped_column(Numeric(8, 6))  # P(no harvest: rain day)
+    p_frost: Mapped[Decimal] = mapped_column(Numeric(8, 6))  # P(damaging frost night)
+    p_crack: Mapped[Decimal] = mapped_column(Numeric(8, 6))
+    reference_from: Mapped[int] = mapped_column(SmallInteger)  # first marketing year averaged
+    reference_to: Mapped[int] = mapped_column(SmallInteger)  # last one (before the played year)
+
+
 class PriceObservation(Base):
     """Reference price series per scenario day: simulated (`sim:*`), real (`halgov`) or gap-filled
     (`model-fill`)."""
@@ -49,6 +71,9 @@ class PriceObservation(Base):
     source: Mapped[str] = mapped_column(String(40))
     # Content hash of the market rows behind a real price (the feed report's sourceHash), if any.
     source_ref: Mapped[str | None] = mapped_column(String(66))
+    # The real date whose price this day replays (`replay` / `bootstrap`); NULL for model prices. The
+    # price forecast shown on this day may only use data known by then (ADR-0004).
+    real_date: Mapped[date | None]
 
 
 class Crop(Base):

@@ -29,6 +29,15 @@ def raw() -> dict:
     return yaml.safe_load(SCENARIO.read_text(encoding="utf-8"))
 
 
+SMALL = Path(__file__).resolve().parents[1] / "fixtures" / "scenario-small.yaml"
+# Pinned before M6.2: a scenario without `harvest_risk` keeps its hash.
+PINNED_SMALL_HASH = "f46e0e78d517bea36abd135b3c9656963c385baf67319c11e462ad9a60e26906"
+
+
+def test_scenarios_without_new_keys_keep_their_hash() -> None:
+    assert scenario_hash(load_scenario_v2(SMALL)) == PINNED_SMALL_HASH
+
+
 def test_loads_basic_fields(scenario: ScenarioV2) -> None:
     assert scenario.seed == 42
     assert scenario.start_date.isoformat() == "2026-09-01"
@@ -124,6 +133,31 @@ def test_rejects_invalid(path: tuple, value: object) -> None:
     node[path[-1]] = value
     with pytest.raises(ValidationError):
         ScenarioV2.model_validate(data)
+
+
+def test_harvest_risk_needs_dated_weather_and_known_profiles() -> None:
+    data = raw()
+    assert ScenarioV2.model_validate(data).harvest_risk is not None
+    for change, match in (
+        ({"weather": {"mode": "replay", "years": [2024]}}, "weather.mode=dates"),
+        ({"harvest_risk": {"crops": {"MANDARIN": "banana"}}}, "unknown profile"),
+        ({"harvest_risk": {"crops": {"KIWI": "satsuma"}}}, "unknown crop"),
+        (
+            {"harvest_risk": {"crops": {"MANDARIN": "satsuma"}, "overrides": {"MANDARIN": {"x": 1}}}},
+            "unknown",
+        ),
+        ({"prices": {"mode": "model"}, "harvest_risk": None}, "needs real prices"),
+    ):
+        with pytest.raises(ValidationError, match=match):
+            ScenarioV2.model_validate({**data, **change})
+
+
+def test_harvest_risk_is_part_of_the_hash(scenario: ScenarioV2) -> None:
+    assert scenario.harvest_risk is not None
+    off = scenario.model_copy(update={"harvest_risk": None})
+    assert scenario_hash(off) != scenario_hash(scenario)
+    params = scenario.harvest_risk.params("MANDARIN")
+    assert params is not None and params.t_crit == -2.2
 
 
 def test_rejects_unknown_season_crop() -> None:

@@ -7,11 +7,20 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import Date, cast, delete, func, insert, select, update
 from sqlalchemy.orm import Session
 
-from citrus.data.sources import antalya, halgov, openmeteo, tcmb
-from citrus.db.models import CpiMonthly, DataFile, DataIssue, MarketPrice, WeatherDaily
+from citrus.data.sources import antalya, ecb, halgov, openmeteo, tcmb, usda_psd
+from citrus.db.models import (
+    CpiMonthly,
+    DataFile,
+    DataIssue,
+    FxDaily,
+    MarketPrice,
+    SupplyAnnual,
+    WeatherDaily,
+    WeatherHourly,
+)
 
 OUTLIER_WINDOW_DAYS = 15  # median over +/- this many days of the same product/variety/kind
 OUTLIER_FACTOR = Decimal(5)  # more than 5x above or below that median
@@ -158,6 +167,25 @@ def coverage(s: Session) -> list[SourceCoverage]:
                 _longest_gap(days), _issue_counts(s, openmeteo.SOURCE),
             )
         )  # fmt: skip
+    for location in sorted(set(s.scalars(select(WeatherHourly.location).distinct()))):
+        hour_days = sorted(
+            s.scalars(
+                select(cast(WeatherHourly.ts, Date)).where(WeatherHourly.location == location).distinct()
+            )
+        )
+        rows = (
+            s.scalar(
+                select(func.count()).select_from(WeatherHourly).where(WeatherHourly.location == location)
+            )
+            or 0
+        )
+        files, failed = _files(s, openmeteo.HOURLY_SOURCE)
+        out.append(
+            SourceCoverage(
+                f"{openmeteo.HOURLY_SOURCE}:{location}", files, failed, rows, hour_days[0], hour_days[-1],
+                len(hour_days), _longest_gap(hour_days), _issue_counts(s, openmeteo.HOURLY_SOURCE),
+            )
+        )  # fmt: skip
     months = sorted(s.scalars(select(CpiMonthly.month)))
     files, failed = _files(s, tcmb.SOURCE)
     out.append(
@@ -166,6 +194,25 @@ def coverage(s: Session) -> list[SourceCoverage]:
             months[-1] if months else None, len(months), 0, _issue_counts(s, tcmb.SOURCE),
         )
     )  # fmt: skip
+    fx_days = sorted(s.scalars(select(FxDaily.day)))
+    if fx_days:
+        files, failed = _files(s, ecb.SOURCE)
+        out.append(
+            SourceCoverage(
+                ecb.SOURCE, files, failed, len(fx_days), fx_days[0], fx_days[-1], len(fx_days),
+                _longest_gap(fx_days), _issue_counts(s, ecb.SOURCE),
+            )
+        )  # fmt: skip
+    years = sorted(set(s.scalars(select(SupplyAnnual.market_year))))
+    if years:
+        files, failed = _files(s, usda_psd.SOURCE)
+        rows = s.scalar(select(func.count()).select_from(SupplyAnnual)) or 0
+        out.append(
+            SourceCoverage(
+                usda_psd.SOURCE, files, failed, rows, date(years[0], 10, 1), date(years[-1], 10, 1),
+                len(years), 0, _issue_counts(s, usda_psd.SOURCE),
+            )
+        )  # fmt: skip
     return out
 
 

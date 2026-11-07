@@ -106,7 +106,9 @@ def test_money_supply_groups_holders_and_balances(client: TestClient, db: Sessio
 
 
 def test_prices_and_hal_daily(client: TestClient, db: Session) -> None:
-    for day, price, source in ((90, 25, "halgov"), (91, 26, "model-fill")):
+    db.add(SimClockState(id=1, today=91))
+    # Day 92 is planned but in the future: not shown (ADR-0004).
+    for day, price, source in ((90, 25, "halgov"), (91, 26, "model-fill"), (92, 27, "halgov")):
         db.add(
             PriceObservation(
                 crop_id=1, grade=1, day=day, price_per_gram_wei=Decimal(price * 10**15), source=source

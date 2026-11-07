@@ -1,6 +1,6 @@
 """Raw cache -> Postgres: idempotent ingest, validation issues and the check report."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -8,10 +8,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from citrus.data.check import run_check
-from citrus.data.ingest import ingest_cpi, ingest_halgov, ingest_weather
+from citrus.data.ingest import ingest_cpi, ingest_halgov, ingest_weather, ingest_weather_hourly
 from citrus.data.store import RawStore
-from citrus.db.models import CpiMonthly, DataFile, DataIssue, MarketPrice, WeatherDaily
-from tests.data_fixtures import halgov_bulletin, openmeteo_json, tcmb_page
+from citrus.db.models import CpiMonthly, DataFile, DataIssue, MarketPrice, WeatherDaily, WeatherHourly
+from tests.data_fixtures import halgov_bulletin, openmeteo_hourly_json, openmeteo_json, tcmb_page
 
 
 def quiet(_: str) -> None:
@@ -85,6 +85,28 @@ def test_weather_and_cpi_ingest(db: Session, tmp_path: Path) -> None:
     store.write("tcmb", "tufe.html", tcmb_page([("02-2020", "12", "1.00"), ("01-2020", "12", "2.00")]))
     assert ingest_cpi(db, store, quiet).rows == 2
     assert db.get(CpiMonthly, date(2020, 2, 1)).index == Decimal("101.0000")  # type: ignore[union-attr]
+
+
+def test_hourly_weather_ingest_replaces_one_year(db: Session, tmp_path: Path) -> None:
+    store = RawStore(tmp_path)
+    temps = [-2.0, 99.0, None, 3.5]
+    store.write(
+        "openmeteo_hourly",
+        "kumluca-2022.json",
+        openmeteo_hourly_json(datetime(2022, 1, 20), temps, [0, 0, 0, -1]),
+    )
+    r = ingest_weather_hourly(db, store, quiet)
+    assert r.rows == 1  # 99 degC and negative rain are rejected, the empty hour is skipped
+    assert issues(db) == {"implausible_temperature": 1, "negative_precipitation": 1}
+    row = db.get(WeatherHourly, ("kumluca", datetime(2022, 1, 20, 0)))
+    assert row is not None and row.temperature == Decimal("-2.00")
+    store.write(
+        "openmeteo_hourly", "kumluca-2022.json", openmeteo_hourly_json(datetime(2022, 1, 20), [1.0, 2.0])
+    )
+    assert ingest_weather_hourly(db, store, quiet).rows == 2
+    assert db.scalar(select(func.count()).select_from(WeatherHourly)) == 2
+    report = run_check(db)
+    assert any(c.source == "openmeteo_hourly:kumluca" for c in report.sources)
 
 
 def test_check_marks_outliers_and_reports_coverage(db: Session, tmp_path: Path) -> None:
