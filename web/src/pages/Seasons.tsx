@@ -2,19 +2,9 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { useConnection } from "wagmi";
 
+import { DecisionPanel } from "../components/DecisionPanel";
 import { TxButton } from "../components/TxButton";
-import { LineChart } from "../components/charts";
-import {
-  Address,
-  Badge,
-  Card,
-  Empty,
-  QueryView,
-  Row,
-  StatusBadge,
-  treeLabel,
-  TableScroll,
-} from "../components/ui";
+import { Address, Card, Empty, QueryView, Row, StatusBadge, treeLabel, TableScroll } from "../components/ui";
 import type { S } from "../lib/api";
 import { useContracts } from "../lib/config";
 import {
@@ -22,6 +12,7 @@ import {
   useReports,
   useSeason,
   useSeasonCapacity,
+  useSeasonPlan,
   useSeasonRisk,
   useSeasonTrees,
   useSeasons,
@@ -134,6 +125,7 @@ function CapacityCalendar({
   onSelect,
   myDays,
   expectedLoss,
+  recommended,
 }: {
   season: S["SeasonOut"];
   capacity: S["CapacityDayOut"][];
@@ -141,6 +133,7 @@ function CapacityCalendar({
   onSelect?: (day: number) => void;
   myDays: Set<number>;
   expectedLoss?: Map<number, number>; // M6.2: expected share of the fruit lost by the day
+  recommended?: Map<number, number>; // M6.4: share of the trees the current recommendation puts on the day
 }) {
   const { shortDay } = useSimCalendar();
   return (
@@ -170,6 +163,11 @@ function CapacityCalendar({
             <div className="text-stone-500">
               {d.planned}/{d.capacity}
             </div>
+            {recommended?.has(d.day) && (
+              <div className="font-medium text-brand-700" title="Önerilen gün (karar desteği)">
+                ★ %{Math.round(100 * (recommended.get(d.day) ?? 0))}
+              </div>
+            )}
             {(expectedLoss?.get(d.day) ?? 0) >= 0.01 && (
               <div className="text-amber-700" title="Beklenen kayıp (kural modeli)">
                 −%{Math.round(100 * (expectedLoss?.get(d.day) ?? 0))}
@@ -186,60 +184,13 @@ function CapacityCalendar({
   );
 }
 
-const GRADE_VALUE = [1, 0.8, 0.55] as const; // Hal grade factors A / B / C (scenario)
-
-/** M6.2: expected harvest risk by window day, from past years' weather (ADR-0005). */
-function HarvestRisk({ risk }: { risk: S["SeasonRiskOut"] }) {
-  const { shortDay, formatDay } = useSimCalendar();
-  const days = risk.days ?? [];
-  if (!risk.enabled || days.length === 0) {
-    return (
-      <Empty>Bu senaryoda hasat riski kapalı: hasat günü ürün miktarını ve kaliteyi değiştirmiyor.</Empty>
-    );
-  }
-  const pct = (v: number) => Math.round(1000 * v) / 10;
-  const kept = days.map((d) => ({ x: d.day, y: pct(d.survival) }));
-  const value = days.map((d) => ({
-    x: d.day,
-    y: pct(d.survival * (d.p_a * GRADE_VALUE[0] + d.p_b * GRADE_VALUE[1] + d.p_c * GRADE_VALUE[2])),
-  }));
-  // Day-level shares over ~35 years are noisy: show a centered 7-day mean.
-  const rain = days.map((d, i) => {
-    const near = days.slice(Math.max(0, i - 3), i + 4);
-    return { x: d.day, y: pct(near.reduce((a, n) => a + n.p_rain, 0) / near.length) };
-  });
-  const worst = days.reduce((a, b) => (b.p_frost > a.p_frost ? b : a), days[0]!);
-  return (
-    <div className="space-y-3">
-      <p className="text-sm text-stone-600">
-        Beklenen değerler {risk.reference_from}/{((risk.reference_from ?? 0) + 1) % 100}–{risk.reference_to}/
-        {((risk.reference_to ?? 0) + 1) % 100} sezonlarının havasıyla hesaplandı (profil: {risk.profile}).
-        Oynanan yılın havası hasat raporunda belli olur. Ağaçta bekleyen meyve dona ve geç olgunlukta
-        dökülmeye kaybedilir; yağışlı günde hasat ertelenir.
-      </p>
-      <LineChart
-        series={[
-          { label: "Beklenen kalan meyve (%)", points: kept },
-          { label: "Kalite ağırlıklı değer (%, A=1 · B=0,8 · C=0,55)", points: value },
-          { label: "Yağış nedeniyle hasat yapılamama olasılığı (%, 7 gün ort.)", points: rain },
-        ]}
-        formatY={(v) => `%${v}`}
-        formatX={shortDay}
-      />
-      {worst.p_frost > 0 && (
-        <p className="text-xs text-stone-500">
-          Don riski en yüksek gün: {formatDay(worst.day)} (geçmiş yılların %{pct(worst.p_frost)}'inde zarar
-          veren don gecesi).
-        </p>
-      )}
-    </div>
-  );
-}
-
 export function SeasonDetail() {
   const seasonId = Number(useParams().id);
   const season = useSeason(seasonId);
   const risk = useSeasonRisk(seasonId);
+  const { address: account } = useConnection();
+  const plan = useSeasonPlan(seasonId, account?.toLowerCase());
+  const [lam, setLam] = useState(0.5);
   const trees = useSeasonTrees(seasonId);
   const capacity = useSeasonCapacity(seasonId);
   const reports = useReports({ season: seasonId });
@@ -306,6 +257,15 @@ export function SeasonDetail() {
                             ? new Map((risk.data.days ?? []).map((d) => [d.day, 1 - d.survival]))
                             : undefined
                         }
+                        recommended={
+                          plan.data?.enabled
+                            ? new Map(
+                                (plan.data.splits ?? [])
+                                  .find((x) => Math.abs(x.lam - lam) < 1e-9)
+                                  ?.days.map((x) => [x.day, x.share]) ?? [],
+                              )
+                            : undefined
+                        }
                       />
                     )}
                   </QueryView>
@@ -359,9 +319,16 @@ export function SeasonDetail() {
               </div>
             </div>
 
-            <Card title="Hasat riski" actions={<Badge tone="amber">Doğrulanmamış kural modeli</Badge>}>
-              <QueryView query={risk}>{(r) => <HarvestRisk risk={r} />}</QueryView>
-            </Card>
+            <DecisionPanel
+              season={s}
+              plan={plan.data}
+              risk={risk.data}
+              capacity={capacity.data}
+              mine={mine}
+              canPlan={canPlan}
+              lam={lam}
+              setLam={setLam}
+            />
 
             <Card title="Ağaçlar ve hak sahipleri">
               <QueryView query={trees}>

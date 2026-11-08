@@ -644,6 +644,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/seasons/{season_id}/plan": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Season Plan */
+    get: operations["season_plan_seasons__season_id__plan_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/metadata/v1/trees/{token}": {
     parameters: {
       query?: never;
@@ -1231,6 +1248,95 @@ export interface components {
       /** Chain Id */
       chain_id: number;
     };
+    /**
+     * PlanDayOut
+     * @description One window day of the harvest recommendation (M6.4, ADR-0007). Values are SIM per kg of
+     *     expected harvest (floats: model outputs, not chain amounts).
+     */
+    PlanDayOut: {
+      /** Day */
+      day: number;
+      /** Mean */
+      mean: number;
+      /** Tail90 */
+      tail90: number;
+      /** Tail95 */
+      tail95: number;
+      /** P Loss */
+      p_loss: number;
+      /** Price B */
+      price_b: number;
+      /** Survival */
+      survival: number;
+      /** Quality */
+      quality: number;
+      /** P Rain */
+      p_rain: number;
+    };
+    /** PlanModelOut */
+    PlanModelOut: {
+      /** Version */
+      version: string;
+      /** Input Hash */
+      input_hash: string;
+      /** Scenarios */
+      scenarios: number;
+      /** Weather From */
+      weather_from: number | null;
+      /** Weather To */
+      weather_to: number | null;
+      /** Price Years */
+      price_years: number[];
+      /** Alpha */
+      alpha: number;
+    };
+    /** PlanShareOut */
+    PlanShareOut: {
+      /** Day */
+      day: number;
+      /** Share */
+      share: number;
+    };
+    /** PlanSplitOut */
+    PlanSplitOut: {
+      /** Lam */
+      lam: number;
+      /** Days */
+      days: components["schemas"]["PlanShareOut"][];
+      /** Mean */
+      mean: number;
+      /** Tail */
+      tail: number;
+    };
+    /**
+     * PlanTrackOut
+     * @description Recommendation vs what happened, once the season is finalized (SIM per expected kg).
+     */
+    PlanTrackOut: {
+      /** Splits */
+      splits: {
+        [key: string]: number;
+      };
+      /** Chosen All */
+      chosen_all: number | null;
+      /** Chosen Mine */
+      chosen_mine: number | null;
+      /** Earliest */
+      earliest: number;
+      /** Best */
+      best: number;
+      /** Best Day */
+      best_day: number;
+      /** Days */
+      days: components["schemas"]["PlanValueOut"][];
+    };
+    /** PlanValueOut */
+    PlanValueOut: {
+      /** Day */
+      day: number;
+      /** Value */
+      value: number;
+    };
     /** PortfolioOut */
     PortfolioOut: {
       /** Address */
@@ -1400,6 +1506,32 @@ export interface components {
       /** Approved */
       approved: number;
       agreement: components["schemas"]["AgreementOut"] | null;
+    };
+    /** SeasonPlanOut */
+    SeasonPlanOut: {
+      /** Season Id */
+      season_id: number;
+      /** Enabled */
+      enabled: boolean;
+      /** Reason */
+      reason?: string | null;
+      /**
+       * Label
+       * @constant
+       */
+      label: "decision_support";
+      /** Source */
+      source?: string | null;
+      /** As Of Day */
+      as_of_day?: number | null;
+      /** As Of Date */
+      as_of_date?: string | null;
+      model?: components["schemas"]["PlanModelOut"] | null;
+      /** Days */
+      days?: components["schemas"]["PlanDayOut"][];
+      /** Splits */
+      splits?: components["schemas"]["PlanSplitOut"][];
+      tracking?: components["schemas"]["PlanTrackOut"] | null;
     };
     /** SeasonRiskOut */
     SeasonRiskOut: {
@@ -2571,6 +2703,39 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["RiskCalendarOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  season_plan_seasons__season_id__plan_get: {
+    parameters: {
+      query?: {
+        account?: string | null;
+      };
+      header?: never;
+      path: {
+        season_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SeasonPlanOut"];
         };
       };
       /** @description Validation Error */

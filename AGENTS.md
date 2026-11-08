@@ -13,11 +13,11 @@ Citrus, eğitim amaçlı bir tarımsal dijital ikiz + blockchain + emtia piyasas
 | Klasör | İçerik | Durum |
 |---|---|---|
 | `contracts/` | Foundry projesi (Solidity) | M1 ✅ · `HalBuyer` M4 ✅ · `CitrusPriceFeed` M5 ✅ |
-| `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ |
+| `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ |
 | `scenarios/` | Senaryo YAML dosyaları: `kumluca-2026` (M1 akışı, tek ağaç), `kumluca-100` (M4 simülasyonu) | — |
 | `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ |
 | `scripts/` | Geliştirme ortamı script'leri | — |
-| `data/` | Gerçek veri önbelleği (`raw/`), üretilen veri setleri (`datasets/`), model kartları ve geriye dönük tahminler (`ml/`), risk raporları (`risk/`); **git'e girmez** (ADR-0003) | — |
+| `data/` | Gerçek veri önbelleği (`raw/`), üretilen veri setleri (`datasets/`), model kartları ve geriye dönük tahminler (`ml/`), risk raporları (`risk/`), hasat planı raporları ve koşu sonuçları (`plan/`); **git'e girmez** (ADR-0003) | — |
 | `docs/` | Tasarım dokümanı, ADR'ler, araştırma notları (`research/`) | — |
 
 ## Her şeyi yerelde çalıştırmak
@@ -39,6 +39,8 @@ cd web && npm run dev            # http://localhost:5173
 ```powershell
 .\scripts\dev-reset.ps1 -Scenario kumluca-100            # boş deploy + citrus simulate (100 ağaç, 7 sezon; birkaç dakika)
 .\scripts\dev-reset.ps1 -Scenario kumluca-100 -Until 120 # simülasyonu 120. günde bırak, arayüzden devam et
+.\scripts\dev-reset.ps1 -Scenario kumluca-100 -Seed 7 -Policy optimizer  # M6.3 hasat politikasıyla
+.\scripts\compare-policies.ps1                          # M6.3: 3 seed x naive/optimizer, sonra citrus plan compare (~1 saat)
 .\scripts\dev-reset.ps1 -Stop                             # arka plandaki Anvil'i durdur
 ```
 
@@ -96,7 +98,7 @@ uv run citrus index [--follow]       # zincir event'lerini al ve projekte et
 uv run citrus verify                 # projeksiyonları zincirle karşılaştır (fark varsa exit 1)
 uv run citrus index-rebuild          # projeksiyonları ham event'lerden yeniden üret
 uv run citrus sync-abis              # forge build sonrası ABI'leri kopyala
-uv run citrus simulate --scenario ../scenarios/kumluca-100.yaml [--seed N] [--until GÜN]  # boş yerel zincirde
+uv run citrus simulate --scenario ../scenarios/kumluca-100.yaml [--seed N] [--until GÜN] [--policy naive|optimizer]  # boş yerel zincirde; bitince data/plan/runs/ sonucu
 uv run citrus report [supply|stock|all]   # para arzı / stok raporu (tutarsızlıkta exit 1)
 uv run citrus openapi                # OpenAPI şemasını yazdır (web `npm run gen` kullanır)
 uv run citrus data fetch {halgov|antalya|weather|weather-hourly|cpi|fx|supply|all} [--from --to]   # ham veri -> data/raw/ (yalnızca eksikler)
@@ -111,6 +113,10 @@ uv run citrus ml ablation           # hangi veri grubu işe yarıyor: grup setle
 uv run citrus risk sensitivity      # hasat riski kuralları: tornado + Sobol (~4 dk) -> data/risk/sensitivity.md
 uv run citrus risk check            # hava sinyalleri ile USDA ulusal rekoltesi (kaba kontrol) -> data/risk/check.md
 uv run citrus risk calendar         # haftalık don / yağış / sıcak olasılığı
+uv run citrus plan season --crop VALENCIA --year 2024   # tek sezon kararı as-of: haftalık E ve kötü %10, E–CVaR sınırı, bölme
+uv run citrus plan backtest        # politikalar gerçek yıllarda (~15 sn) -> data/plan/backtest.md
+uv run citrus plan compare         # data/plan/runs/ eşli koşuları -> data/plan/compare.md
+uv run citrus plan track           # arayüzden kapatılan sezonların "öneri ile gerçekleşen" kaydını doldurur
 uv run citrus api                    # http://127.0.0.1:8000/docs
 uv run pytest                        # unit + api + integration (anvil 8546'da kendi zincirini kurar)
 uv run ruff check && uv run ruff format --check && uv run pyright
@@ -131,6 +137,8 @@ Ayarlar `CITRUS_` önekli ortam değişkenleriyle veya `backend/.env` ile deği�
 - Gerçek veri tabloları (`market_prices`, `weather_daily`, `cpi_monthly`, `fx_daily`, `supply_annual`, `data_issues`, `data_files`) yalnızca `citrus data` komutlarıyla yazılır; API yalnızca okur. Doğrulama kuralına takılan satır silinmez, `data_issues`'a yazılır ve serilere girmez.
 - Fiyat tahmini ([ADR-0004](docs/adr/0004-m6-fiyat-tahmini.md)): `citrus/ml/` saf modüllerdir (`store.py` hariç DB okumaz). Her tahmin **as-of**'tur: değişkenler yalnızca origin haftasına kadarki veriyi, model origin'den önceki bir kesimi, conformal kalibrasyon yalnızca o yıldan önce hedefi bilinen tahminleri kullanır. Yeni bir değişken veya model eklenirse `tests/ml/` sızıntı testleri genişletilir. Model seçimi yalnızca doğrulama dönemine bakar; test ve son kontrol dönemine bakarak ayar yapılmaz.
 - Hasat riski ([ADR-0005](docs/adr/0005-m6-2-hasat-riski.md)): `citrus/risk/` saf modüllerdir (`store.py` hariç DB okumaz). Kural tabanlı ve doğrulanmamıştır; arayüzde bu etiketle gösterilir. Beklenen değerler (klimatoloji) yalnızca oynanan pazarlama yılından önceki yılları kullanır; `harvest_risk_days` yalnızca `citrus simulate` ile yazılır ve gerçekleşen havayı saklamaz. `harvest_risk` olmayan senaryolarda davranış ve hash'ler M5 ile aynı kalır (`test_simulation.py`'deki sabit hash'ler). Yeni parametre eklenirse `params.py`'de aralığı ve araştırma notunda kaynağı yazılır.
+- Hasat planı ([ADR-0006](docs/adr/0006-m6-3-hasat-plani.md)): `citrus/plan/` saf modüllerdir (`store.py` hariç DB okumaz). Senaryolar (hava yılı × fiyat yılı) yalnızca karar tarihinden önce bilinen veriyi kullanır; yeni bir girdi eklenirse `tests/plan/test_scenarios.py`'deki as-of testi genişletilir. Karar zincir dışında verilir ve yine ağaç başına `chooseHarvestDay` ile yazılır. `harvest_policy` ve `hal.budget_per_marketing_year_sim` yokken davranış ve hash'ler değişmez. Politika karşılaştırmaları aynı seed'le eşli koşulur; sonuçlar "simülasyon içinde" diye etiketlenir.
+- Karar destek paneli ([ADR-0007](docs/adr/0007-m6-4-karar-destek-paneli.md)): `harvest_recommendations*` tablolarını yalnızca `citrus simulate` (öneri ve sezon sonunda gerçekleşen), `citrus plan track` (gerçekleşen) ve gizli `citrus plan demo` (E2E gösterim verisi, yalnızca 31337) yazar; API okur. Öneri sezon açılışı itibarıyla hesaplanır, API `not_yet` ile açılıştan önce göstermez; gerçekleşen yalnızca `Finalized` sezonda döner. `web/src/lib/plan.ts`'teki `treesPerDay`, Python `allocate.trees_per_day`'in birebir portudur; biri değişirse ortak test vektörleri ikisinde de güncellenir.
 - `ml_evaluations` ve `price_forecasts` yalnızca `citrus ml run` ile yazılır; API okur. Simülasyonun önceden planladığı gelecek günlerin fiyatları API'de gösterilmez (`/analytics/prices` bugünde kesilir).
 - API okumaları istek başına tek snapshot görür (`REPEATABLE READ`); birden çok SELECT yapan uçlar indexer commit'inin ortasına düşmez.
 - API'de SIM-wei değerleri decimal **string**, gramlar `int`, adresler küçük harfli hex.

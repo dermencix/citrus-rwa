@@ -481,6 +481,74 @@ class SeasonRiskOut(BaseModel):
     days: list[RiskDayOut] = Field(default_factory=list)
 
 
+class PlanDayOut(BaseModel):
+    """One window day of the harvest recommendation (M6.4, ADR-0007). Values are SIM per kg of
+    expected harvest (floats: model outputs, not chain amounts)."""
+
+    day: int
+    mean: float  # E[R]
+    tail90: float  # mean revenue of the worst 10% of scenarios
+    tail95: float
+    p_loss: float  # P(more than 10% of the fruit lost)
+    price_b: float  # E[grade-B price]
+    survival: float  # E[share of the fruit left at the actual pick]
+    quality: float  # E[grade price factor vs grade B]
+    p_rain: float  # P(rain moves the pick to a later day)
+
+
+class PlanShareOut(BaseModel):
+    day: int
+    share: float  # share of the trees on the day
+
+
+class PlanValueOut(BaseModel):
+    day: int
+    value: float  # SIM per expected kg
+
+
+class PlanSplitOut(BaseModel):
+    lam: float
+    days: list[PlanShareOut]  # shares sum to 1
+    mean: float
+    tail: float
+
+
+class PlanModelOut(BaseModel):
+    version: str
+    input_hash: str
+    scenarios: int
+    weather_from: int | None
+    weather_to: int | None
+    price_years: list[int]
+    alpha: float
+
+
+class PlanTrackOut(BaseModel):
+    """Recommendation vs what happened, once the season is finalized (SIM per expected kg)."""
+
+    splits: dict[str, float]  # lambda -> realized value of that split
+    chosen_all: float | None  # mean over the season's trees of their actual harvest day
+    chosen_mine: float | None  # the same for `account`'s trees
+    earliest: float  # first window day
+    best: float  # best single day in hindsight
+    best_day: int
+    days: list[PlanValueOut]  # realized value per window day
+
+
+class SeasonPlanOut(BaseModel):
+    season_id: int
+    enabled: bool
+    reason: str | None = None  # off: no recommendation; not_yet: the season has not opened
+    label: Literal["decision_support"]
+    source: str | None = None  # simulate | demo
+    as_of_day: int | None = None
+    as_of_date: date | None = None
+    model: PlanModelOut | None = None
+    days: list[PlanDayOut] = Field(default_factory=list)
+    splits: list[PlanSplitOut] = Field(default_factory=list)
+    tracking: PlanTrackOut | None = None
+
+
 class WeekRiskOut(BaseModel):
     week: int  # 0 = the week starting 1 September
     start: date  # that week in the marketing year being played

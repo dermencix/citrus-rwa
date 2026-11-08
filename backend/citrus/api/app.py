@@ -10,6 +10,7 @@ from citrus.api.routers import (
     market,
     metadata,
     ml,
+    plan,
     risk,
     seasons,
     system,
@@ -33,7 +34,21 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type"],
     )
-    for module in (system, auth, trees, seasons, lots, market, accounts, analytics, data, ml, risk, metadata):
+    for module in (
+        system,
+        auth,
+        trees,
+        seasons,
+        lots,
+        market,
+        accounts,
+        analytics,
+        data,
+        ml,
+        risk,
+        plan,
+        metadata,
+    ):
         app.include_router(module.router)
     return app
 

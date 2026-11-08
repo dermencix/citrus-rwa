@@ -158,6 +158,10 @@ hal:
   slope_bps: 4000 # k = 0,4
   grade_factors_bps: { 1: 10000, 2: 8000, 3: 5500 } # A / B / C
   daily_limit_multiplier: 1.5 # L ≈ ortalama günlük hasadın 1,5 katı
+  # M6.3 (ADR-0006): yönetici her pazarlama yılının başında Hal bakiyesini bu tutara tamamlar
+  # ("hal budget" gerekçeli mint). 2026/27'de ~8 t hasadın Hal'e giden payı (~%60-75) gerçek fiyatla
+  # ~150.000 SIM eder; bütçe bunun biraz üstünde, böylece gün seçimi "bütçe bitmeden sat" yarışına dönmez.
+  budget_per_marketing_year_sim: 200000
 
 # Referans fiyat senaryosu: bolluk fiyatı düşürür, kıtlık yükseltir (gerçek veriye de çarpan olarak uygulanır).
 price_scenario: normal

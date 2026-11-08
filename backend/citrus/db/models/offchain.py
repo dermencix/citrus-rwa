@@ -58,6 +58,50 @@ class HarvestRiskDay(Base):
     reference_to: Mapped[int] = mapped_column(SmallInteger)  # last one (before the played year)
 
 
+class HarvestRecommendation(Base):
+    """M6.4 (ADR-0007): the decision panel's harvest recommendation for one crop season, as of the
+    season's opening (only data known then). Written by `citrus simulate` (or `citrus plan demo`);
+    `realized` is filled only after the season is finalized (`simulate` or `citrus plan track`)."""
+
+    __tablename__ = "harvest_recommendations"
+
+    crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    marketing_year: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    as_of_day: Mapped[int] = mapped_column(Integer)  # SimClock day of the decision
+    as_of_date: Mapped[date | None]  # the real date it stands for
+    window_start_day: Mapped[int] = mapped_column(Integer)
+    model_version: Mapped[str] = mapped_column(String(20))
+    input_hash: Mapped[str] = mapped_column(String(66))
+    source: Mapped[str] = mapped_column(String(20))  # simulate | demo
+    scenarios: Mapped[int] = mapped_column(Integer)
+    weather_from: Mapped[int | None] = mapped_column(SmallInteger)
+    weather_to: Mapped[int | None] = mapped_column(SmallInteger)
+    price_years: Mapped[list[int]] = mapped_column(JsonB)
+    alpha: Mapped[Decimal] = mapped_column(Numeric(4, 3))
+    splits: Mapped[dict[str, Any]] = mapped_column(JsonB)  # lambda -> {days: [[day, share]], mean, tail}
+    realized: Mapped[list[list[float]] | None] = mapped_column(JsonB)  # [[day, SIM per kg]]
+    realized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class HarvestRecommendationDay(Base):
+    """M6.4: per window day, what the recommendation stands on (expected values over the scenarios)."""
+
+    __tablename__ = "harvest_recommendation_days"
+
+    crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    marketing_year: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    day: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    mean: Mapped[Decimal] = mapped_column(Numeric(12, 6))  # E[R], SIM per expected kg
+    tail90: Mapped[Decimal] = mapped_column(Numeric(12, 6))  # mean of the worst 10%
+    tail95: Mapped[Decimal] = mapped_column(Numeric(12, 6))
+    p_loss: Mapped[Decimal] = mapped_column(Numeric(8, 6))
+    price_b: Mapped[Decimal] = mapped_column(Numeric(12, 6))  # E[grade-B price], SIM per kg
+    survival: Mapped[Decimal] = mapped_column(Numeric(8, 6))
+    quality: Mapped[Decimal] = mapped_column(Numeric(8, 6))  # E[grade price factor vs B]
+    p_rain: Mapped[Decimal] = mapped_column(Numeric(8, 6))
+
+
 class PriceObservation(Base):
     """Reference price series per scenario day: simulated (`sim:*`), real (`halgov`) or gap-filled
     (`model-fill`)."""

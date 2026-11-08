@@ -16,6 +16,8 @@ from citrus.db.models import (
     FeedEvidence,
     HalProduct,
     HalPurchase,
+    HarvestRecommendation,
+    HarvestRecommendationDay,
     HarvestReport,
     HarvestRiskDay,
     MarketPrice,
@@ -33,7 +35,7 @@ from citrus.domain import reports
 from citrus.indexer.service import index_once
 from citrus.indexer.verify import verify
 from citrus.simulation.runner import RunResult, SimulationError, Simulator
-from citrus.simulation.scenario import HarvestRiskSpec, load_scenario_v2
+from citrus.simulation.scenario import HarvestPolicySpec, HarvestRiskSpec, load_scenario_v2
 from tests.conftest import truncate_all
 from tests.integration.anvil import local_chain
 
@@ -101,14 +103,14 @@ def test_refuses_a_chain_that_is_not_empty(engine: Engine, settings: Settings) -
         Simulator(lc.registry, engine, SCENARIO, log=lambda _: None).run()
 
 
-def _synthetic_market(engine: Engine, *, weather: bool = True) -> None:
-    """Weekly PORTAKAL and NAR rows (Sep 2024 - Aug 2026), constant CPI, and two seasons of weather."""
+def _synthetic_market(engine: Engine, *, weather: bool = True, first: date = date(2024, 9, 2)) -> None:
+    """Weekly PORTAKAL and NAR rows (`first` - Aug 2026), constant CPI, and two seasons of weather."""
     with session_scope(engine) as s:
-        m = date(2024, 1, 1)
+        m = date(first.year, 1, 1)
         while m <= date(2026, 12, 1):
             s.add(CpiMonthly(month=m, index=Decimal(100), source="test"))
             m = date(m.year + (m.month == 12), m.month % 12 + 1, 1)
-        d, i = date(2024, 9, 2), 0
+        d, i = first, 0
         while d <= date(2026, 8, 31):
             in_orange = d.month in (11, 12, 1, 2, 3, 4)
             in_nar = d.month in (9, 10, 11, 12)
@@ -252,3 +254,58 @@ def test_replay_mode_uses_real_prices_and_weather(engine: Engine, settings: Sett
     assert result.summary["data_hash"] is not None
     assert result.summary["totals"]["seasons"] == 3
     assert result.summary_hash == PINNED_REPLAY_SUMMARY
+
+
+def test_optimizer_splits_trees_and_the_hal_is_refilled_every_year(
+    engine: Engine, settings: Settings
+) -> None:
+    truncate_all(engine)
+    _synthetic_market(engine, weather=False, first=date(2021, 9, 6))  # price years 2021-2023 before play
+    _synthetic_weather(engine)
+    series = {"WASHINGTON": ("PORTAKAL",), "POMEGRANATE": ("NAR",)}
+    crops = [
+        c.model_copy(update={"market_series": MarketSeriesSpec(products=series[c.code])})
+        for c in SCENARIO.crops
+    ]
+    yearly = SCENARIO.hal.budget_sim + 1_000
+    scenario = SCENARIO.model_copy(
+        update={
+            "crops": crops,
+            "prices": PriceSourceSpec(mode="replay", replay_start=date(2024, 9, 1)),
+            "weather": WeatherSourceSpec(mode="dates"),
+            "harvest_risk": HarvestRiskSpec(crops={"WASHINGTON": "orange", "POMEGRANATE": "pomegranate"}),
+            "harvest_policy": HarvestPolicySpec(kind="optimizer", lam=1.0),
+            "hal": SCENARIO.hal.model_copy(update={"budget_per_marketing_year_sim": yearly}),
+        }
+    )
+    with local_chain(8554, settings, seed=False) as lc:
+        simulator = Simulator(lc.registry, engine, scenario, log=lambda _: None)
+        result = simulator.run()
+        outcome = simulator.outcome()
+        index_once(engine, lc.registry, lc.settings)
+        with session_scope(engine) as s:
+            assert verify(s, lc.registry) == []
+            money = reports.money_supply(s, lc.registry.deployment.addresses["HalBuyer"].lower())
+            stock = reports.stock(s)
+            assert all(c.ok for c in money.checks) and all(c.ok for c in stock.checks)
+            assert [x.state for x in s.scalars(select(Season))] == ["Finalized"] * 3
+            # M6.4: a recommendation per season as of its opening, realized values once it ended.
+            recs = list(s.scalars(select(HarvestRecommendation)))
+            assert len(recs) == 3 and all(r.realized and r.source == "simulate" for r in recs)
+            days = s.scalar(select(func.count()).select_from(HarvestRecommendationDay))
+            assert days == (90 - 14 + 1) + 2 * (152 - 61 + 1)
+            for r in recs:
+                assert set(r.splits) == {"0", "0.25", "0.5", "1", "2"}
+                assert r.as_of_day < r.window_start_day
+    records = result.summary["records"]
+    # Every beneficiary that planned got a split; days respect the per-day capacity.
+    assert records["harvest_plans"]
+    for _, _, n, days, mean, tail in records["harvest_plans"]:
+        assert sum(k for _, k in days) == n and mean >= tail
+    # One top-up per marketing year the Hal bought in: 2026 (+1,000 SIM) and 2027.
+    refills = records["hal_refills"]
+    assert [r[1] for r in refills] == [2026, 2027]
+    assert int(refills[0][2]) == 1_000 * 10**18
+    assert any(k.startswith("plan:") for k in simulator.data_parts)
+    assert outcome["policy"]["kind"] == "optimizer"
+    assert outcome["harvested_grams"] == result.summary["totals"]["harvested_grams"]

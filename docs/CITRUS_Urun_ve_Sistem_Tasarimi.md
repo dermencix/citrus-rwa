@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.6 (M6.2)  
+**Sürüm:** 0.8 (M6.4)  
 **Tarih:** 7 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -205,7 +205,7 @@ P&L raporları şu kalemleri ayırır: NFT alış-satış sonucu, üretici sözl
 
 Az kullanıcıyla bütün hasadı alacak bir talep tarafı olmadığından, simülasyona kontrollü bir **NPC Hal alıcısı** eklenir. Hal'in sınırsız para basıp her şeyi sabit fiyattan alması fiyat riskini ortadan kaldırır ve yapay, garantili gelir yaratır. Bu yüzden şu kurallara tabidir:
 
-- **Bütçesi vardır** ve bütçe tükenebilir. Yeniden doldurma yalnızca yöneticinin açık kararıyla ve event ile yapılır.
+- **Bütçesi vardır** ve bütçe tükenebilir. Yeniden doldurma yalnızca yöneticinin açık kararıyla ve event ile yapılır. Simülasyonda isteğe bağlı olarak her pazarlama yılının başında yapılır (`hal.budget_per_marketing_year_sim`, M6.3).
 - **Günlük alım limiti** ürün ve kalite başına tanımlıdır.
 - **Fiyatı referans piyasanın bir fonksiyonudur.** Gün içinde kota doldukça fiyat düşer (basit talep eğrisi):
 
@@ -519,6 +519,8 @@ M6.1 ile eklenenler (off-chain, yalnızca `citrus ml run` yazar): `ml_evaluation
 
 M5 ile eklenenler (off-chain): `market_prices` (kaynak, işlem günü, ürün, cins, tür, ortalama/en düşük/en yüksek fiyat, hacim), `weather_daily`, `cpi_monthly`, `data_issues` (doğrulama kuralına takılan satırlar), `feed_evidence` (feed raporunun `sourceHash`'inin kaynağı). Projeksiyonlar: `price_feed_reports`; `hal_products`'a referans fiyatın kaynak günü.
 
+M6.4 ile eklenenler: `harvest_recommendations` (ürün × pazarlama yılı başına hasat önerisi: karar günü, model sürümü, girdi özeti, λ ızgarasındaki bölmeler ve sezon kapanınca gerçekleşen gün değerleri) ve `harvest_recommendation_days` (gün başına E, kötü %10/%5, kayıp olasılığı, açıklama bileşenleri). Yalnızca `citrus simulate` ve `citrus plan track`/`demo` yazar.
+
 M6.2 ile eklenenler: `weather_hourly` (Open-Meteo saatlik sıcaklık ve yağış, UTC; yalnızca `citrus data` yazar), `harvest_risk_days` (ürün × pazarlama yılı × gün başına beklenen kalan pay, kalite karışımı, yağış/don/çatlama olasılığı; yalnızca `citrus simulate` yazar, gerçekleşen havayı saklamaz).
 
 İleride eklenecekler: `prediction_runs`.
@@ -604,6 +606,14 @@ t^* = \arg\max_{t\in T} \left(\mathbb{E}[R(t)] - \lambda\,\operatorname{CVaR}_{\
 $$
 
 Beklenen değer ve CVaR, simülasyon motorundan Monte Carlo ile tahmin edilir.
+
+**M6.3 uygulaması** ([ADR-0006](adr/0006-m6-3-hasat-plani.md)): Karar tek gün değil, hak sahibinin ağaçlarının günlere bölünmesidir (`x_t`, `Σ x_t = 1`, `0 ≤ x_t ≤ boş_t / n`). Senaryolar gerçek geçmişten sayılır: hava yılı (M6.2 kuralları) × fiyat yılı (seviyeye ölçeklenmiş reel yol), eşit ağırlıklı. CVaR, Rockafellar–Uryasev doğrusal programıyla çözülür:
+
+$$
+\max_{x,z,u}\; \sum_s w_s R_s - \lambda\Big(z + \frac{1}{1-\alpha}\sum_s w_s u_s\Big),\quad R_s = \sum_t r_{s,t} x_t,\quad u_s \ge -R_s - z,\; u_s \ge 0
+$$
+
+LP çözümü en büyük kalan yöntemiyle tam ağaç sayısına çevrilir.
 
 Ağaç değerlemesi (v0.3), `s` sezon için hak sahibinin beklenen net payı `E[N_s]` ve iskonto oranı `r` ile:
 
@@ -723,9 +733,13 @@ Don, sıcak ve yağış riski kural tabanlı modellenir. Hasat gününe bağlı 
 
 **M6.3 — Hasat planı optimizasyonu**  
 Hasadın günlere bölünmesi Monte Carlo ve CVaR ile (Rockafellar–Uryasev LP) optimize edilir. Senaryolar tarihsel yıllardan çekilir, böylece fiyat ve verim birlikte hareket eder. Gerçek yıllarla geri test ve simülasyonda strateji karşılaştırması yapılır.
+*Bitti sayılır:* Gün başına E ve CVaR ile bölme LP'si testlidir (toy örneklerde analitik sonuç); geri test raporu yayımlanır; `optimizer` politikası kumluca-100'de birden çok seed ile koşar ve karşılaştırma raporu çıkar. Kararlar: [ADR-0006](adr/0006-m6-3-hasat-plani.md).
+*Durum:* ✅ `citrus/plan/`: senaryolar hava yılı (1990'dan) × fiyat yılı (2017'den, seviyeye ölçeklenmiş), Rockafellar–Uryasev LP (HiGHS), tam ağaca çevirme. Senaryo fiyat geçmişi kısa olduğu için Monte Carlo çekilişi yerine ampirik dağılım sayılıyor. Geri testte (42 kesim-yıl) CVaR politikaları ortalama pişmanlığı %17'den %13–14'e indiriyor; kazanç Valencia ve mandalinadan geliyor, Washington, kan portakalı ve limonda basit "en erken" daha iyi. Fiyat senaryoları gerçekleşen fiyatın ancak %46'sını kapsıyor. Kapalı döngüde (3 seed, eşli) optimizer yatırımcıların SIM'ini her seed'de artırıyor (ortalama +8.000 SIM), hasat %6 az ama Hal geliri %7 fazla; bu sonuç simülasyonun içinde geçerli. Hal bütçesi artık her pazarlama yılı yenileniyor. Sonuçlar: [m6-3-hasat-plani.md](research/m6-3-hasat-plani.md).
 
 **M6.4 — Karar destek paneli**  
 Ağaç/sezon sayfasında fiyat fanı, risk takvimi, risk tercihi ayarlı hasat önerisi ve model kartları gösterilir. Öneriler ve gerçekleşenler bir takip kaydında tutulur.
+*Bitti sayılır:* Panel üç bölümü (fan, risk, öneri) as-of doğru gösterir; önerilen planı uygulayan akış E2E'de oynanır (öneri → form → imza); takip kaydı sezon sonunda dolar. Kararlar: [ADR-0007](adr/0007-m6-4-karar-destek-paneli.md).
+*Durum:* ✅ Sezon sayfasında "Karar desteği" paneli: λ kaydırıcısı (5 nokta), gün başına beklenen değer ve kötü %10, önerilen bölme, "neden" (en büyük üç etken), takvimde önerilen günler, "Öneriyi uygula" (kullanıcının bütün ağaçları, ağaç başına imza), fiyat fanı, pencere riski, model kartları ve sezon kapanınca "öneri ile gerçekleşen". Öneriyi `citrus simulate` sezon açılışı itibarıyla yazar; API açılıştan önce göstermez. Gerçekleşeni simülasyon ya da `citrus plan track` sezon kapanınca yazar. E2E, M1 senaryosunda gösterim verisiyle (`citrus plan demo`) öneri → uygula → imza akışını oynar.
 
 **Bonus:** Arkadaşlara göstermek için bir testnet'e (ör. Base Sepolia) deploy.
 
@@ -884,6 +898,9 @@ Bunlar ilgili milestone'a gelindiğinde küçük ADR'lerle kapatılır.
 | Tahminde sızıntı ve oyunda geleceği görme | ✅ ADR-0004 | As-of değişkenler, origin'den önce kesilmiş model, geçmiş artıklarla conformal; `/analytics/prices` bugünde kesilir |
 | Hasat gününe bağlı kayıp ve kalite | ✅ ADR-0005 | Kural tabanlı ve doğrulanmamış; ağaçtaki meyvenin donu gün bazlı (sezon faktöründen çıkar); beklenen değerler yalnızca oynanan yıldan önceki yıllardan; risk kapalıyken hash'ler aynı |
 | Hava ile fiyatın aynı yıldan gelmesi | ✅ ADR-0005 | `weather.mode: dates`; eski `replay` (yılları sırayla dağıtan) korunur |
+| Hasadın günlere bölünmesi | ✅ ADR-0006 | Ortalama–CVaR LP; senaryolar hava yılı × fiyat yılı (bağımsız varsayılır); M6.1 fanı yerine seviyeye ölçeklenmiş geçmiş yollar; karar zincir dışında |
+| Karar destek paneli | ✅ ADR-0007 | Öneri simülasyonda as-of hesaplanır ve saklanır, API okur; λ ızgaraya oturur; gerçekleşen yalnızca sezon kapanınca; uygulama ağaç başına kullanıcı imzasıyla |
+| Hal bütçesinin yenilenmesi | ✅ ADR-0006 | İsteğe bağlı `hal.budget_per_marketing_year_sim`: her pazarlama yılı başında açık mint ile tamamlanır; yoksa M4 davranışı |
 | Testnet'e deploy | Açık | v0.1 sonrası, isteğe bağlı |
 
 Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
@@ -908,3 +925,5 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.4 | 6 Kasım 2026 | M5 planı: gerçek veri kaynakları (hal.gov.tr, Open-Meteo, TÜFE), `CitrusPriceFeed` mock oracle, simülasyonda `replay`/`bootstrap`, invariant 16–17; ADR-0003. M5 tamamlandı (§13.1 durum notu) |
 | 0.5 | 7 Kasım 2026 | M6 planı (M6.1–M6.4); M6.1 fiyat tahmini: `citrus ml`, conformal aralıklar, as-of tahmin fanı, `/analytics/prices` bugünde kesilir; ADR-0004 |
 | 0.6 | 7 Kasım 2026 | M6.2 hasat riski: saatlik hava, kural tabanlı don/olgunluk/çatlama/yağış modeli, `harvest_risk` ve `weather.mode: dates`, `citrus risk`, sezon sayfasında risk kartı; ADR-0005 |
+| 0.7 | 8 Kasım 2026 | M6.3 hasat planı: ortalama–CVaR LP ile hasadı günlere bölme, `harvest_policy`, yıllık Hal bütçesi, `citrus plan`, geri test ve eşli kapalı döngü karşılaştırması; ADR-0006 |
+| 0.8 | 8 Kasım 2026 | M6.4 karar destek paneli: sezon sayfasında öneri, fan, risk, model kartları ve takip kaydı; `/seasons/{id}/plan`, `citrus plan track`; ADR-0007 |

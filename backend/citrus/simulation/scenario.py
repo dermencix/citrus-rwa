@@ -119,6 +119,9 @@ class HalSpec(_Model):
     slope_bps: int = Field(ge=0, le=BPS)
     grade_factors_bps: dict[int, int]
     daily_limit_multiplier: float = Field(gt=0)
+    # M6.3 (ADR-0006): the admin tops the Hal's balance up to this at the start of every marketing
+    # year it buys in, with an explicit "hal budget" mint. None = one budget for the whole run.
+    budget_per_marketing_year_sim: int | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def _check(self) -> HalSpec:
@@ -131,6 +134,11 @@ class HalSpec(_Model):
     @property
     def budget_wei(self) -> int:
         return self.budget_sim * WEI_PER_SIM
+
+    @property
+    def yearly_budget_wei(self) -> int | None:
+        s = self.budget_per_marketing_year_sim
+        return None if s is None else s * WEI_PER_SIM
 
 
 class AgreementSpec(_Model):
@@ -183,6 +191,16 @@ class HarvestRiskSpec(_Model):
         return None if name is None else profile(name, self.overrides.get(code))
 
 
+class HarvestPolicySpec(_Model):
+    """M6.3 (ADR-0006): how investors choose harvest days. `naive` is the M4-M6.2 rule (model price
+    curve times expected harvest, tree by tree); `optimizer` splits each beneficiary's trees by
+    E[R] - lam * CVaR_alpha(-R) over scenarios from real history (`citrus.plan`)."""
+
+    kind: Literal["naive", "optimizer"] = "naive"
+    lam: float = Field(default=0.5, ge=0)
+    alpha: float = Field(default=0.9, ge=0, lt=1)
+
+
 class ScenarioV2(_Model):
     name: str
     seed: int = Field(ge=0)
@@ -199,6 +217,7 @@ class ScenarioV2(_Model):
     prices: PriceSourceSpec = PriceSourceSpec()
     weather: WeatherSourceSpec = WeatherSourceSpec()
     harvest_risk: HarvestRiskSpec | None = None  # M6.2; absent = M4/M5 behaviour, same hashes
+    harvest_policy: HarvestPolicySpec | None = None  # M6.3; absent = naive, same hashes
 
     @model_validator(mode="after")
     def _check(self) -> ScenarioV2:
@@ -238,7 +257,13 @@ class ScenarioV2(_Model):
             unknown = set(self.harvest_risk.crops) - {c.code for c in self.crops}
             if unknown:
                 raise ValueError(f"harvest_risk: unknown crop code(s) {sorted(unknown)}")
+        if self.policy.kind == "optimizer" and self.harvest_risk is None:
+            raise ValueError("harvest_policy=optimizer needs harvest_risk (so real prices and weather)")
         return self
+
+    @property
+    def policy(self) -> HarvestPolicySpec:
+        return self.harvest_policy or HarvestPolicySpec()
 
     def crop(self, crop_id: int) -> CropSpecV2:
         for c in self.crops:
@@ -360,7 +385,10 @@ def scenario_hash(scenario: ScenarioV2) -> str:
     """sha256 hex of the scenario's canonical JSON (sorted keys, no whitespace). Keys added after M5
     are left out while unset, so older scenarios keep their hash."""
     data = scenario.model_dump(mode="json")
-    if data.get("harvest_risk") is None:
-        data.pop("harvest_risk", None)
+    for key in ("harvest_risk", "harvest_policy"):  # M6.2, M6.3
+        if data.get(key) is None:
+            data.pop(key, None)
+    if data["hal"].get("budget_per_marketing_year_sim") is None:  # M6.3
+        data["hal"].pop("budget_per_marketing_year_sim", None)
     canonical = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

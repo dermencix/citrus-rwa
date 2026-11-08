@@ -7,6 +7,7 @@ from eth_account import Account
 from pydantic import ValidationError
 
 from citrus.simulation.scenario import (
+    HarvestPolicySpec,
     ScenarioV2,
     expand_trees,
     load_scenario_v2,
@@ -158,6 +159,31 @@ def test_harvest_risk_is_part_of_the_hash(scenario: ScenarioV2) -> None:
     assert scenario_hash(off) != scenario_hash(scenario)
     params = scenario.harvest_risk.params("MANDARIN")
     assert params is not None and params.t_crit == -2.2
+
+
+def test_harvest_policy_and_yearly_budget_are_hashed_only_when_set(scenario: ScenarioV2) -> None:
+    base = scenario.model_copy(update={"harvest_policy": None})
+    base = base.model_copy(
+        update={"hal": base.hal.model_copy(update={"budget_per_marketing_year_sim": None})}
+    )
+    assert base.policy.kind == "naive"
+    with_policy = base.model_copy(update={"harvest_policy": HarvestPolicySpec(kind="optimizer")})
+    with_budget = base.model_copy(
+        update={"hal": base.hal.model_copy(update={"budget_per_marketing_year_sim": 250_000})}
+    )
+    hashes = {scenario_hash(base), scenario_hash(with_policy), scenario_hash(with_budget)}
+    assert len(hashes) == 3
+    assert with_budget.hal.yearly_budget_wei == 250_000 * 10**18
+
+
+def test_optimizer_needs_harvest_risk() -> None:
+    data = raw()
+    ok = ScenarioV2.model_validate({**data, "harvest_policy": {"kind": "optimizer", "lam": 1.0}})
+    assert ok.policy.lam == 1.0
+    with pytest.raises(ValidationError, match="needs harvest_risk"):
+        ScenarioV2.model_validate({**data, "harvest_risk": None, "harvest_policy": {"kind": "optimizer"}})
+    with pytest.raises(ValidationError):
+        ScenarioV2.model_validate({**data, "harvest_policy": {"kind": "optimizer", "alpha": 1.0}})
 
 
 def test_rejects_unknown_season_crop() -> None:

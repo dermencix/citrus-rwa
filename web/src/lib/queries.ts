@@ -145,3 +145,14 @@ export const useSeasonRisk = (seasonId: number) =>
 
 export const useRiskCalendar = () =>
   useQuery({ queryKey: [KEY, "risk-calendar"], queryFn: () => unwrap(api.GET("/analytics/risk-calendar")) });
+
+export const useSeasonPlan = (seasonId: number, account?: string) =>
+  useQuery({
+    queryKey: [KEY, "seasons", seasonId, "plan", account ?? null],
+    queryFn: () =>
+      unwrap(
+        api.GET("/seasons/{season_id}/plan", {
+          params: { path: { season_id: seasonId }, query: account ? { account } : {} },
+        }),
+      ),
+  });

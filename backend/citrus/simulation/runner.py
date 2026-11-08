@@ -31,6 +31,8 @@ from citrus.data.series import WeekPoint, content_hash, week_rows
 from citrus.db.models import (
     Actor,
     Crop,
+    HarvestRecommendation,
+    HarvestRecommendationDay,
     HarvestRiskDay,
     Orchard,
     PriceObservation,
@@ -42,7 +44,10 @@ from citrus.db.models import (
 from citrus.db.session import session_scope
 from citrus.domain.evidence import evidence_hash
 from citrus.oracle.feeder import Feeder, Report
+from citrus.plan import allocate, cvar, recommend, track
+from citrus.plan import scenarios as plan_scenarios
 from citrus.risk.store import load_archive
+from citrus.risk.weather import Archive
 from citrus.simulation import harvest_risk, model, real
 from citrus.simulation.scenario import (
     STREAM_BEHAVIOR,
@@ -89,6 +94,8 @@ class SeasonRun:
     planned_per_day: dict[int, int] = field(default_factory=lambda: defaultdict(int))
     weather: float = 1.0
     risk: harvest_risk.SeasonRisk | None = None  # M6.2, only with `harvest_risk`
+    plan_set: plan_scenarios.ScenarioSet | None = None  # M6.3/M6.4, seasons with harvest_risk
+    recommendation: recommend.Recommendation | None = None  # M6.4 decision panel
     started: bool = False
     finalized: bool = False
     approved: int = 0
@@ -146,6 +153,10 @@ class Simulator:
         self.feeder_txs_seen = 0
         self.feed_day: dict[int, int] = {}  # crop -> last day the feeder reported it
         self.risk_evidence: dict[tuple[int, int], dict[str, object]] = {}  # (season, tree) -> M6.2 detail
+        self.price_points: dict[int, list[WeekPoint]] = {}  # crop -> weekly real prices (real modes)
+        self.archive: Archive | None = None  # hourly weather (harvest_risk)
+        self.hal_refilled: set[int] = set()  # marketing years topped up (M6.3)
+        self.recommendation_dates: dict[int, date] = {}  # season index -> real as-of date (M6.4)
 
     # ------------------------------------------------------------------ chain helpers
 
@@ -252,6 +263,7 @@ class Simulator:
             with session_scope(self.engine) as s:
                 series = {c.id: real.crop_points(s, self.sc, c) for c in self.sc.crops}
                 years = real.data_years(s)
+            self.price_points = series
             for crop in self.sc.crops:
                 rp = real.crop_prices(
                     self.sc, crop, series[crop.id], days, make_rng(self.sc.seed, STREAM_PRICE, 0), years
@@ -271,7 +283,14 @@ class Simulator:
                 )
         if self.sc.weather.mode == "dates":
             self.plan_dated_weather()
+        if self.sc.harvest_risk is not None:
+            self.plan_scenarios()
         with session_scope(self.engine) as s:
+            s.execute(delete(HarvestRecommendationDay))
+            s.execute(delete(HarvestRecommendation))
+            for rec_row, day_rows in self.recommendation_rows():
+                s.add(HarvestRecommendation(**rec_row))
+                s.execute(insert(HarvestRecommendationDay).values(day_rows))
             s.execute(delete(HarvestRiskDay))
             risk_rows = self.risk_rows()
             for i in range(0, len(risk_rows), 2_000):
@@ -303,6 +322,7 @@ class Simulator:
             with session_scope(self.engine) as s:
                 archive = load_archive(s, self.sc.weather.location)
             self.data_parts["weather_hourly"] = archive.content_hash
+            self.archive = archive
         for i, run in enumerate(self.seasons):
             spec, crop = run.spec, self.sc.crop(run.spec.crop_id)
             real_date = self.price_real_date[crop.id]
@@ -321,6 +341,110 @@ class Simulator:
                         f"gerçek yıl {year}, beklenen kalan %{100 * e.survival.min():.0f}"
                         f"–%{100 * e.survival.max():.0f} ({e.years[0]}–{e.years[-1]})"
                     )
+
+    def plan_scenarios(self) -> None:
+        """Each risk season's scenario set as of its opening date: the optimizer policy decides with it
+        (M6.3, ADR-0006) and the decision panel shows the recommendation built from it (M6.4,
+        ADR-0007). Seasons of crops without a risk profile keep the naive rule. With the naive policy
+        a season without enough history simply gets no recommendation, and nothing enters the
+        summary hash."""
+        optimizer = self.sc.policy.kind == "optimizer"
+        assert self.sc.harvest_risk is not None and self.archive is not None
+        for i, run in enumerate(self.seasons):
+            spec, crop = run.spec, self.sc.crop(run.spec.crop_id)
+            params = self.sc.harvest_risk.params(crop.code)
+            if params is None:
+                continue
+            real_date = self.price_real_date[crop.id]
+            real_start = real_date[spec.window_start_day]
+            year = real.marketing_year_of(real_start)
+            first = (real_start - date(year, 9, 1)).days
+            decision = plan_scenarios.Decision(
+                year=year,
+                window=(first, first + spec.window_end_day - spec.window_start_day),
+                as_of=real_date[run.open_day],
+            )
+            if decision.as_of > real_start:
+                raise SimulationError(f"{crop.code}: the season opens after its window starts")
+            try:
+                run.plan_set = plan_scenarios.build(
+                    self.archive,
+                    self.price_points[crop.id],
+                    params,
+                    decision,
+                    base_grades=model.grade_probabilities(1.0),
+                    rain_block_mm=self.sc.harvest_risk.rain_block_mm,
+                    grade_factors_bps=self.sc.hal.grade_factors_bps,
+                    multiplier=self.sc.price_multiplier,
+                )
+            except plan_scenarios.ScenarioDataError as e:
+                if optimizer:
+                    raise SimulationError(f"{crop.code} {spec.marketing_year}: {e}") from e
+                self.log(f"hasat önerisi yok {crop.code} {spec.marketing_year}: {e}")
+                continue
+            run.recommendation = recommend.recommend(run.plan_set, alpha=self.sc.policy.alpha)
+            self.recommendation_dates[i] = decision.as_of
+            if optimizer:
+                self.data_parts[f"plan:{i}"] = run.plan_set.digest
+            self.log(
+                f"hasat planı {crop.code} {spec.marketing_year}: {run.plan_set.r.shape[0]} senaryo "
+                f"(hava {run.plan_set.weather_years[0]}–{run.plan_set.weather_years[-1]}, "
+                f"fiyat {', '.join(map(str, run.plan_set.price_years))})"
+            )
+
+    def recommendation_rows(self) -> list[tuple[dict[str, Any], list[dict[str, Any]]]]:
+        out = []
+        for i, run in enumerate(self.seasons):
+            rec = run.recommendation
+            if rec is None:
+                continue
+            spec = run.spec
+            first = spec.window_start_day
+            key = {"crop_id": spec.crop_id, "marketing_year": spec.marketing_year}
+            splits = {
+                recommend.lam_key(sp.lam): {
+                    "days": [[first + j, share] for j, share in sp.shares],
+                    "mean": round(sp.mean, 6),
+                    "tail": round(sp.tail, 6),
+                }
+                for sp in rec.splits
+            }
+            row = {
+                **key,
+                "as_of_day": run.open_day,
+                "as_of_date": self.recommendation_dates.get(i),
+                "window_start_day": first,
+                "model_version": recommend.MODEL_VERSION,
+                "input_hash": "0x" + rec.digest,
+                "source": "simulate",
+                "scenarios": rec.scenarios,
+                "weather_from": rec.weather_years[0],
+                "weather_to": rec.weather_years[-1],
+                "price_years": list(rec.price_years),
+                "alpha": Decimal(str(rec.alpha)),
+                "splits": splits,
+            }
+
+            def dec(x: float) -> Decimal:
+                return Decimal(f"{x:.6f}")
+
+            days = [
+                {
+                    **key,
+                    "day": first + d.index,
+                    "mean": dec(d.mean),
+                    "tail90": dec(d.tail90),
+                    "tail95": dec(d.tail95),
+                    "p_loss": dec(d.p_loss),
+                    "price_b": dec(d.price_b),
+                    "survival": dec(d.survival),
+                    "quality": dec(d.quality),
+                    "p_rain": dec(d.p_rain),
+                }
+                for d in rec.days
+            ]
+            out.append((row, days))
+        return out
 
     def risk_rows(self) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
@@ -451,23 +575,61 @@ class Simulator:
 
         crop = self.sc.crop(spec.crop_id)
         window = range(spec.window_start_day, spec.window_end_day + 1)
-        for tree_id in run.trees:
-            if self.random() < self.sc.behavior.no_plan_probability:
-                continue  # forgets: the producer assigns a default day after the deadline
-            free = [d for d in window if run.planned_per_day[d] < spec.daily_capacity]
-            expected = model.expected_tree_grams(self.tree_by_id[tree_id], spec.marketing_year)
-            risk = run.risk.expected_by_day() if run.risk is not None else None
-            day = model.best_harvest_day(free, expected, self.sc, crop, risk)
-            self.send(
-                seasons.functions.chooseHarvestDay(run.season_id, tree_id, day), run.beneficiaries[tree_id]
-            )
-            run.harvest_day[tree_id] = day
-            run.planned_per_day[day] += 1
+        # One draw per tree, in tree order, whatever the policy: the same trees "forget" (the
+        # producer assigns them a default day after the deadline) under both policies.
+        planning = [t for t in run.trees if not self.random() < self.sc.behavior.no_plan_probability]
+        if run.plan_set is not None and self.sc.policy.kind == "optimizer":
+            self.choose_by_plan(run, planning)
+        else:
+            for tree_id in planning:
+                free = [d for d in window if run.planned_per_day[d] < spec.daily_capacity]
+                expected = model.expected_tree_grams(self.tree_by_id[tree_id], spec.marketing_year)
+                risk = run.risk.expected_by_day() if run.risk is not None else None
+                self.choose(run, tree_id, model.best_harvest_day(free, expected, self.sc, crop, risk))
         label = f"{spec.marketing_year}/{(spec.marketing_year + 1) % 100:02d}"
         self.log(
             f"sezon #{run.season_id} {crop.code} {label}: "
             f"{len(run.trees)} ağaç, {len(run.harvest_day)} gün seçti"
         )
+
+    def choose(self, run: SeasonRun, tree_id: int, day: int) -> None:
+        seasons = self.c["CitrusSeasonManager"]
+        self.send(seasons.functions.chooseHarvestDay(run.season_id, tree_id, day), run.beneficiaries[tree_id])
+        run.harvest_day[tree_id] = day
+        run.planned_per_day[day] += 1
+
+    def choose_by_plan(self, run: SeasonRun, planning: list[int]) -> None:
+        """M6.3 optimizer: each beneficiary (in order of their first tree) splits their trees over the
+        days still free by the mean-CVaR LP, then rounds to whole trees (ADR-0006)."""
+        assert run.plan_set is not None
+        spec, policy = run.spec, self.sc.policy
+        days = list(range(spec.window_start_day, spec.window_end_day + 1))
+        groups: dict[str, list[int]] = {}
+        for tree_id in planning:
+            groups.setdefault(run.beneficiaries[tree_id], []).append(tree_id)
+        for owner, trees in groups.items():
+            free = [spec.daily_capacity - run.planned_per_day[d] for d in days]
+            n = len(trees)
+            split = cvar.solve(
+                run.plan_set.r,
+                run.plan_set.w,
+                lam=policy.lam,
+                alpha=policy.alpha,
+                cap=[f / n for f in free],
+            )
+            counts = allocate.trees_per_day(split.x, n, free)
+            for tree_id, day in sorted(allocate.assign(sorted(trees), days, counts).items()):
+                self.choose(run, tree_id, day)
+            self.records["harvest_plans"].append(
+                [
+                    run.season_id,
+                    owner,
+                    n,
+                    [[d, k] for d, k in zip(days, counts, strict=True) if k],
+                    round(split.mean, 4),
+                    round(split.tail, 4),
+                ]
+            )
 
     def start_harvest(self, run: SeasonRun) -> None:
         seasons, spec = self.c["CitrusSeasonManager"], run.spec
@@ -637,6 +799,7 @@ class Simulator:
                     max(r.spec.marketing_year for r in self.seasons if r.spec.crop_id == lot["crop"]),
                 )
         for crop_id, year in sorted(active.items()):
+            self.refill_hal(year)
             crop = self.sc.crop(crop_id)
             limit = model.hal_daily_limit_grams(self.sc, crop, self.trees, year)
             prices = {grade: self.ref_price(crop_id, grade, self.today) for grade in model.GRADES}
@@ -662,6 +825,48 @@ class Simulator:
             self.tx_count += self.feeder.tx_count - self.feeder_txs_seen
             self.feeder_txs_seen = self.feeder.tx_count
         self.records["hal_price_days"].append(self.today)
+
+    def refill_hal(self, marketing_year: int) -> None:
+        """M6.3: once per marketing year the admin tops the Hal up to its yearly budget with an explicit
+        "hal budget" mint (design doc §4.10), so one year's harvest cannot starve the next."""
+        target = self.sc.hal.yearly_budget_wei
+        if target is None or marketing_year in self.hal_refilled:
+            return
+        self.hal_refilled.add(marketing_year)
+        hal = self.c["HalBuyer"]
+        top_up = target - hal.functions.budget().call()
+        if top_up > 0:
+            self.send(self.c["MockSIM"].functions.mint(hal.address, top_up, "hal budget"), "admin")
+            self.records["hal_refills"].append([self.today, marketing_year, str(top_up)])
+            self.log(f"Hal bütçesi {marketing_year}: +{top_up // WEI_PER_SIM} SIM")
+
+    def outcome(self) -> dict[str, Any]:
+        """What each investor ended with (policy comparison, M6.3). Not part of the summary hash."""
+        start = {a.key: a.sim_genesis_wei for a in self.sc.actors}
+        investors = {k: self.sim_balance(k) - start[k] for k in self.investors}
+        hal_by_account: dict[str, int] = defaultdict(int)
+        for _, account, _, _, total in self.records["hal_sales"]:
+            hal_by_account[account] += total
+        crop_of = {r.season_id: r.spec.crop_id for r in self.seasons}
+        by_crop: dict[str, dict[str, int]] = {}
+        for season_id, _, _, grams, grade, _ in self.records["harvests"]:
+            code = self.sc.crop(crop_of[season_id]).code
+            row = by_crop.setdefault(code, {"grams": 0, "a": 0, "b": 0, "c": 0})
+            row["grams"] += grams
+            row["abc"[grade - 1]] += grams
+        return {
+            "scenario": self.sc.name,
+            "seed": self.sc.seed,
+            "policy": self.sc.policy.model_dump(),
+            "investor_sim_change_wei": {k: str(v) for k, v in investors.items()},
+            "investors_total_wei": str(sum(investors.values())),
+            "investor_hal_revenue_wei": str(sum(v for k, v in hal_by_account.items() if k in self.investors)),
+            "hal_paid_wei": str(sum(hal_by_account.values())),
+            "harvested_grams": sum(r[3] for r in self.records["harvests"]),
+            "wasted_grams": sum(r[3] for r in self.records["waste"]),
+            "postponements": len(self.records["postponements"]),
+            "by_crop": by_crop,
+        }
 
     def price_evidence(self, crop: CropSpecV2, day: int, prices: dict[int, int]) -> dict[str, Any]:
         """What a feed report stands on. Its keccak hash is the report's sourceHash (ADR-0003)."""
@@ -756,6 +961,20 @@ class Simulator:
     def finalize(self, run: SeasonRun) -> None:
         self.send(self.c["CitrusSeasonManager"].functions.finalizeSeason(run.season_id), "admin")
         run.finalized = True
+        self.track(run)
+
+    def track(self, run: SeasonRun) -> None:
+        """M6.4: once a season is over, what each window day really brought (never before)."""
+        if run.recommendation is None or run.risk is None:
+            return
+        spec = run.spec
+        days = list(range(spec.window_start_day, spec.window_end_day + 1))
+        values = track.realized_values(run.risk.real, track.price_matrix(self.prices[spec.crop_id], days))
+        with session_scope(self.engine) as s:
+            row = s.get(HarvestRecommendation, (spec.crop_id, spec.marketing_year))
+            if row is not None:
+                row.realized = [[d, round(float(v), 6)] for d, v in zip(days, values, strict=True)]
+                row.realized_at = datetime.now(UTC)
 
     # ------------------------------------------------------------------ main loop
 

@@ -129,24 +129,42 @@ def simulate(
     scenario: Path = typer.Option(..., help="Scenario v2 YAML, e.g. ../scenarios/kumluca-100.yaml"),
     seed: int | None = typer.Option(None, help="Override the scenario seed."),
     until: int | None = typer.Option(None, help="Stop after this SimClock day (continue in the web app)."),
+    policy: str | None = typer.Option(None, help="Override the harvest policy: naive | optimizer (M6.3)."),
 ) -> None:
     """Play a scenario on the local chain (deploy with SEED=false first), then index and check reports."""
+    import json
+
     from citrus.db.session import get_engine, session_scope
     from citrus.domain import reports
     from citrus.indexer.service import index_once, make_registry
     from citrus.indexer.verify import verify as verify_db
     from citrus.simulation.runner import Simulator
-    from citrus.simulation.scenario import load_scenario_v2
+    from citrus.simulation.scenario import ScenarioV2, load_scenario_v2
 
     settings = get_settings()
     spec = load_scenario_v2(scenario)
     if seed is not None:
         spec = spec.model_copy(update={"seed": seed})
+    if policy is not None:
+        if policy not in ("naive", "optimizer"):
+            typer.echo("--policy must be naive or optimizer", err=True)
+            raise typer.Exit(2)
+        data = spec.model_dump()
+        data["harvest_policy"] = {**spec.policy.model_dump(), "kind": policy}
+        spec = ScenarioV2.model_validate(data)
     registry = make_registry(settings)
     engine = get_engine()
-    result = Simulator(registry, engine, spec, log=typer.echo).run(until=until)
+    simulator = Simulator(registry, engine, spec, log=typer.echo)
+    result = simulator.run(until=until)
     typer.echo(f"simülasyon #{result.run_id}: gün {result.final_day}, {result.transactions} işlem")
     typer.echo(f"özet hash: {result.summary_hash}")
+    if until is None:
+        out = settings.data_dir / "plan" / "runs"
+        out.mkdir(parents=True, exist_ok=True)
+        path = out / f"{spec.name}-{spec.policy.kind}-{spec.seed}.json"
+        outcome = {**simulator.outcome(), "summary_hash": result.summary_hash, "run_id": result.run_id}
+        path.write_text(json.dumps(outcome, indent=2, ensure_ascii=False), encoding="utf-8")
+        typer.echo(f"sonuç: {path}")
 
     run = index_once(engine, registry, settings)
     typer.echo(f"index: {run.ingest.inserted} event, {run.projected} projekte edildi")
@@ -702,6 +720,234 @@ def risk_calendar(
     lines = calendar_lines(location, years, weekly_calendar(daily, years))
     for line in lines:
         typer.echo(line)
+
+
+plan_app = typer.Typer(no_args_is_help=True, help="Harvest planning: mean-CVaR split (M6.3, ADR-0006).")
+app.add_typer(plan_app, name="plan")
+
+
+def _plan_cases(scenario: Path, crops: list[str]) -> tuple[ScenarioV2, Any, list[Any]]:
+    from citrus.db.session import session_scope
+    from citrus.plan.backtest import CropCase
+    from citrus.plan.store import load_inputs
+
+    sc, _ = _risk_setup(scenario)
+    assert sc.harvest_risk is not None
+    chosen = [
+        c
+        for c in sc.crops
+        if sc.harvest_risk.params(c.code) is not None
+        and c.market_series is not None
+        and (not crops or c.code in crops)
+    ]
+    if not chosen:
+        typer.echo("no crop with both a risk profile and a market series", err=True)
+        raise typer.Exit(1)
+    with session_scope() as s:
+        inputs = load_inputs(s, sc, chosen)
+    cases = []
+    for c in chosen:
+        p = sc.harvest_risk.params(c.code)
+        assert p is not None
+        cases.append(
+            CropCase(
+                code=c.code,
+                params=p,
+                window=c.harvest_window,
+                plan_deadline_offset=c.plan_deadline_offset,
+                seasonal_amplitude=c.reference_price.seasonal_amplitude,
+                points=inputs.points[c.id],
+            )
+        )
+    return sc, inputs.archive, cases
+
+
+def _plan_write(name: str, lines: list[str]) -> None:
+    out = get_settings().data_dir / "plan"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    typer.echo(f"written to {out / name}")
+
+
+@plan_app.command("season")
+def plan_season(
+    crop: str = typer.Option(..., help="Crop code, e.g. VALENCIA"),
+    year: int = typer.Option(..., help="Real marketing year of the decision (1 Sep year .. 31 Aug year+1)"),
+    lam: float = typer.Option(0.5, "--lambda", help="Risk aversion lambda"),
+    alpha: float = typer.Option(0.9, help="CVaR level"),
+    scenario: Path = typer.Option(DEFAULT_DATA_SCENARIO, help="Scenario with harvest_risk and market series"),
+) -> None:
+    """One season's decision as of its opening date: weekly E and CVaR, the frontier, the split."""
+    from datetime import timedelta
+
+    from citrus.plan import cvar, scenarios
+    from citrus.plan.backtest import decision_for
+    from citrus.plan.report import season_lines
+    from citrus.simulation.model import grade_probabilities
+
+    sc, archive, cases = _plan_cases(scenario, [crop])
+    assert sc.harvest_risk is not None
+    case = cases[0]
+    decision = decision_for(case, year)
+    sset = scenarios.build(
+        archive,
+        case.points,
+        case.params,
+        decision,
+        base_grades=grade_probabilities(1.0),
+        rain_block_mm=sc.harvest_risk.rain_block_mm,
+        grade_factors_bps=sc.hal.grade_factors_bps,
+    )
+    stats = cvar.day_stats(sset.r, sset.w, sset.survival)
+    frontier = cvar.frontier(sset.r, sset.w, alpha=alpha)
+    split = cvar.solve(sset.r, sset.w, lam=lam, alpha=alpha)
+    first = decision.dates()[0]
+    for line in season_lines(
+        case.code,
+        decision,
+        sset,
+        stats,
+        frontier,
+        split,
+        [first + timedelta(days=i) for i in range(decision.days)],
+    ):
+        typer.echo(line)
+
+
+@plan_app.command("backtest")
+def plan_backtest(
+    scenario: Path = typer.Option(DEFAULT_DATA_SCENARIO, help="Scenario with harvest_risk and market series"),
+    crop: list[str] = typer.Option([], help="Crop code(s); default: all"),
+    first_year: int = typer.Option(2018, help="First test marketing year"),
+    last_year: int = typer.Option(2025, help="Last test marketing year"),
+) -> None:
+    """Policies decided as of each season's opening, scored on the real year -> data/plan/backtest.md."""
+    from citrus.plan.backtest import report_lines, run_case
+    from citrus.simulation.model import grade_probabilities
+
+    sc, archive, cases = _plan_cases(scenario, crop)
+    assert sc.harvest_risk is not None
+    results = []
+    for case in cases:
+        for year in range(first_year, last_year + 1):
+            r = run_case(
+                case,
+                archive,
+                year,
+                base_grades=grade_probabilities(1.0),
+                rain_block_mm=sc.harvest_risk.rain_block_mm,
+                grade_factors_bps=sc.hal.grade_factors_bps,
+            )
+            if r is not None:
+                results.append(r)
+                typer.echo(f"{case.code} {year}: {r.scenarios} senaryo")
+    _plan_write("backtest.md", report_lines(results))
+
+
+@plan_app.command("track")
+def plan_track(
+    scenario: Path = typer.Option(DEFAULT_DATA_SCENARIO, help="The scenario the chain was simulated from"),
+) -> None:
+    """Fill "recommendation vs realized" for finalized seasons that have none yet (M6.4)."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import select
+
+    from citrus.db.models import HarvestRecommendation, PriceObservation, Season
+    from citrus.db.session import session_scope
+    from citrus.plan import track
+    from citrus.risk.store import load_archive
+    from citrus.simulation import harvest_risk, real
+    from citrus.simulation.scenario import SeasonSpecV2, load_scenario_v2, season_schedule
+
+    sc = load_scenario_v2(scenario)
+    if sc.harvest_risk is None:
+        typer.echo(f"{scenario.name}: no harvest_risk section", err=True)
+        raise typer.Exit(1)
+    done = 0
+    with session_scope() as s:
+        archive = None
+        for season in s.scalars(select(Season).where(Season.state == "Finalized").order_by(Season.season_id)):
+            rec = s.get(HarvestRecommendation, (season.crop_id, season.marketing_year))
+            if rec is None or rec.realized is not None or rec.source != "simulate":
+                continue
+            archive = archive or load_archive(s, sc.weather.location)
+            crop = sc.crop(season.crop_id)
+            schedule = season_schedule(sc, SeasonSpecV2(crop=crop.id, marketing_year=season.marketing_year))
+            prices: dict[tuple[int, int], int] = {}
+            real_date = {}
+            for day, grade, price, when in s.execute(
+                select(
+                    PriceObservation.day,
+                    PriceObservation.grade,
+                    PriceObservation.price_per_gram_wei,
+                    PriceObservation.real_date,
+                ).where(PriceObservation.crop_id == crop.id)
+            ):
+                prices[(day, grade)] = int(price)
+                if when is not None:
+                    real_date[day] = when
+            year = real.marketing_year_of(real_date[schedule.window_start_day])
+            factor = real.season_weather_of_year(s, sc, year, frost=False)
+            risk = harvest_risk.build(archive, sc, crop, schedule, real_date, factor)
+            if risk is None:
+                continue
+            days = list(range(season.window_start_day, season.window_end_day + 1))
+            values = track.realized_values(risk.real, track.price_matrix(prices, days))
+            rec.realized = [[d, round(float(v), 6)] for d, v in zip(days, values, strict=True)]
+            rec.realized_at = datetime.now(UTC)
+            done += 1
+            typer.echo(f"sezon #{season.season_id} {crop.code} {season.marketing_year}: gerçekleşen yazıldı")
+    typer.echo(f"{done} sezon")
+
+
+@plan_app.command("demo", hidden=True)
+def plan_demo(season: int = typer.Option(..., help="Season id (local chain only)")) -> None:
+    """E2E: a synthetic, clearly labelled recommendation for a season without real data (31337 only)."""
+    from sqlalchemy import delete
+
+    from citrus.db.models import HarvestRecommendation, HarvestRecommendationDay, Season
+    from citrus.db.session import session_scope
+    from citrus.indexer.service import make_registry
+    from citrus.plan.demo import demo_rows
+
+    settings = get_settings()
+    if make_registry(settings).deployment.chain_id != 31337:
+        typer.echo("plan demo only runs on a local Anvil chain (31337)", err=True)
+        raise typer.Exit(1)
+    with session_scope() as s:
+        row = s.get(Season, season)
+        if row is None:
+            typer.echo(f"no season {season}; run the indexer first", err=True)
+            raise typer.Exit(1)
+        rec, days = demo_rows(row.crop_id, row.marketing_year, row.window_start_day, row.window_end_day)
+        key = (HarvestRecommendationDay.crop_id == row.crop_id) & (
+            HarvestRecommendationDay.marketing_year == row.marketing_year
+        )
+        s.execute(delete(HarvestRecommendationDay).where(key))
+        old = s.get(HarvestRecommendation, (row.crop_id, row.marketing_year))
+        if old is not None:
+            s.delete(old)
+            s.flush()
+        s.add(HarvestRecommendation(**rec))
+        s.add_all(HarvestRecommendationDay(**d) for d in days)
+    typer.echo(f"sezon #{season}: gösterim önerisi yazıldı ({len(days)} gün)")
+
+
+@plan_app.command("compare")
+def plan_compare(
+    scenario_name: str = typer.Option("kumluca-100", help="Scenario name in the outcome file names"),
+) -> None:
+    """Paired naive vs optimizer runs from data/plan/runs/ -> data/plan/compare.md."""
+    import json
+
+    from citrus.plan.compare import pairs, report_lines
+
+    runs = get_settings().data_dir / "plan" / "runs"
+    outcomes = [
+        json.loads(p.read_text(encoding="utf-8")) for p in sorted(runs.glob(f"{scenario_name}-*-*.json"))
+    ]
+    _plan_write("compare.md", report_lines(scenario_name, pairs(outcomes)))
 
 
 if __name__ == "__main__":

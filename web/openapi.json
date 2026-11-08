@@ -8,9 +8,7 @@
   "paths": {
     "/health": {
       "get": {
-        "tags": [
-          "system"
-        ],
+        "tags": ["system"],
         "summary": "Health",
         "operationId": "health_health_get",
         "responses": {
@@ -33,9 +31,7 @@
     },
     "/clock": {
       "get": {
-        "tags": [
-          "system"
-        ],
+        "tags": ["system"],
         "summary": "Clock",
         "operationId": "clock_clock_get",
         "responses": {
@@ -54,9 +50,7 @@
     },
     "/config": {
       "get": {
-        "tags": [
-          "system"
-        ],
+        "tags": ["system"],
         "summary": "Config",
         "description": "What the web app needs to talk to the chain; read at startup so redeploys need no rebuild.",
         "operationId": "config_config_get",
@@ -76,9 +70,7 @@
     },
     "/crops": {
       "get": {
-        "tags": [
-          "system"
-        ],
+        "tags": ["system"],
         "summary": "Crops",
         "operationId": "crops_crops_get",
         "responses": {
@@ -101,9 +93,7 @@
     },
     "/indexer/status": {
       "get": {
-        "tags": [
-          "system"
-        ],
+        "tags": ["system"],
         "summary": "Indexer Status",
         "operationId": "indexer_status_indexer_status_get",
         "responses": {
@@ -122,9 +112,7 @@
     },
     "/sim/supply": {
       "get": {
-        "tags": [
-          "system"
-        ],
+        "tags": ["system"],
         "summary": "Sim Supply",
         "operationId": "sim_supply_sim_supply_get",
         "responses": {
@@ -143,9 +131,7 @@
     },
     "/auth/nonce": {
       "get": {
-        "tags": [
-          "auth"
-        ],
+        "tags": ["auth"],
         "summary": "Get Nonce",
         "operationId": "get_nonce_auth_nonce_get",
         "responses": {
@@ -164,9 +150,7 @@
     },
     "/auth/verify": {
       "post": {
-        "tags": [
-          "auth"
-        ],
+        "tags": ["auth"],
         "summary": "Verify",
         "operationId": "verify_auth_verify_post",
         "requestBody": {
@@ -205,9 +189,7 @@
     },
     "/auth/logout": {
       "post": {
-        "tags": [
-          "auth"
-        ],
+        "tags": ["auth"],
         "summary": "Logout",
         "operationId": "logout_auth_logout_post",
         "parameters": [
@@ -247,9 +229,7 @@
     },
     "/auth/me": {
       "get": {
-        "tags": [
-          "auth"
-        ],
+        "tags": ["auth"],
         "summary": "Me",
         "operationId": "me_auth_me_get",
         "parameters": [
@@ -296,9 +276,7 @@
     },
     "/trees": {
       "get": {
-        "tags": [
-          "trees"
-        ],
+        "tags": ["trees"],
         "summary": "List Trees",
         "operationId": "list_trees_trees_get",
         "responses": {
@@ -321,9 +299,7 @@
     },
     "/trees/{tree_id}": {
       "get": {
-        "tags": [
-          "trees"
-        ],
+        "tags": ["trees"],
         "summary": "Get Tree",
         "operationId": "get_tree_trees__tree_id__get",
         "parameters": [
@@ -363,9 +339,7 @@
     },
     "/trees/{tree_id}/farm-operations": {
       "get": {
-        "tags": [
-          "trees"
-        ],
+        "tags": ["trees"],
         "summary": "List Operations",
         "operationId": "list_operations_trees__tree_id__farm_operations_get",
         "parameters": [
@@ -407,9 +381,7 @@
         }
       },
       "post": {
-        "tags": [
-          "trees"
-        ],
+        "tags": ["trees"],
         "summary": "Add Operation",
         "operationId": "add_operation_trees__tree_id__farm_operations_post",
         "parameters": [
@@ -475,9 +447,7 @@
     },
     "/seasons": {
       "get": {
-        "tags": [
-          "seasons"
-        ],
+        "tags": ["seasons"],
         "summary": "List Seasons",
         "operationId": "list_seasons_seasons_get",
         "responses": {
@@ -500,9 +470,7 @@
     },
     "/seasons/{season_id}": {
       "get": {
-        "tags": [
-          "seasons"
-        ],
+        "tags": ["seasons"],
         "summary": "Get Season",
         "operationId": "get_season_seasons__season_id__get",
         "parameters": [
@@ -542,9 +510,7 @@
     },
     "/seasons/{season_id}/trees": {
       "get": {
-        "tags": [
-          "seasons"
-        ],
+        "tags": ["seasons"],
         "summary": "Season Trees",
         "operationId": "season_trees_seasons__season_id__trees_get",
         "parameters": [
@@ -588,9 +554,7 @@
     },
     "/seasons/{season_id}/capacity": {
       "get": {
-        "tags": [
-          "seasons"
-        ],
+        "tags": ["seasons"],
         "summary": "Season Capacity",
         "description": "Every day of the harvest window with how many trees are planned on it.",
         "operationId": "season_capacity_seasons__season_id__capacity_get",
@@ -635,9 +599,7 @@
     },
     "/reports": {
       "get": {
-        "tags": [
-          "seasons"
-        ],
+        "tags": ["seasons"],
         "summary": "List Reports",
         "operationId": "list_reports_reports_get",
         "parameters": [
@@ -664,11 +626,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "enum": [
-                    "Pending",
-                    "Approved",
-                    "Rejected"
-                  ],
+                  "enum": ["Pending", "Approved", "Rejected"],
                   "type": "string"
                 },
                 {
@@ -709,9 +667,7 @@
     },
     "/reports/{report_id}": {
       "get": {
-        "tags": [
-          "seasons"
-        ],
+        "tags": ["seasons"],
         "summary": "Get Report",
         "operationId": "get_report_reports__report_id__get",
         "parameters": [
@@ -751,9 +707,7 @@
     },
     "/report-evidence": {
       "post": {
-        "tags": [
-          "seasons"
-        ],
+        "tags": ["seasons"],
         "summary": "Add Evidence",
         "operationId": "add_evidence_report_evidence_post",
         "parameters": [
@@ -810,9 +764,7 @@
     },
     "/lots": {
       "get": {
-        "tags": [
-          "lots"
-        ],
+        "tags": ["lots"],
         "summary": "List Lots",
         "operationId": "list_lots_lots_get",
         "responses": {
@@ -835,9 +787,7 @@
     },
     "/lots/{lot_id}": {
       "get": {
-        "tags": [
-          "lots"
-        ],
+        "tags": ["lots"],
         "summary": "Get Lot",
         "operationId": "get_lot_lots__lot_id__get",
         "parameters": [
@@ -877,9 +827,7 @@
     },
     "/listings": {
       "get": {
-        "tags": [
-          "market"
-        ],
+        "tags": ["market"],
         "summary": "List Listings",
         "operationId": "list_listings_listings_get",
         "parameters": [
@@ -930,9 +878,7 @@
     },
     "/listings/{listing_id}": {
       "get": {
-        "tags": [
-          "market"
-        ],
+        "tags": ["market"],
         "summary": "Get Listing",
         "operationId": "get_listing_listings__listing_id__get",
         "parameters": [
@@ -972,9 +918,7 @@
     },
     "/trades": {
       "get": {
-        "tags": [
-          "market"
-        ],
+        "tags": ["market"],
         "summary": "List Trades",
         "operationId": "list_trades_trades_get",
         "parameters": [
@@ -1025,9 +969,7 @@
     },
     "/accounts/{address}/portfolio": {
       "get": {
-        "tags": [
-          "accounts"
-        ],
+        "tags": ["accounts"],
         "summary": "Portfolio",
         "operationId": "portfolio_accounts__address__portfolio_get",
         "parameters": [
@@ -1067,9 +1009,7 @@
     },
     "/analytics/money-supply": {
       "get": {
-        "tags": [
-          "analytics"
-        ],
+        "tags": ["analytics"],
         "summary": "Money Supply",
         "operationId": "money_supply_analytics_money_supply_get",
         "responses": {
@@ -1088,9 +1028,7 @@
     },
     "/analytics/stock": {
       "get": {
-        "tags": [
-          "analytics"
-        ],
+        "tags": ["analytics"],
         "summary": "Stock",
         "operationId": "stock_analytics_stock_get",
         "responses": {
@@ -1109,9 +1047,7 @@
     },
     "/analytics/prices": {
       "get": {
-        "tags": [
-          "analytics"
-        ],
+        "tags": ["analytics"],
         "summary": "Prices",
         "description": "Reference prices up to today. The simulation plans the whole series in advance; later days are\nnot shown, since no participant could know them yet (ADR-0004).",
         "operationId": "prices_analytics_prices_get",
@@ -1131,9 +1067,7 @@
     },
     "/hal/products": {
       "get": {
-        "tags": [
-          "analytics"
-        ],
+        "tags": ["analytics"],
         "summary": "Hal Products",
         "operationId": "hal_products_hal_products_get",
         "responses": {
@@ -1156,9 +1090,7 @@
     },
     "/hal/purchases": {
       "get": {
-        "tags": [
-          "analytics"
-        ],
+        "tags": ["analytics"],
         "summary": "Hal Purchases",
         "operationId": "hal_purchases_hal_purchases_get",
         "parameters": [
@@ -1219,9 +1151,7 @@
     },
     "/data/sources": {
       "get": {
-        "tags": [
-          "data"
-        ],
+        "tags": ["data"],
         "summary": "Data Sources",
         "operationId": "data_sources_data_sources_get",
         "responses": {
@@ -1240,9 +1170,7 @@
     },
     "/feed/latest": {
       "get": {
-        "tags": [
-          "data"
-        ],
+        "tags": ["data"],
         "summary": "Feed Latest",
         "operationId": "feed_latest_feed_latest_get",
         "parameters": [
@@ -1283,9 +1211,7 @@
     },
     "/ml/evaluation": {
       "get": {
-        "tags": [
-          "ml"
-        ],
+        "tags": ["ml"],
         "summary": "Evaluation",
         "operationId": "evaluation_ml_evaluation_get",
         "responses": {
@@ -1312,9 +1238,7 @@
     },
     "/analytics/forecast": {
       "get": {
-        "tags": [
-          "ml"
-        ],
+        "tags": ["ml"],
         "summary": "Forecast",
         "operationId": "forecast_analytics_forecast_get",
         "parameters": [
@@ -1370,9 +1294,7 @@
     },
     "/seasons/{season_id}/risk": {
       "get": {
-        "tags": [
-          "risk"
-        ],
+        "tags": ["risk"],
         "summary": "Season Risk",
         "operationId": "season_risk_seasons__season_id__risk_get",
         "parameters": [
@@ -1412,9 +1334,7 @@
     },
     "/analytics/risk-calendar": {
       "get": {
-        "tags": [
-          "risk"
-        ],
+        "tags": ["risk"],
         "summary": "Risk Calendar",
         "operationId": "risk_calendar_analytics_risk_calendar_get",
         "parameters": [
@@ -1453,11 +1373,65 @@
         }
       }
     },
+    "/seasons/{season_id}/plan": {
+      "get": {
+        "tags": ["plan"],
+        "summary": "Season Plan",
+        "operationId": "season_plan_seasons__season_id__plan_get",
+        "parameters": [
+          {
+            "name": "season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Season Id"
+            }
+          },
+          {
+            "name": "account",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Account"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeasonPlanOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/metadata/v1/trees/{token}": {
       "get": {
-        "tags": [
-          "metadata"
-        ],
+        "tags": ["metadata"],
         "summary": "Tree Metadata",
         "operationId": "tree_metadata_metadata_v1_trees__token__get",
         "parameters": [
@@ -1499,9 +1473,7 @@
     },
     "/metadata/v1/lots/{token}": {
       "get": {
-        "tags": [
-          "metadata"
-        ],
+        "tags": ["metadata"],
         "summary": "Lot Metadata",
         "operationId": "lot_metadata_metadata_v1_lots__token__get",
         "parameters": [
@@ -1564,12 +1536,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "key",
-          "label",
-          "hint",
-          "address"
-        ],
+        "required": ["key", "label", "hint", "address"],
         "title": "ActorOut"
       },
       "AgreementOut": {
@@ -1588,11 +1555,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "kind",
-          "beneficiary_share_bps",
-          "fixed_fee_wei"
-        ],
+        "required": ["kind", "beneficiary_share_bps", "fixed_fee_wei"],
         "title": "AgreementOut"
       },
       "CapacityDayOut": {
@@ -1611,11 +1574,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "day",
-          "planned",
-          "capacity"
-        ],
+        "required": ["day", "planned", "capacity"],
         "title": "CapacityDayOut"
       },
       "CheckOut": {
@@ -1634,11 +1593,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "name",
-          "ok",
-          "detail"
-        ],
+        "required": ["name", "ok", "detail"],
         "title": "CheckOut"
       },
       "ClaimableOut": {
@@ -1653,10 +1608,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "lot_id",
-          "claimable"
-        ],
+        "required": ["lot_id", "claimable"],
         "title": "ClaimableOut"
       },
       "ClockOut": {
@@ -1679,10 +1631,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "day",
-          "date"
-        ],
+        "required": ["day", "date"],
         "title": "ClockOut"
       },
       "ConfigOut": {
@@ -1719,14 +1668,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "chain_id",
-          "rpc_url",
-          "contracts",
-          "siwe_domain",
-          "siwe_uri",
-          "actors"
-        ],
+        "required": ["chain_id", "rpc_url", "contracts", "siwe_domain", "siwe_uri", "actors"],
         "title": "ConfigOut"
       },
       "CropOut": {
@@ -1749,12 +1691,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "crop_id",
-          "code",
-          "name",
-          "variety"
-        ],
+        "required": ["crop_id", "code", "name", "variety"],
         "title": "CropOut"
       },
       "CropStockOut": {
@@ -1768,10 +1705,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "crop_id",
-          "stock"
-        ],
+        "required": ["crop_id", "stock"],
         "title": "CropStockOut"
       },
       "DataIssueCountOut": {
@@ -1794,12 +1728,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "source",
-          "rule",
-          "severity",
-          "count"
-        ],
+        "required": ["source", "rule", "severity", "count"],
         "title": "DataIssueCountOut"
       },
       "DataSourceOut": {
@@ -1899,11 +1828,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "sources",
-          "issues",
-          "attributions"
-        ],
+        "required": ["sources", "issues", "attributions"],
         "title": "DataSourcesOut"
       },
       "EvidenceIn": {
@@ -1934,13 +1859,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "season_id",
-          "tree_id",
-          "grams",
-          "grade",
-          "document"
-        ],
+        "required": ["season_id", "tree_id", "grams", "grade", "document"],
         "title": "EvidenceIn"
       },
       "EvidenceOut": {
@@ -1951,9 +1870,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "report_hash"
-        ],
+        "required": ["report_hash"],
         "title": "EvidenceOut"
       },
       "FarmOperationIn": {
@@ -1965,14 +1882,7 @@
           },
           "operation_type": {
             "type": "string",
-            "enum": [
-              "irrigation",
-              "fertilization",
-              "spraying",
-              "pruning",
-              "inspection",
-              "other"
-            ],
+            "enum": ["irrigation", "fertilization", "spraying", "pruning", "inspection", "other"],
             "title": "Operation Type"
           },
           "quantity": {
@@ -2019,10 +1929,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "day",
-          "operation_type"
-        ],
+        "required": ["day", "operation_type"],
         "title": "FarmOperationIn"
       },
       "FarmOperationOut": {
@@ -2222,14 +2129,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "today",
-          "hal_feed",
-          "heartbeat_days",
-          "max_deviation_bps",
-          "latest",
-          "recent"
-        ],
+        "required": ["today", "hal_feed", "heartbeat_days", "max_deviation_bps", "latest", "recent"],
         "title": "FeedOut"
       },
       "FeedReportOut": {
@@ -2360,11 +2260,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "crop_id",
-          "day",
-          "available"
-        ],
+        "required": ["crop_id", "day", "available"],
         "title": "ForecastOut"
       },
       "ForecastPointOut": {
@@ -2408,17 +2304,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "horizon",
-          "family",
-          "cutoff",
-          "target_day",
-          "q05",
-          "q10",
-          "q50",
-          "q90",
-          "q95"
-        ],
+        "required": ["horizon", "family", "cutoff", "target_day", "q05", "q10", "q50", "q90", "q95"],
         "title": "ForecastPointOut"
       },
       "HTTPValidationError": {
@@ -2454,12 +2340,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "day",
-          "crop_id",
-          "grams",
-          "total_price"
-        ],
+        "required": ["day", "crop_id", "grams", "total_price"],
         "title": "HalDayOut"
       },
       "HalProductOut": {
@@ -2560,16 +2441,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "seller",
-          "lot_id",
-          "crop_id",
-          "grade",
-          "day",
-          "grams",
-          "total_price",
-          "block_number"
-        ],
+        "required": ["seller", "lot_id", "crop_id", "grade", "day", "grams", "total_price", "block_number"],
         "title": "HalPurchaseOut"
       },
       "HolderOut": {
@@ -2584,10 +2456,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "account",
-          "balance"
-        ],
+        "required": ["account", "balance"],
         "title": "HolderOut"
       },
       "IndexerStatusOut": {
@@ -2809,11 +2678,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "lot_id",
-          "balance",
-          "status"
-        ],
+        "required": ["lot_id", "balance", "status"],
         "title": "LotHoldingOut"
       },
       "LotOut": {
@@ -2899,10 +2764,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "address",
-          "roles"
-        ],
+        "required": ["address", "roles"],
         "title": "MeOut"
       },
       "MlEvaluationOut": {
@@ -2953,15 +2815,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "id",
-          "created_at",
-          "data_hash",
-          "selected",
-          "periods",
-          "cutoffs",
-          "metrics"
-        ],
+        "required": ["id", "created_at", "data_hash", "selected", "periods", "cutoffs", "metrics"],
         "title": "MlEvaluationOut"
       },
       "MlMetricOut": {
@@ -3072,13 +2926,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "total_minted",
-          "total_held",
-          "minted_by_reason",
-          "held_by_group",
-          "checks"
-        ],
+        "required": ["total_minted", "total_held", "minted_by_reason", "held_by_group", "checks"],
         "title": "MoneySupplyOut"
       },
       "NonceOut": {
@@ -3106,14 +2954,224 @@
           }
         },
         "type": "object",
-        "required": [
-          "nonce",
-          "expires_at",
-          "domain",
-          "uri",
-          "chain_id"
-        ],
+        "required": ["nonce", "expires_at", "domain", "uri", "chain_id"],
         "title": "NonceOut"
+      },
+      "PlanDayOut": {
+        "properties": {
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "mean": {
+            "type": "number",
+            "title": "Mean"
+          },
+          "tail90": {
+            "type": "number",
+            "title": "Tail90"
+          },
+          "tail95": {
+            "type": "number",
+            "title": "Tail95"
+          },
+          "p_loss": {
+            "type": "number",
+            "title": "P Loss"
+          },
+          "price_b": {
+            "type": "number",
+            "title": "Price B"
+          },
+          "survival": {
+            "type": "number",
+            "title": "Survival"
+          },
+          "quality": {
+            "type": "number",
+            "title": "Quality"
+          },
+          "p_rain": {
+            "type": "number",
+            "title": "P Rain"
+          }
+        },
+        "type": "object",
+        "required": ["day", "mean", "tail90", "tail95", "p_loss", "price_b", "survival", "quality", "p_rain"],
+        "title": "PlanDayOut",
+        "description": "One window day of the harvest recommendation (M6.4, ADR-0007). Values are SIM per kg of\nexpected harvest (floats: model outputs, not chain amounts)."
+      },
+      "PlanModelOut": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "input_hash": {
+            "type": "string",
+            "title": "Input Hash"
+          },
+          "scenarios": {
+            "type": "integer",
+            "title": "Scenarios"
+          },
+          "weather_from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weather From"
+          },
+          "weather_to": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weather To"
+          },
+          "price_years": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Price Years"
+          },
+          "alpha": {
+            "type": "number",
+            "title": "Alpha"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "input_hash",
+          "scenarios",
+          "weather_from",
+          "weather_to",
+          "price_years",
+          "alpha"
+        ],
+        "title": "PlanModelOut"
+      },
+      "PlanShareOut": {
+        "properties": {
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "share": {
+            "type": "number",
+            "title": "Share"
+          }
+        },
+        "type": "object",
+        "required": ["day", "share"],
+        "title": "PlanShareOut"
+      },
+      "PlanSplitOut": {
+        "properties": {
+          "lam": {
+            "type": "number",
+            "title": "Lam"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/PlanShareOut"
+            },
+            "type": "array",
+            "title": "Days"
+          },
+          "mean": {
+            "type": "number",
+            "title": "Mean"
+          },
+          "tail": {
+            "type": "number",
+            "title": "Tail"
+          }
+        },
+        "type": "object",
+        "required": ["lam", "days", "mean", "tail"],
+        "title": "PlanSplitOut"
+      },
+      "PlanTrackOut": {
+        "properties": {
+          "splits": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Splits"
+          },
+          "chosen_all": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chosen All"
+          },
+          "chosen_mine": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chosen Mine"
+          },
+          "earliest": {
+            "type": "number",
+            "title": "Earliest"
+          },
+          "best": {
+            "type": "number",
+            "title": "Best"
+          },
+          "best_day": {
+            "type": "integer",
+            "title": "Best Day"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/PlanValueOut"
+            },
+            "type": "array",
+            "title": "Days"
+          }
+        },
+        "type": "object",
+        "required": ["splits", "chosen_all", "chosen_mine", "earliest", "best", "best_day", "days"],
+        "title": "PlanTrackOut",
+        "description": "Recommendation vs what happened, once the season is finalized (SIM per expected kg)."
+      },
+      "PlanValueOut": {
+        "properties": {
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "value": {
+            "type": "number",
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": ["day", "value"],
+        "title": "PlanValueOut"
       },
       "PortfolioOut": {
         "properties": {
@@ -3162,15 +3220,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "address",
-          "sim_balance",
-          "trees",
-          "lots",
-          "claimables",
-          "beneficiary_of",
-          "listings"
-        ],
+        "required": ["address", "sim_balance", "trees", "lots", "claimables", "beneficiary_of", "listings"],
         "title": "PortfolioOut"
       },
       "PricePointOut": {
@@ -3189,11 +3239,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "day",
-          "price_per_gram",
-          "source"
-        ],
+        "required": ["day", "price_per_gram", "source"],
         "title": "PricePointOut"
       },
       "PriceSeriesOut": {
@@ -3215,11 +3261,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "crop_id",
-          "grade",
-          "points"
-        ],
+        "required": ["crop_id", "grade", "points"],
         "title": "PriceSeriesOut"
       },
       "PricesOut": {
@@ -3240,10 +3282,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "series",
-          "hal_daily"
-        ],
+        "required": ["series", "hal_daily"],
         "title": "PricesOut"
       },
       "ProvenanceOut": {
@@ -3266,12 +3305,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "report_id",
-          "season_id",
-          "tree_id",
-          "grams"
-        ],
+        "required": ["report_id", "season_id", "tree_id", "grams"],
         "title": "ProvenanceOut"
       },
       "ReportOut": {
@@ -3458,10 +3492,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "location",
-          "available"
-        ],
+        "required": ["location", "available"],
         "title": "RiskCalendarOut"
       },
       "RiskDayOut": {
@@ -3500,16 +3531,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "day",
-          "survival",
-          "p_a",
-          "p_b",
-          "p_c",
-          "p_rain",
-          "p_frost",
-          "p_crack"
-        ],
+        "required": ["day", "survival", "p_a", "p_b", "p_c", "p_rain", "p_frost", "p_crack"],
         "title": "RiskDayOut",
         "description": "Expected harvest risk of one window day (M6.2, ADR-0005): climatology, not a forecast."
       },
@@ -3525,10 +3547,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "contract",
-          "role"
-        ],
+        "required": ["contract", "role"],
         "title": "RoleOut"
       },
       "SeasonOut": {
@@ -3635,6 +3654,105 @@
         ],
         "title": "SeasonOut"
       },
+      "SeasonPlanOut": {
+        "properties": {
+          "season_id": {
+            "type": "integer",
+            "title": "Season Id"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "label": {
+            "type": "string",
+            "const": "decision_support",
+            "title": "Label"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "as_of_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Day"
+          },
+          "as_of_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Date"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanModelOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/PlanDayOut"
+            },
+            "type": "array",
+            "title": "Days"
+          },
+          "splits": {
+            "items": {
+              "$ref": "#/components/schemas/PlanSplitOut"
+            },
+            "type": "array",
+            "title": "Splits"
+          },
+          "tracking": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanTrackOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": ["season_id", "enabled", "label"],
+        "title": "SeasonPlanOut"
+      },
       "SeasonRiskOut": {
         "properties": {
           "season_id": {
@@ -3703,11 +3821,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "season_id",
-          "enabled",
-          "label"
-        ],
+        "required": ["season_id", "enabled", "label"],
         "title": "SeasonRiskOut"
       },
       "SignInIn": {
@@ -3724,10 +3838,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "message",
-          "signature"
-        ],
+        "required": ["message", "signature"],
         "title": "SignInIn"
       },
       "SimMintOut": {
@@ -3750,12 +3861,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "block_number",
-          "to",
-          "amount",
-          "reason"
-        ],
+        "required": ["block_number", "to", "amount", "reason"],
         "title": "SimMintOut"
       },
       "SimSupplyOut": {
@@ -3773,10 +3879,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "total_supply",
-          "mints"
-        ],
+        "required": ["total_supply", "mints"],
         "title": "SimSupplyOut"
       },
       "StockOut": {
@@ -3800,11 +3903,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "total",
-          "by_crop",
-          "checks"
-        ],
+        "required": ["total", "by_crop", "checks"],
         "title": "StockOut"
       },
       "StockRowOut": {
@@ -3839,15 +3938,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "approved",
-          "claimed",
-          "claimable",
-          "lost",
-          "circulating",
-          "consumed",
-          "wasted"
-        ],
+        "required": ["approved", "claimed", "claimable", "lost", "circulating", "consumed", "wasted"],
         "title": "StockRowOut"
       },
       "TradeOut": {
@@ -4030,14 +4121,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "season_id",
-          "tree_id",
-          "beneficiary",
-          "planned",
-          "harvest_day",
-          "latest_report_id"
-        ],
+        "required": ["season_id", "tree_id", "beneficiary", "planned", "harvest_day", "latest_report_id"],
         "title": "TreeSeasonOut"
       },
       "ValidationError": {
@@ -4073,11 +4157,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "loc",
-          "msg",
-          "type"
-        ],
+        "required": ["loc", "msg", "type"],
         "title": "ValidationError"
       },
       "WeekRiskOut": {
@@ -4109,14 +4189,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "week",
-          "start",
-          "p_frost",
-          "p_hard_frost",
-          "rain_day_share",
-          "p_heat"
-        ],
+        "required": ["week", "start", "p_frost", "p_hard_frost", "rain_day_share", "p_heat"],
         "title": "WeekRiskOut"
       }
     }

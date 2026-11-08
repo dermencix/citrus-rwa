@@ -70,6 +70,34 @@ test("admin opens the season and takes the snapshot", async () => {
   await expect(page.getByRole("button", { name: "Hasadı başlat" })).toBeVisible();
 });
 
+function citrus(...args: string[]) {
+  execFileSync(uvBin(), ["run", "citrus", ...args], {
+    cwd: BACKEND_DIR,
+    env: { ...process.env, ...BACKEND_ENV },
+    stdio: "pipe",
+  });
+}
+
+test("Ayşe applies the decision panel's recommendation (M6.4)", async () => {
+  // The M1 scenario has no real data: a labelled synthetic recommendation stands in for one.
+  await openAs("ayse", "/seasons/1");
+  await expect(page.getByText(/Bu sezon için hasat önerisi yok/)).toBeVisible();
+  citrus("plan", "demo", "--season", "1");
+  await page.reload();
+  await expect(page.getByText("Gösterim verisi")).toBeVisible();
+  await expect(page.getByText("Karar desteğidir, garanti değildir.", { exact: false })).toBeVisible();
+  await page.getByLabel("Risk tercihi").fill("3"); // lambda = 1
+  await expect(page.getByText(/Risk tercihi: Temkinli/)).toBeVisible();
+  const plan = await api<{ splits: { lam: number; days: { day: number; share: number }[] }[] }>(
+    "/seasons/1/plan",
+  );
+  const days = plan.splits.find((s) => s.lam === 1)!.days;
+  const best = days.reduce((a, b) => (b.share > a.share ? b : a), days[0]!).day;
+  await page.getByRole("button", { name: /Öneriyi uygula/ }).click();
+  await expectDone();
+  await expect(page.getByRole("cell", { name: `Gün ${best} · `, exact: false })).toBeVisible();
+});
+
 test("Ayşe, the season beneficiary, picks day 100", async () => {
   await openAs("ayse", "/seasons/1");
   // M6.2: the M1 scenario has no harvest risk, and the card says so.
