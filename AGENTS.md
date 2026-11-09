@@ -16,6 +16,7 @@ Citrus, eğitim amaçlı bir tarımsal dijital ikiz + blockchain + emtia piyasas
 | `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı + ağaç değerlemesi (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ · ağaç değerlemesi ✅ |
 | `scenarios/` | Senaryo YAML dosyaları: `kumluca-2026` (M1 akışı, tek ağaç), `kumluca-100` (M4 simülasyonu) | — |
 | `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ |
+| `engine/` | Rust eşleştirme motoru (M7, ayrı süreç; [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md)) | planlanan, M7.3 |
 | `scripts/` | Geliştirme ortamı script'leri | — |
 | `data/` | Gerçek veri önbelleği (`raw/`), üretilen veri setleri (`datasets/`), model kartları ve geriye dönük tahminler (`ml/`), risk raporları (`risk/`), hasat planı raporları ve koşu sonuçları (`plan/`); **git'e girmez** (ADR-0003) | — |
 | `docs/` | Tasarım dokümanı, ADR'ler, araştırma notları (`research/`) | — |
@@ -182,3 +183,4 @@ TypeScript 5.9'da sabit: typescript-eslint `<6.1`, openapi-typescript `^5` istiy
 
 - Özel anahtar, `.env` veya mnemonic commit edilmez. Yerel script'ler yalnızca Anvil'in herkese açık test mnemonic'ini kullanır ve `chainid == 31337` kontrolü yapar.
 - Proje mainnet'e deploy edilmez.
+- (M7, taslak; M7.2/M7.4'te yürürlüğe girer) Borsa operatörü `citrus settle`, `citrus simulate` ve `citrus feed` gibi yerel bir aktör aracıdır: yalnızca chain 31337'de, Anvil'in kilidi açık hesabı 18 ile ve yalnızca `SETTLER_ROLE` üzerinden `settle` gönderir; anahtar tutmaz. Emir yapısı ve kurallar [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md)'dadır.

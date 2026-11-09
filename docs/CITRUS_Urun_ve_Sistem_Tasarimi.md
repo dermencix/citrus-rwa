@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.9 (ağaç değerlemesi)  
+**Sürüm:** 0.10 (M7.1 borsa tasarımı)  
 **Tarih:** 9 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -302,6 +302,20 @@ flowchart TB
     AI[ML / Analytics - ileri sürüm] -.-> API
 ```
 
+**v0.4 borsası (M7, planlanan, [ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md)):** Eşleştirme motoru ayrı bir Rust sürecidir; uzlaşmayı bir operatör süreci zincire gönderir. Diğer her şey yukarıdaki modüler monolitte kalır.
+
+```mermaid
+flowchart LR
+    WEB[Web App] -->|EIP-712 imzalı emir, iptal| API[FastAPI]
+    API -->|doğrulanmış emir, HTTP| ENG[Rust eşleştirme motoru]
+    ENG -->|defter ve işlem akışı, WebSocket| WEB
+    ENG -->|sıralı olay kaydı| DB[(PostgreSQL)]
+    OP[Operatör - citrus settle] -->|eşleşmeleri okur| DB
+    OP -->|settle Fill dizisi| SET[CitrusSpotSettlement]
+    SET --> CHAIN[Yerel EVM]
+    CHAIN -->|eth_getLogs| IDX[Indexer] --> DB
+```
+
 ### 7.1. Teknoloji yığını
 
 | Katman | Tercih | Not |
@@ -447,6 +461,27 @@ stateDiagram-v2
 
 Parti durumu saklanmaz; `SimClock` ve arz bilgisinden okunduğu anda hesaplanır.
 
+**Borsa emri ve dolumu (M7, [ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md)):** Emir zincir dışında yaşar; zincir yalnızca dolum miktarını, iptali ve epoch'u bilir.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Alindi: imzalı emir API'ye gelir
+    Alindi --> Reddedildi: imza, adım, parti, bakiye veya postOnly kuralı
+    Alindi --> Acik: motor kabul eder (sıra no)
+    Acik --> KismenDoldu: eşleşme
+    KismenDoldu --> KismenDoldu: eşleşme
+    Acik --> Doldu
+    KismenDoldu --> Doldu
+    Acik --> Iptal: kullanıcı (motor ya da zincir)
+    KismenDoldu --> Iptal
+    Acik --> SuresiDoldu: validUntilDay ya da parti son günü geçti
+    KismenDoldu --> SuresiDoldu
+    Acik --> Bayat: bozulan dolumda suçlu taraf
+    KismenDoldu --> Bayat
+```
+
+Dolum: `Eşleşti → Gönderildi → Uzlaştı | Bozuldu`. Bir dolum zincirde uzlaşana kadar bakiyelere yansımaz.
+
 ### 8.4. Pazaryeri kuralları
 
 - **Emanetsiz:** Satıcı `approve` / `setApprovalForAll` verir, varlık satış anına kadar satıcıda kalır.
@@ -455,6 +490,16 @@ Parti durumu saklanmaz; `SimClock` ve arz bilgisinden okunduğu anda hesaplanır
 - **Bayat ilan:** Satıcının bakiyesi veya onayı artık yoksa alım temiz bir hata ile revert eder. API her ilan için `fillable_amount` alanını satıcının bakiyesi, onayı ve partinin geçerliliğinden okuma anında hesaplar (saklanmaz).
 - **Komisyon:** `feeBps` parametresi, hazine adresine gider. `fee = floor(toplam × feeBps / 10000)`, satıcıya `toplam − fee`.
 - **Reentrancy:** `safeTransfer` alıcı kontratı geri çağırdığı için checks-effects-interactions sırası ve `ReentrancyGuard` zorunludur.
+
+**Borsa kuralları (M7, [ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md)):**
+- **Defter:** Her `lotId` ayrı bir defter. Süresi dolmuş ya da arzı 0 olan partide emir alınmaz. Ağaçlar borsada işlem görmez; sabit fiyatlı pazar yan yana kalır.
+- **Emir:** Yalnızca limit, kısmi dolumlu, `validUntilDay`'e kadar; isteğe bağlı `postOnly`. Fiyat adımı 0,01 SIM/kg (10¹³ wei/g), en küçük emir 1 kg.
+- **EIP-712:** Domain `CitrusSpotSettlement` / `1`. `Order(address trader,uint8 side,uint256 lotId,uint256 amount,uint256 pricePerGram,uint32 validUntilDay,uint64 epoch,uint256 salt,bool postOnly)`.
+- **Eşleştirme:** Fiyat, sonra kabul sırası. İşlem maker fiyatından. Aynı adresin emirleri eşleşmez.
+- **Komisyon:** Maker %0, taker `feeBps`, hazineye; `floor` ile yuvarlanır.
+- **Uzlaşma:** Yalnızca `SETTLER_ROLE` (operatör) `settle(Fill[])` çağırır. Her dolum kendi içinde atomik; başarısız dolum yalnızca kendisini geri alır (`FillFailed`).
+- **İptal:** Motorda veya zincirde `cancel(order)`; hepsi için `incrementEpoch()`. Zincirdeki iptal operatöre ihtiyaç duymaz.
+- **Emanetsiz:** Kontrat uzlaşmada onayla çeker. Zincirde başarısız olan dolum "bozuldu" sayılır, suçlu emir bayat işaretlenir.
 
 ### 8.5. Kontrat invariant'ları
 
@@ -475,6 +520,15 @@ Parti durumu saklanmaz; `SimClock` ve arz bilgisinden okunduğu anda hesaplanır
 15. Hal'in harcadığı SIM bütçesini, günlük alımı da günlük limiti aşamaz. Bir satışı parçalara bölmek tek satıştan fazla ödeme getirmez (`HalBuyer.t.sol`: fuzz + invariant).
 16. (M5) Fiyat feed'inde bir (ürün, kalite) için rapor günü kesin artar ve `SimClock.today()`'yi geçemez; yalnızca `FEEDER_ROLE` sahibinin imzaladığı rapor kabul edilir.
 17. (M5) `syncFromFeed` sonrası Hal referans fiyatı, o (ürün, kalite) için bayat olmayan son feed fiyatına eşittir.
+
+Borsa (M7, [ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md); M7.2'de test edilecek):
+
+18. Bir emrin zincirdeki toplam dolumu emrin miktarını aşamaz.
+19. İptal edilmiş, epoch'u geçmiş, `validUntilDay`'i geçmiş veya partisi süresi dolmuş emir uzlaşmaz.
+20. Her dolumda işlem fiyatı alıcının limitinin üstünde ve satıcının limitinin altında olamaz; iki emir aynı partide ve zıt yönde olmalıdır.
+21. Her dolumda `alıcının ödediği = satıcının aldığı + komisyon` ve ürün ile ödeme birlikte el değiştirir ya da hiçbiri değişmez.
+22. Yalnızca `SETTLER_ROLE` sahibi `settle` çağırabilir; imzası geçersiz emir uzlaşmaz.
+23. Aynı imzalı emri tekrar göndermek (aynı ya da başka bir çağrıda) emrin miktarından fazla dolum yaratamaz.
 
 **Test stratejisi:** Normal akış testleri, yetkisiz işlem testleri, uç durumlar (0 g hasat, hiç gün seçmeyen hak sahibi, ERC-1155 kabul etmeyen alıcı, bayat ilan), Foundry fuzz ve invariant testleri, Playwright E2E.
 
@@ -518,6 +572,8 @@ M6.1b ile eklenenler (off-chain, yalnızca `citrus data` yazar): `fx_daily` (ECB
 M6.1 ile eklenenler (off-chain, yalnızca `citrus ml run` yazar): `ml_evaluations` (config, metrikler, seçilen model, data_hash), `price_forecasts` (değerlendirme, ürün, origin haftası, ufuk ve aile başına kalibre edilmiş log oran quantile'ları); `price_observations.real_date` (simülasyon gününün oynadığı gerçek tarih).
 
 M5 ile eklenenler (off-chain): `market_prices` (kaynak, işlem günü, ürün, cins, tür, ortalama/en düşük/en yüksek fiyat, hacim), `weather_daily`, `cpi_monthly`, `data_issues` (doğrulama kuralına takılan satırlar), `feed_evidence` (feed raporunun `sourceHash`'inin kaynağı). Projeksiyonlar: `price_feed_reports`; `hal_products`'a referans fiyatın kaynak günü.
+
+M7 ile eklenecekler (M7.4, planlanan, [ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md)): `spot_orders` (imzalı emir, hash, durum, kalan miktar), `spot_fills` (eşleşme, uzlaşma durumu, tx), `engine_log` (motorun sıralı olay kaydı; yalnızca motor yazar). Zincirdeki `CitrusSpotSettlement` event'leri projeksiyon tablolarına indexer ile girer.
 
 Ağaç değerlemesi ile eklenenler (ADR-0008): `valuation_bases` (ürün × SimClock günü: sıradaki sezonun kg başına değeri ve kötü %10'u, senaryo sayısı, fiyat yılları, girdi özeti, iskonto oranı, ufuk, pay) ve `tree_valuations` (ağaç × gün: sezon başına beklenen gram ve hak sahibinin net SIM-wei payı). Yalnızca `citrus simulate` yazar; API okur.
 
@@ -668,6 +724,7 @@ Kaynak seçenekleri:
 
 - **v0.1:** Zincir üstü, emanetsiz, sabit fiyatlı ilanlar.
 - **v0.4:** Standart partiler üzerinde limit emirleri, fiyat-zaman önceliği ve order book. Doğal mimari: emirler zincir dışında **EIP-712 ile imzalanır**, Rust eşleştirme motoru eşleştirir, uzlaşma (settlement) zincirde atomik yapılır.
+  M7.1 kararları ([ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md)): parti başına defter, emanetsiz onay modeli, yalnızca limit emir, maker %0 / taker %1, işlem maker fiyatından, uzlaşmayı yalnızca operatör gönderir (fiyat ve miktar için değil, sıra ve canlılık için güvenilir), motor ayrı bir Rust süreci ve sıralı olay kaydından kurtarılır. Sabit fiyatlı pazar yan yana kalır.
 
 ### 12.3. Forward → futures
 
@@ -756,6 +813,35 @@ Ağaç NFT'sinin değeri §11.3'teki indirgenmiş nakit akışıyla hesaplanır 
 *Durum:* ✅ `citrus simulate` değer tabanını gün 0'da ve her sezon açılışında yazar; `/valuation/trees` bugünkü değeri ve %4/%8/%12 duyarlılığını döner; ağaç sayfasında sezon sezon nakit akışı tablosu var. `citrus plan value` raporuna göre kumluca-100'de gün 0 itibarıyla ortalama ağaç değeri ürüne göre ~10.000–27.000 SIM; üreticinin liste fiyatı (800–1.300 SIM) bunun 10–26'da biri. Liste fiyatları değiştirilmedi.
 
 **Bonus:** Arkadaşlara göstermek için bir testnet'e (ör. Base Sepolia) deploy.
+
+### 13.1.2. v0.4 milestone'ları (M7 — Spot Exchange)
+
+M7 altı adıma bölünür; kararlar [ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md), araştırma [m7-spot-piyasa.md](research/m7-spot-piyasa.md). Uzlaşma kontratı motordan önce gelir: emir yapısını ve kuralları o sabitler. Botsuz simülasyon borsayı kullanmaz; hash'ler değişmez.
+
+**M7.1 — Spot piyasa tasarımı ve emir yaşam döngüsü**
+Enstrüman, emir türü, birimler, komisyon, EIP-712 emri, replay koruması, operatör ve güven modeli, Rust–Python sınırı; emir ve dolum durum makineleri; planlanan invariant'lar.
+*Bitti sayılır:* Kararlar ADR'de, durum makineleri ve invariant'lar bu dokümanda; kumluca-100 likiditesi ölçülmüş; tarayıcıdan EIP-712 imzası denenmiş.
+*Durum:* ✅ Kararlar [ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md)'da. kumluca-100'ün tam koşusunda 48 parti var (medyan 146 kg, ömrü 27–67 gün); parti başına yalnızca 2–3 hak sahibi bulunuyor ve ürünün %71'i Hal'e gidiyor. Bu yüzden parti başına defterler botsuz neredeyse boş kalır; M7.6 piyasa yapıcısı gerekli. Önerilen `Order` yapısı Anvil'de `eth_signTypedData_v4` ile imzalandı; viem ve Python aynı özeti ve imzalayanı buldu. Ayrıntılar araştırma notunda.
+
+**M7.2 — Uzlaşma kontratı**
+`CitrusSpotSettlement`: imza doğrulama, emir başına dolum kaydı, iptal ve epoch, adım ve en küçük miktar, son gün kontrolü, dolum başına atomik takas ve komisyon, `SETTLER_ROLE`.
+*Bitti sayılır:* §8.5 #18–23 Foundry'de (birim, fuzz, invariant) test edilmiş; toplam korunur; yetkisiz çağıran revert eder; Python'da aynı typehash'le imzalanan emir kontratta doğrulanır.
+
+**M7.3 — Rust eşleştirme motoru**
+`engine/`: parti başına fiyat-zaman öncelikli defter, kısmi dolum, kendisiyle işlemi önleme, postOnly, gün değişiminde süre dolumu, sıralı olay kaydı ve ondan yeniden kurulum.
+*Bitti sayılır:* Birim ve rastgele girdili testler; aynı girdi sırası aynı eşleşmeleri verir; kayıttan kurulan defter canlı defterle aynı; kısa bir hız ölçümü.
+
+**M7.4 — Backend, indexer ve motor entegrasyonu**
+API'de emir alma ve doğrulama, motorla bağlantı, `citrus settle` operatörü, yeni event handler'ları ve `verify` kapsamı, bozulan eşleşme akışı, çökme sonrası kurtarma.
+*Bitti sayılır:* İmzalı emir → eşleşme → uzlaşma → indexer → API uçtan uca testli; motor ve operatör öldürülüp başlatılınca defter ve dolumlar tutarlı.
+
+**M7.5 — Borsa arayüzü**
+Emir girişi (EIP-712 imza adımı), derinlik, açık emirler, işlem geçmişi, iptal ve toplu iptal; güven modeli notu.
+*Bitti sayılır:* E2E'de emir ver → eşleş → uzlaş → bakiyeler doğru; iptal çalışır.
+
+**M7.6 — Piyasa yapıcı ve trader botları**
+Python botları (Anvil hesapları, `eth_signTypedData_v4`), `citrus simulate` içinde isteğe bağlı; spread, derinlik, kayma ve uzlaşma gecikmesi ölçümleri; stres koşusu.
+*Bitti sayılır:* Botsuz hash'ler aynı; aynı seed aynı sonucu verir; rapor yayımlanır; stres koşusunda tutarlılık kontrolleri temiz.
 
 ### 13.2. Ek araştırma (isteğe bağlı)
 
@@ -916,6 +1002,13 @@ Bunlar ilgili milestone'a gelindiğinde küçük ADR'lerle kapatılır.
 | Hasadın günlere bölünmesi | ✅ ADR-0006 | Ortalama–CVaR LP; senaryolar hava yılı × fiyat yılı (bağımsız varsayılır); M6.1 fanı yerine seviyeye ölçeklenmiş geçmiş yollar; karar zincir dışında |
 | Karar destek paneli | ✅ ADR-0007 | Öneri simülasyonda as-of hesaplanır ve saklanır, API okur; λ ızgaraya oturur; gerçekleşen yalnızca sezon kapanınca; uygulama ağaç başına kullanıcı imzasıyla |
 | Hal bütçesinin yenilenmesi | ✅ ADR-0006 | İsteğe bağlı `hal.budget_per_marketing_year_sim`: her pazarlama yılı başında açık mint ile tamamlanır; yoksa M4 davranışı |
+| Borsa enstrümanı | ✅ ADR-0009 | Parti (`lotId`) başına defter; ürün sınıfı defteri v0.5'e |
+| Borsa para modeli | ✅ ADR-0009 | Emanetsiz, onay modeli; zincirde başarısız dolum "bozuldu", suçlu emir bayat |
+| Eşleştirme motoru ile backend sınırı | ✅ ADR-0009 | Ayrı Rust süreci (HTTP + WebSocket); API doğrular; motor sıralı olay kaydından kurtarılır |
+| Borsa operatörü ve güven modeli | ✅ ADR-0009 | Yalnızca `SETTLER_ROLE` uzlaştırır (yerelde Anvil #18); operatör fiyatı ve miktarı değiştiremez, sırayı ve canlılığı etkileyebilir; kullanıcı zincirde iptal edebilir |
+| Borsa komisyonu ve emir türleri | ✅ ADR-0009 | Maker %0, taker %1; yalnızca limit emir (postOnly isteğe bağlı); adım 0,01 SIM/kg, en küçük emir 1 kg |
+| Piyasa yapıcı teşvikleri | Açık | M7.6'da botların sonucuna göre |
+| Ürün sınıfı defteri | Açık | v0.5 futures standardıyla birlikte |
 | Testnet'e deploy | Açık | v0.1 sonrası, isteğe bağlı |
 
 Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
@@ -943,3 +1036,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.7 | 8 Kasım 2026 | M6.3 hasat planı: ortalama–CVaR LP ile hasadı günlere bölme, `harvest_policy`, yıllık Hal bütçesi, `citrus plan`, geri test ve eşli kapalı döngü karşılaştırması; ADR-0006 |
 | 0.8 | 8 Kasım 2026 | M6.4 karar destek paneli: sezon sayfasında öneri, fan, risk, model kartları ve takip kaydı; `/seasons/{id}/plan`, `citrus plan track`; ADR-0007 |
 | 0.9 | 9 Kasım 2026 | Ağaç değerlemesi: indirgenmiş nakit akışı, pazar fiyatıyla karşılaştırma, `valuation` senaryo bölümü, `/valuation/trees`, `citrus plan value`; ADR-0008 |
+| 0.10 | 9 Kasım 2026 | M7.1 borsa tasarımı: parti başına limit emir defteri, EIP-712 emir, uzlaşma ve operatör kuralları, emir/dolum durum makineleri, planlanan invariant'lar #18–23, M7 adımları; ADR-0009 |
