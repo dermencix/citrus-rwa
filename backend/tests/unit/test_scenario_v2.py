@@ -186,6 +186,20 @@ def test_optimizer_needs_harvest_risk() -> None:
         ScenarioV2.model_validate({**data, "harvest_policy": {"kind": "optimizer", "alpha": 1.0}})
 
 
+def test_valuation_is_hashed_only_when_set_and_needs_harvest_risk(scenario: ScenarioV2) -> None:
+    assert scenario.valuation is not None and scenario.valuation.discount_rate == 0.08
+    assert scenario.valuation.max_age == 40
+    without = scenario.model_copy(update={"valuation": None})
+    data = without.model_dump(mode="json")
+    data.pop("valuation")
+    assert scenario_hash(without) == scenario_hash(ScenarioV2.model_validate(data))
+    assert scenario_hash(without) != scenario_hash(scenario)
+    with pytest.raises(ValidationError, match="valuation needs harvest_risk"):
+        ScenarioV2.model_validate({**raw(), "harvest_risk": None})
+    with pytest.raises(ValidationError):
+        ScenarioV2.model_validate({**raw(), "valuation": {"discount_rate": 0}})
+
+
 def test_rejects_unknown_season_crop() -> None:
     data = raw()
     data["seasons"].append({"crop": 9, "marketing_year": 2026})

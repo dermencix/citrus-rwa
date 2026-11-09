@@ -5,9 +5,10 @@ import { useConnection } from "wagmi";
 import { BuyListing, ListForSale } from "../components/actions";
 import { Legend, seriesColor } from "../components/charts";
 import { Address, Badge, Card, Empty, QueryView, Row, Sim, TableScroll } from "../components/ui";
+import { TreeValuation, TreeValueCell } from "../components/valuation";
 import type { S } from "../lib/api";
 import { devAccountByKey } from "../lib/connectors";
-import { useFarmOperations, useListings, useTree, useTrees } from "../lib/queries";
+import { useFarmOperations, useListings, useTree, useTreeValues, useTrees } from "../lib/queries";
 import { formatSim } from "../lib/units";
 import { useSimCalendar } from "../lib/time";
 
@@ -77,7 +78,10 @@ function OrchardGrid({ trees, address }: { trees: S["TreeOut"][]; address?: stri
 export function Trees() {
   const trees = useTrees();
   const listings = useListings(true);
+  const values = useTreeValues();
   const { address } = useConnection();
+  const valueOf = new Map((values.data?.trees ?? []).map((v) => [v.tree_id, v]));
+  const valued = Boolean(values.data?.enabled);
   return (
     <>
       <h1>Ağaçlar</h1>
@@ -96,6 +100,7 @@ export function Trees() {
                       <th>Ürün</th>
                       <th>Sahip</th>
                       <th>Durum</th>
+                      {valued && <th>Tahmini değer</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -118,6 +123,11 @@ export function Trees() {
                             )}
                             {t.transfers_frozen && <Badge tone="amber">Snapshot sürüyor</Badge>}
                           </td>
+                          {valued && (
+                            <td>
+                              <TreeValueCell tree={valueOf.get(t.tree_id)} price={forSale?.price_per_unit} />
+                            </td>
+                          )}
                         </tr>
                       );
                     })}
@@ -215,6 +225,8 @@ export function TreeDetail() {
                 )}
               </Card>
             </div>
+
+            <TreeValuation treeId={t.tree_id} />
 
             <Card title="Bakım kayıtları">
               <QueryView query={ops}>

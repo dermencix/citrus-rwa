@@ -185,6 +185,12 @@ harvest_risk:
   crops: { WASHINGTON: orange, VALENCIA: orange, BLOOD_ORANGE: blood_orange, LEMON: lemon, MANDARIN: satsuma, POMEGRANATE: pomegranate }
   rain_block_mm: 2.0 # günlük yağış bunu aşarsa o gün hasat yapılmaz
 
+# Ağaç değerlemesi (§11.3, ADR-0008): ağacın beklenen net payının bugünkü değeri. kg başına değer
+# M6.3 senaryolarındaki riske kayıtsız (λ = 0) bölmeden gelir; gelecek sezonlar aynı reel değerde
+# varsayılır. İskonto oranı reel (1 SIM = 1 reel TL); nakit akışları ağaç `max_age` yaşına gelene kadar
+# sayılır. Yalnızca zincir dışı gösterimdir, simülasyonun işlemlerini değiştirmez.
+valuation: { discount_rate: 0.08, max_age: 40 }
+
 # Üretici sözleşmesi (§4.6); sezon bazında `agreement` ile değiştirilebilir.
 default_agreement: { kind: harvest_share, beneficiary_share_bps: 7000 }
 

@@ -566,3 +566,67 @@ class RiskCalendarOut(BaseModel):
     reference_from: int | None = None
     reference_to: int | None = None
     weeks: list[WeekRiskOut] = Field(default_factory=list)
+
+
+class ValuationBasisOut(BaseModel):
+    crop_id: int
+    as_of_day: int
+    as_of_date: date | None
+    marketing_year: int  # season whose scenarios set the value per kg
+    model_version: str
+    input_hash: str
+    scenarios: int
+    price_years: list[int]
+    value_per_kg: float  # E[SIM per expected kg], lambda = 0 split
+    tail_per_kg: float  # worst-10% mean of the same split
+
+
+class RateValueOut(BaseModel):
+    rate: float
+    value: Wei
+
+
+class TreeValueOut(BaseModel):
+    tree_id: int
+    crop_id: int
+    basis_day: int
+    value: Wei  # present value at the scenario's discount rate
+    values: list[RateValueOut]  # the same at the sensitivity rates
+    first_year: int | None  # first marketing year a buyer today would get
+    seasons: int  # cash flows counted
+    listing_price: Wei | None  # cheapest active tree listing
+    last_trade_price: Wei | None
+
+
+class TreeValuesOut(BaseModel):
+    enabled: bool
+    reason: str | None = None  # off: the scenario has no valuation
+    label: Literal["decision_support"]
+    today: int
+    discount_rate: float | None = None
+    max_age: int | None = None
+    rates: list[float] = Field(default_factory=list)
+    bases: list[ValuationBasisOut] = Field(default_factory=list)
+    trees: list[TreeValueOut] = Field(default_factory=list)
+
+
+class ValueFlowOut(BaseModel):
+    marketing_year: int
+    day: int  # SimClock day the cash is expected (middle of the harvest window)
+    grams: int  # the tree's expected harvest
+    net: Wei  # beneficiary's expected share
+    discount: float
+    present: Wei
+    included: bool  # false: the season's right is already fixed (snapshot) or its day has passed
+
+
+class TreeValueDetailOut(BaseModel):
+    enabled: bool
+    reason: str | None = None
+    label: Literal["decision_support"]
+    today: int
+    discount_rate: float | None = None
+    max_age: int | None = None
+    basis: ValuationBasisOut | None = None
+    tree: TreeValueOut | None = None
+    flows: list[ValueFlowOut] = Field(default_factory=list)

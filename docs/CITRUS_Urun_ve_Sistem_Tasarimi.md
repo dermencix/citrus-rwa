@@ -1,7 +1,7 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.8 (M6.4)  
-**Tarih:** 7 Kasım 2026  
+**Sürüm:** 0.9 (ağaç değerlemesi)  
+**Tarih:** 9 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
 
@@ -519,6 +519,8 @@ M6.1 ile eklenenler (off-chain, yalnızca `citrus ml run` yazar): `ml_evaluation
 
 M5 ile eklenenler (off-chain): `market_prices` (kaynak, işlem günü, ürün, cins, tür, ortalama/en düşük/en yüksek fiyat, hacim), `weather_daily`, `cpi_monthly`, `data_issues` (doğrulama kuralına takılan satırlar), `feed_evidence` (feed raporunun `sourceHash`'inin kaynağı). Projeksiyonlar: `price_feed_reports`; `hal_products`'a referans fiyatın kaynak günü.
 
+Ağaç değerlemesi ile eklenenler (ADR-0008): `valuation_bases` (ürün × SimClock günü: sıradaki sezonun kg başına değeri ve kötü %10'u, senaryo sayısı, fiyat yılları, girdi özeti, iskonto oranı, ufuk, pay) ve `tree_valuations` (ağaç × gün: sezon başına beklenen gram ve hak sahibinin net SIM-wei payı). Yalnızca `citrus simulate` yazar; API okur.
+
 M6.4 ile eklenenler: `harvest_recommendations` (ürün × pazarlama yılı başına hasat önerisi: karar günü, model sürümü, girdi özeti, λ ızgarasındaki bölmeler ve sezon kapanınca gerçekleşen gün değerleri) ve `harvest_recommendation_days` (gün başına E, kötü %10/%5, kayıp olasılığı, açıklama bileşenleri). Yalnızca `citrus simulate` ve `citrus plan track`/`demo` yazar.
 
 M6.2 ile eklenenler: `weather_hourly` (Open-Meteo saatlik sıcaklık ve yağış, UTC; yalnızca `citrus data` yazar), `harvest_risk_days` (ürün × pazarlama yılı × gün başına beklenen kalan pay, kalite karışımı, yağış/don/çatlama olasılığı; yalnızca `citrus simulate` yazar, gerçekleşen havayı saklamaz).
@@ -579,7 +581,7 @@ ML modelleri **zincir dışında** çalışır. **AI tahmini ≠ fiziksel gerçe
 | Hastalık/kalite | Computer vision | Precision, Recall, F1 |
 | Hasat günü riski (M6.2 ✅) | Kural tabanlı, doğrulanmamış: ağaçtaki meyvenin don derece-saati ve çatlama kaybı, olgunluk/aşırı olgunluk kalitesi, yağışta erteleme | Tornado ve Sobol duyarlılığı; ulusal rekolteyle kaba kontrol ([ADR-0005](adr/0005-m6-2-hasat-riski.md)) |
 | Hasat tarihi kararı | Stokastik optimizasyon / RL | Beklenen getiri, CVaR, kısıt ihlalleri |
-| Ağaç değerlemesi | Beklenen nakit akışlarının indirgenmesi | Piyasa fiyatıyla karşılaştırma |
+| Ağaç değerlemesi (✅) | Beklenen nakit akışlarının indirgenmesi; kg değeri M6.3 senaryolarından | Piyasa fiyatıyla karşılaştırma: ilan ve satış fiyatına oran ([ADR-0008](adr/0008-agac-degerlemesi.md)) |
 | Trading agent | Kural tabanlı / RL | Net P&L, max drawdown, işlem maliyeti |
 | Piyasa yapıcılığı | Quoting stratejileri | Spread, likidite, envanter riski |
 
@@ -620,6 +622,13 @@ Ağaç değerlemesi (v0.3), `s` sezon için hak sahibinin beklenen net payı `E[
 $$
 V_{ağaç} = \sum_{s=1}^{S} \frac{\mathbb{E}[N_s]}{(1+r)^s}
 $$
+
+**Uygulama** ([ADR-0008](adr/0008-agac-degerlemesi.md)):
+- **kg başına değer:** Ürünün sıradaki sezonu için M6.3 senaryolarında riske kayıtsız (λ = 0) bölmenin beklenen değeri, o güne kadar bilinen veriyle. Gelecek sezonlarda aynı reel değer varsayılır.
+- **Beklenen net pay:** `E[N_s]`, verim modelinin beklenen miktarı (yaş ve periyodisite) × hak sahibinin payı × kg değeri. Hasat paylaşımında maliyet hak sahibine düşmez.
+- **İskonto:** `r` reeldir (kumluca-100'de %8, duyarlılık %4 ve %12). `s` yerine bugünden hasat penceresinin ortasına kadar geçen yıl kullanılır.
+- **Ufuk:** Ağaç `max_age` yaşına (40) gelene kadar.
+- **Kapsam:** Yalnızca bugünkü alıcının alacağı sezonlar sayılır; snapshot'ı alınmış sezon önceki sahipte kalır.
 
 ### 11.4. Güven modeli ve oracle
 
@@ -740,6 +749,11 @@ Hasadın günlere bölünmesi Monte Carlo ve CVaR ile (Rockafellar–Uryasev LP)
 Ağaç/sezon sayfasında fiyat fanı, risk takvimi, risk tercihi ayarlı hasat önerisi ve model kartları gösterilir. Öneriler ve gerçekleşenler bir takip kaydında tutulur.
 *Bitti sayılır:* Panel üç bölümü (fan, risk, öneri) as-of doğru gösterir; önerilen planı uygulayan akış E2E'de oynanır (öneri → form → imza); takip kaydı sezon sonunda dolar. Kararlar: [ADR-0007](adr/0007-m6-4-karar-destek-paneli.md).
 *Durum:* ✅ Sezon sayfasında "Karar desteği" paneli: λ kaydırıcısı (5 nokta), gün başına beklenen değer ve kötü %10, önerilen bölme, "neden" (en büyük üç etken), takvimde önerilen günler, "Öneriyi uygula" (kullanıcının bütün ağaçları, ağaç başına imza), fiyat fanı, pencere riski, model kartları ve sezon kapanınca "öneri ile gerçekleşen". Öneriyi `citrus simulate` sezon açılışı itibarıyla yazar; API açılıştan önce göstermez. Gerçekleşeni simülasyon ya da `citrus plan track` sezon kapanınca yazar. E2E, M1 senaryosunda gösterim verisiyle (`citrus plan demo`) öneri → uygula → imza akışını oynar.
+
+**Ağaç değerlemesi (v0.3'ün kapanışı)**
+Ağaç NFT'sinin değeri §11.3'teki indirgenmiş nakit akışıyla hesaplanır ve pazaryerindeki fiyatın yanında gösterilir.
+*Bitti sayılır:* Değer as-of hesaplanır ve saklanır; snapshot'ı alınmış sezon değere girmez; ağaç sayfası, ağaç listesi ve pazardaki ağaç ilanları değeri ve değer / fiyat oranını gösterir; değerlendirme raporu çıkar. Kararlar: [ADR-0008](adr/0008-agac-degerlemesi.md).
+*Durum:* ✅ `citrus simulate` değer tabanını gün 0'da ve her sezon açılışında yazar; `/valuation/trees` bugünkü değeri ve %4/%8/%12 duyarlılığını döner; ağaç sayfasında sezon sezon nakit akışı tablosu var. `citrus plan value` raporuna göre kumluca-100'de gün 0 itibarıyla ortalama ağaç değeri ürüne göre ~10.000–27.000 SIM; üreticinin liste fiyatı (800–1.300 SIM) bunun 10–26'da biri. Liste fiyatları değiştirilmedi.
 
 **Bonus:** Arkadaşlara göstermek için bir testnet'e (ör. Base Sepolia) deploy.
 
@@ -887,7 +901,8 @@ Bunlar ilgili milestone'a gelindiğinde küçük ADR'lerle kapatılır.
 | Reddedilen raporun yeniden gönderim kuralı | ✅ ADR-0002 | Onaylanana kadar sınırsız |
 | Varsayılan gün atama kuralı | ✅ ADR-0002 | Kapasitesi olan ilk gün |
 | SIM başlangıç dağıtımı miktarları | ✅ ADR-0002 | Senaryoda kişi başı |
-| Ağaç başlangıç fiyatı | ✅ ADR-0002 | Üretici belirler (senaryo); model v0.3 |
+| Ağaç başlangıç fiyatı | ✅ ADR-0002 | Üretici belirler (senaryo); modelin değeri yanında gösterilir (ADR-0008) |
+| Ağaç değerlemesi | ✅ ADR-0008 | İndirgenmiş beklenen net pay; kg değeri M6.3 senaryolarında λ = 0, reel %8, 40 yaşa kadar; snapshot'ı alınmış sezon sayılmaz; zincir dışı, simülasyon yazar, API okur |
 | Hal fiyat fonksiyonu parametreleri | ✅ ADR-0002 | `k = 0,4`, A/B/C = 1,0/0,8/0,55, limit ≈ 1,5 × günlük ortalama |
 | Rastgelelik ve tekrar üretilebilirlik | ✅ ADR-0002 | Seed + PCG64; `simulation_runs` ve rapor kanıt belgesi |
 | Gerçek fiyat kaynağı, reel fiyat, TL → SIM | ✅ ADR-0003 | hal.gov.tr haftalık hacim ağırlıklı; TÜFE ile Ekim 2026 TL; 1 SIM = 1 reel TL |
@@ -927,3 +942,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.6 | 7 Kasım 2026 | M6.2 hasat riski: saatlik hava, kural tabanlı don/olgunluk/çatlama/yağış modeli, `harvest_risk` ve `weather.mode: dates`, `citrus risk`, sezon sayfasında risk kartı; ADR-0005 |
 | 0.7 | 8 Kasım 2026 | M6.3 hasat planı: ortalama–CVaR LP ile hasadı günlere bölme, `harvest_policy`, yıllık Hal bütçesi, `citrus plan`, geri test ve eşli kapalı döngü karşılaştırması; ADR-0006 |
 | 0.8 | 8 Kasım 2026 | M6.4 karar destek paneli: sezon sayfasında öneri, fan, risk, model kartları ve takip kaydı; `/seasons/{id}/plan`, `citrus plan track`; ADR-0007 |
+| 0.9 | 9 Kasım 2026 | Ağaç değerlemesi: indirgenmiş nakit akışı, pazar fiyatıyla karşılaştırma, `valuation` senaryo bölümü, `/valuation/trees`, `citrus plan value`; ADR-0008 |

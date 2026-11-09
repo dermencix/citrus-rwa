@@ -26,7 +26,9 @@ from citrus.db.models.offchain import (
     Scenario,
     SimulationRun,
     Tree,
+    TreeValuation,
     User,
+    ValuationBasis,
 )
 from citrus.db.models.projections import (
     PROJECTION_TABLES,
@@ -105,7 +107,9 @@ __all__ = [
     "Tree",
     "TreeOwnership",
     "TreeSeason",
+    "TreeValuation",
     "User",
+    "ValuationBasis",
     "WeatherDaily",
     "WeatherHourly",
 ]

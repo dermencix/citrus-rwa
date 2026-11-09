@@ -156,3 +156,12 @@ export const useSeasonPlan = (seasonId: number, account?: string) =>
         }),
       ),
   });
+
+export const useTreeValues = () =>
+  useQuery({ queryKey: [KEY, "valuation", "trees"], queryFn: () => unwrap(api.GET("/valuation/trees")) });
+
+export const useTreeValue = (treeId: number) =>
+  useQuery({
+    queryKey: [KEY, "valuation", "trees", treeId],
+    queryFn: () => unwrap(api.GET("/valuation/trees/{tree_id}", { params: { path: { tree_id: treeId } } })),
+  });

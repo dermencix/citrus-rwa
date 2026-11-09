@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { formatKg, formatSim, formatSimPerKg, parseKgToGrams, parseSim, simPerKgToWeiPerGram } from "./units";
+import {
+  formatKg,
+  formatSim,
+  formatSimPerKg,
+  parseKgToGrams,
+  parseSim,
+  simPerKgToWeiPerGram,
+  weiRatio,
+} from "./units";
 
 describe("kg <-> grams", () => {
   it("formats grams as Turkish kg without rounding", () => {
@@ -44,5 +52,13 @@ describe("SIM", () => {
 
   it("rejects prices that are not a whole number of wei per gram", () => {
     expect(() => simPerKgToWeiPerGram("0.000000000000000001")).toThrow();
+  });
+});
+
+describe("weiRatio", () => {
+  it("divides wei amounts exactly to two decimals", () => {
+    expect(weiRatio(15_384n * 10n ** 18n, 1_200n * 10n ** 18n)).toBe(12.82);
+    expect(weiRatio("500", "1000")).toBe(0.5);
+    expect(() => weiRatio(1n, 0n)).toThrow();
   });
 });

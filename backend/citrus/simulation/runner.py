@@ -40,11 +40,13 @@ from citrus.db.models import (
     Scenario,
     SimulationRun,
     Tree,
+    TreeValuation,
+    ValuationBasis,
 )
 from citrus.db.session import session_scope
 from citrus.domain.evidence import evidence_hash
 from citrus.oracle.feeder import Feeder, Report
-from citrus.plan import allocate, cvar, recommend, track
+from citrus.plan import allocate, cvar, recommend, track, valuation
 from citrus.plan import scenarios as plan_scenarios
 from citrus.risk.store import load_archive
 from citrus.risk.weather import Archive
@@ -62,6 +64,7 @@ from citrus.simulation.scenario import (
     TreeSpec,
     expand_trees,
     make_rng,
+    marketing_year_start_day,
     scenario_hash,
     season_schedule,
 )
@@ -285,7 +288,13 @@ class Simulator:
             self.plan_dated_weather()
         if self.sc.harvest_risk is not None:
             self.plan_scenarios()
+        values = self.plan_valuation() if self.sc.valuation is not None else []
         with session_scope(self.engine) as s:
+            s.execute(delete(TreeValuation))
+            s.execute(delete(ValuationBasis))
+            for basis_row, tree_rows in values:
+                s.add(ValuationBasis(**basis_row))
+                s.execute(insert(TreeValuation).values(tree_rows))
             s.execute(delete(HarvestRecommendationDay))
             s.execute(delete(HarvestRecommendation))
             for rec_row, day_rows in self.recommendation_rows():
@@ -342,6 +351,120 @@ class Simulator:
                         f"–%{100 * e.survival.max():.0f} ({e.years[0]}–{e.years[-1]})"
                     )
 
+    def scenario_set(
+        self, run: SeasonRun, as_of_day: int
+    ) -> tuple[plan_scenarios.Decision, plan_scenarios.ScenarioSet]:
+        """M6.3 scenarios for one season, as of the real date `as_of_day` replays (only data known
+        then). Raises ScenarioDataError without enough history."""
+        assert self.sc.harvest_risk is not None and self.archive is not None
+        spec, crop = run.spec, self.sc.crop(run.spec.crop_id)
+        params = self.sc.harvest_risk.params(crop.code)
+        assert params is not None
+        real_date = self.price_real_date[crop.id]
+        real_start = real_date[spec.window_start_day]
+        year = real.marketing_year_of(real_start)
+        first = (real_start - date(year, 9, 1)).days
+        decision = plan_scenarios.Decision(
+            year=year,
+            window=(first, first + spec.window_end_day - spec.window_start_day),
+            as_of=real_date[as_of_day],
+        )
+        if decision.as_of > real_start:
+            raise SimulationError(f"{crop.code}: the decision falls after the window starts")
+        sset = plan_scenarios.build(
+            self.archive,
+            self.price_points[crop.id],
+            params,
+            decision,
+            base_grades=model.grade_probabilities(1.0),
+            rain_block_mm=self.sc.harvest_risk.rain_block_mm,
+            grade_factors_bps=self.sc.hal.grade_factors_bps,
+            multiplier=self.sc.price_multiplier,
+        )
+        return decision, sset
+
+    def plan_valuation(self) -> list[tuple[dict[str, Any], list[dict[str, Any]]]]:
+        """§11.3 (ADR-0008): tree values as of day 0 (before the producer's tree sale) and as of each
+        season opening. A basis is the lambda = 0 value per kg of the crop's next season; every tree
+        of the crop gets its expected flows from that season until `max_age`. Off-chain only: it
+        never enters the summary hash."""
+        spec = self.sc.valuation
+        assert spec is not None and self.sc.harvest_risk is not None
+        bases: list[tuple[int, SeasonRun, date, plan_scenarios.ScenarioSet]] = []
+        first: dict[int, SeasonRun] = {}
+        for run in self.seasons:
+            cur = first.get(run.spec.crop_id)
+            if cur is None or run.spec.marketing_year < cur.spec.marketing_year:
+                first[run.spec.crop_id] = run
+        for crop_id, run in sorted(first.items()):
+            if self.sc.harvest_risk.params(self.sc.crop(crop_id).code) is None:
+                continue
+            try:
+                decision, sset = self.scenario_set(run, 0)
+            except plan_scenarios.ScenarioDataError as e:
+                self.log(f"ağaç değeri yok {self.sc.crop(crop_id).code} gün 0: {e}")
+                continue
+            bases.append((0, run, decision.as_of, sset))
+        for i, run in enumerate(self.seasons):
+            if run.plan_set is not None:
+                bases.append((run.open_day, run, self.recommendation_dates[i], run.plan_set))
+
+        out = []
+        for as_of_day, run, as_of_date, sset in bases:
+            crop = self.sc.crop(run.spec.crop_id)
+            b = valuation.basis(sset, alpha=self.sc.policy.alpha)
+            row = {
+                "crop_id": crop.id,
+                "as_of_day": as_of_day,
+                "as_of_date": as_of_date,
+                "marketing_year": run.spec.marketing_year,
+                "model_version": valuation.MODEL_VERSION,
+                "input_hash": "0x" + sset.digest,
+                "scenarios": b.scenarios,
+                "price_years": list(sset.price_years),
+                "value_per_kg": Decimal(f"{b.value_per_kg:.6f}"),
+                "tail_per_kg": Decimal(f"{b.tail_per_kg:.6f}"),
+                "discount_rate": Decimal(str(spec.discount_rate)),
+                "max_age": spec.max_age,
+                "share_bps": self.sc.default_agreement.beneficiary_share_bps,
+            }
+            trees, per_tree = [], []
+            for tree in (t for t in self.trees if t.crop_id == crop.id):
+                last = tree.planting_year + spec.max_age
+                years = [
+                    (y, self.cash_day(crop, y), self.share_bps(crop.id, y))
+                    for y in range(run.spec.marketing_year, last + 1)
+                ]
+                flows = valuation.flows(tree, years, value_per_kg=b.value_per_kg, max_age=spec.max_age)
+                per_tree.append(flows)
+                trees.append(
+                    {
+                        "tree_id": tree.tree_id,
+                        "as_of_day": as_of_day,
+                        "crop_id": crop.id,
+                        "flows": [[f.marketing_year, f.day, f.grams, str(f.net_wei)] for f in flows],
+                    }
+                )
+            out.append((row, trees))
+            pv = [valuation.present_value(f, as_of_day, spec.discount_rate) for f in per_tree]
+            self.log(
+                f"ağaç değeri {crop.code} gün {as_of_day}: {b.value_per_kg:.1f} SIM/kg, "
+                f"ortalama {sum(pv) / len(pv) / WEI_PER_SIM:,.0f} SIM (liste {crop.list_price_sim:,} SIM)"
+            )
+        return out
+
+    def cash_day(self, crop: CropSpecV2, marketing_year: int) -> int:
+        """The middle of the crop's harvest window in `marketing_year` (when a season's cash comes)."""
+        lo, hi = crop.harvest_window
+        return marketing_year_start_day(self.sc, marketing_year) + (lo + hi) // 2
+
+    def share_bps(self, crop_id: int, marketing_year: int) -> int:
+        """The beneficiary share of a scheduled season, else the scenario's default agreement."""
+        for s in self.sc.seasons:
+            if s.crop == crop_id and s.marketing_year == marketing_year and s.agreement is not None:
+                return s.agreement.beneficiary_share_bps
+        return self.sc.default_agreement.beneficiary_share_bps
+
     def plan_scenarios(self) -> None:
         """Each risk season's scenario set as of its opening date: the optimizer policy decides with it
         (M6.3, ADR-0006) and the decision panel shows the recommendation built from it (M6.4,
@@ -349,34 +472,13 @@ class Simulator:
         a season without enough history simply gets no recommendation, and nothing enters the
         summary hash."""
         optimizer = self.sc.policy.kind == "optimizer"
-        assert self.sc.harvest_risk is not None and self.archive is not None
+        assert self.sc.harvest_risk is not None
         for i, run in enumerate(self.seasons):
             spec, crop = run.spec, self.sc.crop(run.spec.crop_id)
-            params = self.sc.harvest_risk.params(crop.code)
-            if params is None:
+            if self.sc.harvest_risk.params(crop.code) is None:
                 continue
-            real_date = self.price_real_date[crop.id]
-            real_start = real_date[spec.window_start_day]
-            year = real.marketing_year_of(real_start)
-            first = (real_start - date(year, 9, 1)).days
-            decision = plan_scenarios.Decision(
-                year=year,
-                window=(first, first + spec.window_end_day - spec.window_start_day),
-                as_of=real_date[run.open_day],
-            )
-            if decision.as_of > real_start:
-                raise SimulationError(f"{crop.code}: the season opens after its window starts")
             try:
-                run.plan_set = plan_scenarios.build(
-                    self.archive,
-                    self.price_points[crop.id],
-                    params,
-                    decision,
-                    base_grades=model.grade_probabilities(1.0),
-                    rain_block_mm=self.sc.harvest_risk.rain_block_mm,
-                    grade_factors_bps=self.sc.hal.grade_factors_bps,
-                    multiplier=self.sc.price_multiplier,
-                )
+                decision, run.plan_set = self.scenario_set(run, run.open_day)
             except plan_scenarios.ScenarioDataError as e:
                 if optimizer:
                     raise SimulationError(f"{crop.code} {spec.marketing_year}: {e}") from e

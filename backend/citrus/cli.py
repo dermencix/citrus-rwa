@@ -934,6 +934,54 @@ def plan_demo(season: int = typer.Option(..., help="Season id (local chain only)
     typer.echo(f"sezon #{season}: gösterim önerisi yazıldı ({len(days)} gün)")
 
 
+@plan_app.command("value")
+def plan_value() -> None:
+    """Tree values (design doc 11.3, ADR-0008) next to the tree market prices -> data/plan/valuation.md."""
+    from collections import defaultdict
+
+    from sqlalchemy import select
+
+    from citrus.db.models import Crop, Listing, Trade, Tree, TreeValuation, ValuationBasis
+    from citrus.db.session import session_scope
+    from citrus.plan import valuation
+
+    with session_scope() as s:
+        order = (ValuationBasis.crop_id, ValuationBasis.as_of_day)
+        bases = list(s.scalars(select(ValuationBasis).order_by(*order)))
+        if not bases:
+            typer.echo("no tree valuation: simulate a scenario with a valuation section first", err=True)
+            raise typer.Exit(1)
+        crop_of = {t.tree_id: t.crop_id for t in s.scalars(select(Tree))}
+        code = {c.crop_id: c.code for c in s.scalars(select(Crop))}
+        tree_listing = {
+            row.listing_id: row for row in s.scalars(select(Listing).where(Listing.asset_type == "Tree"))
+        }
+        asks: dict[int, list[float]] = defaultdict(list)
+        for row in tree_listing.values():
+            asks[crop_of[row.token_id]].append(int(row.price_per_unit) / 1e18)
+        sales: dict[int, list[float]] = defaultdict(list)
+        for t in s.scalars(select(Trade)):
+            if t.listing_id in tree_listing:
+                sales[crop_of[tree_listing[t.listing_id].token_id]].append(int(t.total_price) / 1e18)
+        flows: dict[tuple[int, int], list[list[valuation.Flow]]] = defaultdict(list)
+        for row in s.scalars(select(TreeValuation)):
+            flows[(row.crop_id, row.as_of_day)].append(valuation.flows_of(row.flows))
+        rate = float(bases[0].discount_rate)
+        rates = sorted({*valuation.RATES, rate})
+        rows = [
+            valuation.crop_value(
+                code.get(b.crop_id, str(b.crop_id)),
+                (b.as_of_day, b.as_of_date, b.marketing_year, float(b.value_per_kg), float(b.tail_per_kg)),
+                flows[(b.crop_id, b.as_of_day)],
+                rates,
+                asks[b.crop_id],
+                sales[b.crop_id],
+            )
+            for b in bases
+        ]
+        _plan_write("valuation.md", valuation.report_lines(rate, bases[0].max_age, rows))
+
+
 @plan_app.command("compare")
 def plan_compare(
     scenario_name: str = typer.Option("kumluca-100", help="Scenario name in the outcome file names"),

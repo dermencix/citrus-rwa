@@ -27,6 +27,8 @@ from citrus.db.models import (
     Season,
     SimulationRun,
     TreeSeason,
+    TreeValuation,
+    ValuationBasis,
     WeatherDaily,
     WeatherHourly,
 )
@@ -35,7 +37,7 @@ from citrus.domain import reports
 from citrus.indexer.service import index_once
 from citrus.indexer.verify import verify
 from citrus.simulation.runner import RunResult, SimulationError, Simulator
-from citrus.simulation.scenario import HarvestPolicySpec, HarvestRiskSpec, load_scenario_v2
+from citrus.simulation.scenario import HarvestPolicySpec, HarvestRiskSpec, ValuationSpec, load_scenario_v2
 from tests.conftest import truncate_all
 from tests.integration.anvil import local_chain
 
@@ -276,6 +278,7 @@ def test_optimizer_splits_trees_and_the_hal_is_refilled_every_year(
             "harvest_risk": HarvestRiskSpec(crops={"WASHINGTON": "orange", "POMEGRANATE": "pomegranate"}),
             "harvest_policy": HarvestPolicySpec(kind="optimizer", lam=1.0),
             "hal": SCENARIO.hal.model_copy(update={"budget_per_marketing_year_sim": yearly}),
+            "valuation": ValuationSpec(),
         }
     )
     with local_chain(8554, settings, seed=False) as lc:
@@ -297,6 +300,18 @@ def test_optimizer_splits_trees_and_the_hal_is_refilled_every_year(
             for r in recs:
                 assert set(r.splits) == {"0", "0.25", "0.5", "1", "2"}
                 assert r.as_of_day < r.window_start_day
+            # §11.3: tree values as of day 0 (per crop) and of each season opening.
+            bases = list(s.scalars(select(ValuationBasis)))
+            first_open = min(r.as_of_day for r in recs if r.crop_id == 1)
+            assert sorted((b.crop_id, b.as_of_day) for b in bases)[:2] == [(1, 0), (1, first_open)]
+            assert len(bases) == 2 + 3 and all(b.value_per_kg > 0 for b in bases)
+            values = list(s.scalars(select(TreeValuation)))
+            per_crop = {b.crop_id: 0 for b in bases}
+            for b in bases:
+                per_crop[b.crop_id] += 1
+            trees = {c.id: c.tree_count for c in scenario.crops}
+            assert len(values) == sum(per_crop[c] * trees[c] for c in per_crop)
+            assert all(v.flows and int(v.flows[0][3]) > 0 for v in values)
     records = result.summary["records"]
     # Every beneficiary that planned got a split; days respect the per-day capacity.
     assert records["harvest_plans"]

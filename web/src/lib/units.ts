@@ -76,3 +76,10 @@ export function weiToMilliSim(wei: bigint | string): number {
 export function formatMilliSim(milli: number): string {
   return formatSim(BigInt(Math.round(milli)) * WEI_PER_MILLI_SIM, 2);
 }
+
+/** a / b of two wei amounts, to two decimals (exact integer division first). */
+export function weiRatio(a: bigint | string, b: bigint | string): number {
+  const den = BigInt(b);
+  if (den <= 0n) throw new Error("ratio needs a positive denominator");
+  return Number((BigInt(a) * 100n) / den) / 100;
+}

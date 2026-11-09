@@ -13,7 +13,7 @@ Citrus, eğitim amaçlı bir tarımsal dijital ikiz + blockchain + emtia piyasas
 | Klasör | İçerik | Durum |
 |---|---|---|
 | `contracts/` | Foundry projesi (Solidity) | M1 ✅ · `HalBuyer` M4 ✅ · `CitrusPriceFeed` M5 ✅ |
-| `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ |
+| `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı + ağaç değerlemesi (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ · ağaç değerlemesi ✅ |
 | `scenarios/` | Senaryo YAML dosyaları: `kumluca-2026` (M1 akışı, tek ağaç), `kumluca-100` (M4 simülasyonu) | — |
 | `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ |
 | `scripts/` | Geliştirme ortamı script'leri | — |
@@ -117,6 +117,7 @@ uv run citrus plan season --crop VALENCIA --year 2024   # tek sezon kararı as-o
 uv run citrus plan backtest        # politikalar gerçek yıllarda (~15 sn) -> data/plan/backtest.md
 uv run citrus plan compare         # data/plan/runs/ eşli koşuları -> data/plan/compare.md
 uv run citrus plan track           # arayüzden kapatılan sezonların "öneri ile gerçekleşen" kaydını doldurur
+uv run citrus plan value           # ağaç değeri ile ilan / satış fiyatları -> data/plan/valuation.md
 uv run citrus api                    # http://127.0.0.1:8000/docs
 uv run pytest                        # unit + api + integration (anvil 8546'da kendi zincirini kurar)
 uv run ruff check && uv run ruff format --check && uv run pyright
@@ -139,6 +140,7 @@ Ayarlar `CITRUS_` önekli ortam değişkenleriyle veya `backend/.env` ile deği�
 - Hasat riski ([ADR-0005](docs/adr/0005-m6-2-hasat-riski.md)): `citrus/risk/` saf modüllerdir (`store.py` hariç DB okumaz). Kural tabanlı ve doğrulanmamıştır; arayüzde bu etiketle gösterilir. Beklenen değerler (klimatoloji) yalnızca oynanan pazarlama yılından önceki yılları kullanır; `harvest_risk_days` yalnızca `citrus simulate` ile yazılır ve gerçekleşen havayı saklamaz. `harvest_risk` olmayan senaryolarda davranış ve hash'ler M5 ile aynı kalır (`test_simulation.py`'deki sabit hash'ler). Yeni parametre eklenirse `params.py`'de aralığı ve araştırma notunda kaynağı yazılır.
 - Hasat planı ([ADR-0006](docs/adr/0006-m6-3-hasat-plani.md)): `citrus/plan/` saf modüllerdir (`store.py` hariç DB okumaz). Senaryolar (hava yılı × fiyat yılı) yalnızca karar tarihinden önce bilinen veriyi kullanır; yeni bir girdi eklenirse `tests/plan/test_scenarios.py`'deki as-of testi genişletilir. Karar zincir dışında verilir ve yine ağaç başına `chooseHarvestDay` ile yazılır. `harvest_policy` ve `hal.budget_per_marketing_year_sim` yokken davranış ve hash'ler değişmez. Politika karşılaştırmaları aynı seed'le eşli koşulur; sonuçlar "simülasyon içinde" diye etiketlenir.
 - Karar destek paneli ([ADR-0007](docs/adr/0007-m6-4-karar-destek-paneli.md)): `harvest_recommendations*` tablolarını yalnızca `citrus simulate` (öneri ve sezon sonunda gerçekleşen), `citrus plan track` (gerçekleşen) ve gizli `citrus plan demo` (E2E gösterim verisi, yalnızca 31337) yazar; API okur. Öneri sezon açılışı itibarıyla hesaplanır, API `not_yet` ile açılıştan önce göstermez; gerçekleşen yalnızca `Finalized` sezonda döner. `web/src/lib/plan.ts`'teki `treesPerDay`, Python `allocate.trees_per_day`'in birebir portudur; biri değişirse ortak test vektörleri ikisinde de güncellenir.
+- Ağaç değerlemesi ([ADR-0008](docs/adr/0008-agac-degerlemesi.md)): `citrus/plan/valuation.py` saftır. `valuation_bases` ve `tree_valuations`'ı yalnızca `citrus simulate` yazar (gün 0 ve her sezon açılışı, as-of); API en son bilinen tabanı alır, snapshot'ı başlamış ya da günü geçmiş sezonları saymaz ve bugünden indirger. Senaryoda `valuation` yoksa hash'ler değişmez; değerleme özet hash'e hiç girmez.
 - `ml_evaluations` ve `price_forecasts` yalnızca `citrus ml run` ile yazılır; API okur. Simülasyonun önceden planladığı gelecek günlerin fiyatları API'de gösterilmez (`/analytics/prices` bugünde kesilir).
 - API okumaları istek başına tek snapshot görür (`REPEATABLE READ`); birden çok SELECT yapan uçlar indexer commit'inin ortasına düşmez.
 - API'de SIM-wei değerleri decimal **string**, gramlar `int`, adresler küçük harfli hex.

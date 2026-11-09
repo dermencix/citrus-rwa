@@ -1429,6 +1429,65 @@
         }
       }
     },
+    "/valuation/trees": {
+      "get": {
+        "tags": ["valuation"],
+        "summary": "Tree Values",
+        "operationId": "tree_values_valuation_trees_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TreeValuesOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/valuation/trees/{tree_id}": {
+      "get": {
+        "tags": ["valuation"],
+        "summary": "Tree Value",
+        "operationId": "tree_value_valuation_trees__tree_id__get",
+        "parameters": [
+          {
+            "name": "tree_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Tree Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TreeValueDetailOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/metadata/v1/trees/{token}": {
       "get": {
         "tags": ["metadata"],
@@ -3308,6 +3367,21 @@
         "required": ["report_id", "season_id", "tree_id", "grams"],
         "title": "ProvenanceOut"
       },
+      "RateValueOut": {
+        "properties": {
+          "rate": {
+            "type": "number",
+            "title": "Rate"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": ["rate", "value"],
+        "title": "RateValueOut"
+      },
       "ReportOut": {
         "properties": {
           "report_id": {
@@ -4124,6 +4198,237 @@
         "required": ["season_id", "tree_id", "beneficiary", "planned", "harvest_day", "latest_report_id"],
         "title": "TreeSeasonOut"
       },
+      "TreeValueDetailOut": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "label": {
+            "type": "string",
+            "const": "decision_support",
+            "title": "Label"
+          },
+          "today": {
+            "type": "integer",
+            "title": "Today"
+          },
+          "discount_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discount Rate"
+          },
+          "max_age": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Age"
+          },
+          "basis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValuationBasisOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tree": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TreeValueOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "flows": {
+            "items": {
+              "$ref": "#/components/schemas/ValueFlowOut"
+            },
+            "type": "array",
+            "title": "Flows"
+          }
+        },
+        "type": "object",
+        "required": ["enabled", "label", "today"],
+        "title": "TreeValueDetailOut"
+      },
+      "TreeValueOut": {
+        "properties": {
+          "tree_id": {
+            "type": "integer",
+            "title": "Tree Id"
+          },
+          "crop_id": {
+            "type": "integer",
+            "title": "Crop Id"
+          },
+          "basis_day": {
+            "type": "integer",
+            "title": "Basis Day"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/RateValueOut"
+            },
+            "type": "array",
+            "title": "Values"
+          },
+          "first_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Year"
+          },
+          "seasons": {
+            "type": "integer",
+            "title": "Seasons"
+          },
+          "listing_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listing Price"
+          },
+          "last_trade_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Trade Price"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tree_id",
+          "crop_id",
+          "basis_day",
+          "value",
+          "values",
+          "first_year",
+          "seasons",
+          "listing_price",
+          "last_trade_price"
+        ],
+        "title": "TreeValueOut"
+      },
+      "TreeValuesOut": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "label": {
+            "type": "string",
+            "const": "decision_support",
+            "title": "Label"
+          },
+          "today": {
+            "type": "integer",
+            "title": "Today"
+          },
+          "discount_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discount Rate"
+          },
+          "max_age": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Age"
+          },
+          "rates": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Rates"
+          },
+          "bases": {
+            "items": {
+              "$ref": "#/components/schemas/ValuationBasisOut"
+            },
+            "type": "array",
+            "title": "Bases"
+          },
+          "trees": {
+            "items": {
+              "$ref": "#/components/schemas/TreeValueOut"
+            },
+            "type": "array",
+            "title": "Trees"
+          }
+        },
+        "type": "object",
+        "required": ["enabled", "label", "today"],
+        "title": "TreeValuesOut"
+      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -4159,6 +4464,110 @@
         "type": "object",
         "required": ["loc", "msg", "type"],
         "title": "ValidationError"
+      },
+      "ValuationBasisOut": {
+        "properties": {
+          "crop_id": {
+            "type": "integer",
+            "title": "Crop Id"
+          },
+          "as_of_day": {
+            "type": "integer",
+            "title": "As Of Day"
+          },
+          "as_of_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Date"
+          },
+          "marketing_year": {
+            "type": "integer",
+            "title": "Marketing Year"
+          },
+          "model_version": {
+            "type": "string",
+            "title": "Model Version"
+          },
+          "input_hash": {
+            "type": "string",
+            "title": "Input Hash"
+          },
+          "scenarios": {
+            "type": "integer",
+            "title": "Scenarios"
+          },
+          "price_years": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Price Years"
+          },
+          "value_per_kg": {
+            "type": "number",
+            "title": "Value Per Kg"
+          },
+          "tail_per_kg": {
+            "type": "number",
+            "title": "Tail Per Kg"
+          }
+        },
+        "type": "object",
+        "required": [
+          "crop_id",
+          "as_of_day",
+          "as_of_date",
+          "marketing_year",
+          "model_version",
+          "input_hash",
+          "scenarios",
+          "price_years",
+          "value_per_kg",
+          "tail_per_kg"
+        ],
+        "title": "ValuationBasisOut"
+      },
+      "ValueFlowOut": {
+        "properties": {
+          "marketing_year": {
+            "type": "integer",
+            "title": "Marketing Year"
+          },
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "grams": {
+            "type": "integer",
+            "title": "Grams"
+          },
+          "net": {
+            "type": "string",
+            "title": "Net"
+          },
+          "discount": {
+            "type": "number",
+            "title": "Discount"
+          },
+          "present": {
+            "type": "string",
+            "title": "Present"
+          },
+          "included": {
+            "type": "boolean",
+            "title": "Included"
+          }
+        },
+        "type": "object",
+        "required": ["marketing_year", "day", "grams", "net", "discount", "present", "included"],
+        "title": "ValueFlowOut"
       },
       "WeekRiskOut": {
         "properties": {

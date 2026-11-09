@@ -5,10 +5,11 @@ import { useConnection } from "wagmi";
 import { BuyListing } from "../components/actions";
 import { TxButton } from "../components/TxButton";
 import { Address, Card, Empty, Kg, QueryView, Sim, treeLabel, TableScroll } from "../components/ui";
+import { ValueToPrice } from "../components/valuation";
 import type { S } from "../lib/api";
 import { useContracts } from "../lib/config";
-import { useListings, useTrades } from "../lib/queries";
-import { formatSimPerKg, parseSim, simPerKgToWeiPerGram } from "../lib/units";
+import { useListings, useTrades, useTreeValues } from "../lib/queries";
+import { formatSim, formatSimPerKg, parseSim, simPerKgToWeiPerGram } from "../lib/units";
 import { txStep } from "../lib/useTx";
 
 function SellerControls({ listing }: { listing: S["ListingOut"] }) {
@@ -52,8 +53,20 @@ function SellerControls({ listing }: { listing: S["ListingOut"] }) {
   );
 }
 
+function TreeValueNote({ value, price }: { value?: S["TreeValueOut"]; price: string }) {
+  if (!value || value.seasons === 0) return null;
+  return (
+    <div className="mt-1 space-y-1 text-xs text-stone-500">
+      <div>Tahmini değer {formatSim(value.value, 0)}</div>
+      <ValueToPrice value={value.value} price={price} />
+    </div>
+  );
+}
+
 function ListingTable({ rows, kind }: { rows: S["ListingOut"][]; kind: "Tree" | "Harvest" }) {
   const { address } = useConnection();
+  const values = useTreeValues();
+  const valueOf = new Map((values.data?.trees ?? []).map((v) => [v.tree_id, v]));
   if (rows.length === 0) return <Empty>Aktif ilan yok.</Empty>;
   return (
     <TableScroll>
@@ -85,7 +98,10 @@ function ListingTable({ rows, kind }: { rows: S["ListingOut"][]; kind: "Tree" | 
                 </td>
                 <td>
                   {kind === "Tree" ? (
-                    <Sim wei={l.price_per_unit} />
+                    <>
+                      <Sim wei={l.price_per_unit} />
+                      <TreeValueNote value={valueOf.get(l.token_id)} price={l.price_per_unit} />
+                    </>
                   ) : (
                     <>
                       <Kg grams={l.remaining} /> · {formatSimPerKg(l.price_per_unit)}

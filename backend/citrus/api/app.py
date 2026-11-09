@@ -15,6 +15,7 @@ from citrus.api.routers import (
     seasons,
     system,
     trees,
+    valuation,
 )
 from citrus.config import get_settings
 
@@ -47,6 +48,7 @@ def create_app() -> FastAPI:
         ml,
         risk,
         plan,
+        valuation,
         metadata,
     ):
         app.include_router(module.router)

@@ -102,6 +102,41 @@ class HarvestRecommendationDay(Base):
     p_rain: Mapped[Decimal] = mapped_column(Numeric(8, 6))
 
 
+class ValuationBasis(Base):
+    """§11.3 (ADR-0008): what one expected kg of a crop's next season brings, as of one SimClock day
+    (the lambda = 0 split of the M6.3 scenarios built with only data known then). Written by
+    `citrus simulate` at day 0 and at each season opening; the API reads the latest one <= today."""
+
+    __tablename__ = "valuation_bases"
+
+    crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    as_of_day: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    as_of_date: Mapped[date | None]  # the real date it stands for
+    marketing_year: Mapped[int] = mapped_column(SmallInteger)  # season the scenarios were built for
+    model_version: Mapped[str] = mapped_column(String(20))
+    input_hash: Mapped[str] = mapped_column(String(66))
+    scenarios: Mapped[int] = mapped_column(Integer)
+    price_years: Mapped[list[int]] = mapped_column(JsonB)
+    value_per_kg: Mapped[Decimal] = mapped_column(Numeric(12, 6))  # SIM per expected kg
+    tail_per_kg: Mapped[Decimal] = mapped_column(Numeric(12, 6))  # worst-10% mean of the same split
+    discount_rate: Mapped[Decimal] = mapped_column(Numeric(6, 4))
+    max_age: Mapped[int] = mapped_column(SmallInteger)
+    share_bps: Mapped[int] = mapped_column(Integer)  # beneficiary share used for future seasons
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class TreeValuation(Base):
+    """§11.3: one tree's expected cash flows from a `ValuationBasis` (one row per tree and basis).
+    `flows` = [[marketing_year, cash day, expected grams, net SIM-wei as a decimal string]]."""
+
+    __tablename__ = "tree_valuations"
+
+    tree_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    as_of_day: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    crop_id: Mapped[int] = mapped_column(SmallInteger, index=True)
+    flows: Mapped[list[list[Any]]] = mapped_column(JsonB)
+
+
 class PriceObservation(Base):
     """Reference price series per scenario day: simulated (`sim:*`), real (`halgov`) or gap-filled
     (`model-fill`)."""

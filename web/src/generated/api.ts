@@ -661,6 +661,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/valuation/trees": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Tree Values */
+    get: operations["tree_values_valuation_trees_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/valuation/trees/{tree_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Tree Value */
+    get: operations["tree_value_valuation_trees__tree_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/metadata/v1/trees/{token}": {
     parameters: {
       query?: never;
@@ -1390,6 +1424,13 @@ export interface components {
       /** Grams */
       grams: number;
     };
+    /** RateValueOut */
+    RateValueOut: {
+      /** Rate */
+      rate: number;
+      /** Value */
+      value: string;
+    };
     /** ReportOut */
     ReportOut: {
       /** Report Id */
@@ -1659,6 +1700,73 @@ export interface components {
       /** Latest Report Id */
       latest_report_id: number | null;
     };
+    /** TreeValueDetailOut */
+    TreeValueDetailOut: {
+      /** Enabled */
+      enabled: boolean;
+      /** Reason */
+      reason?: string | null;
+      /**
+       * Label
+       * @constant
+       */
+      label: "decision_support";
+      /** Today */
+      today: number;
+      /** Discount Rate */
+      discount_rate?: number | null;
+      /** Max Age */
+      max_age?: number | null;
+      basis?: components["schemas"]["ValuationBasisOut"] | null;
+      tree?: components["schemas"]["TreeValueOut"] | null;
+      /** Flows */
+      flows?: components["schemas"]["ValueFlowOut"][];
+    };
+    /** TreeValueOut */
+    TreeValueOut: {
+      /** Tree Id */
+      tree_id: number;
+      /** Crop Id */
+      crop_id: number;
+      /** Basis Day */
+      basis_day: number;
+      /** Value */
+      value: string;
+      /** Values */
+      values: components["schemas"]["RateValueOut"][];
+      /** First Year */
+      first_year: number | null;
+      /** Seasons */
+      seasons: number;
+      /** Listing Price */
+      listing_price: string | null;
+      /** Last Trade Price */
+      last_trade_price: string | null;
+    };
+    /** TreeValuesOut */
+    TreeValuesOut: {
+      /** Enabled */
+      enabled: boolean;
+      /** Reason */
+      reason?: string | null;
+      /**
+       * Label
+       * @constant
+       */
+      label: "decision_support";
+      /** Today */
+      today: number;
+      /** Discount Rate */
+      discount_rate?: number | null;
+      /** Max Age */
+      max_age?: number | null;
+      /** Rates */
+      rates?: number[];
+      /** Bases */
+      bases?: components["schemas"]["ValuationBasisOut"][];
+      /** Trees */
+      trees?: components["schemas"]["TreeValueOut"][];
+    };
     /** ValidationError */
     ValidationError: {
       /** Location */
@@ -1671,6 +1779,46 @@ export interface components {
       input?: unknown;
       /** Context */
       ctx?: Record<string, never>;
+    };
+    /** ValuationBasisOut */
+    ValuationBasisOut: {
+      /** Crop Id */
+      crop_id: number;
+      /** As Of Day */
+      as_of_day: number;
+      /** As Of Date */
+      as_of_date: string | null;
+      /** Marketing Year */
+      marketing_year: number;
+      /** Model Version */
+      model_version: string;
+      /** Input Hash */
+      input_hash: string;
+      /** Scenarios */
+      scenarios: number;
+      /** Price Years */
+      price_years: number[];
+      /** Value Per Kg */
+      value_per_kg: number;
+      /** Tail Per Kg */
+      tail_per_kg: number;
+    };
+    /** ValueFlowOut */
+    ValueFlowOut: {
+      /** Marketing Year */
+      marketing_year: number;
+      /** Day */
+      day: number;
+      /** Grams */
+      grams: number;
+      /** Net */
+      net: string;
+      /** Discount */
+      discount: number;
+      /** Present */
+      present: string;
+      /** Included */
+      included: boolean;
     };
     /** WeekRiskOut */
     WeekRiskOut: {
@@ -2736,6 +2884,57 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["SeasonPlanOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  tree_values_valuation_trees_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TreeValuesOut"];
+        };
+      };
+    };
+  };
+  tree_value_valuation_trees__tree_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tree_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TreeValueDetailOut"];
         };
       };
       /** @description Validation Error */

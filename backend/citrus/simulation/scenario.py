@@ -201,6 +201,14 @@ class HarvestPolicySpec(_Model):
     alpha: float = Field(default=0.9, ge=0, lt=1)
 
 
+class ValuationSpec(_Model):
+    """Tree valuation (design doc §11.3, ADR-0008): the present value of a tree's expected net
+    harvest share. Off-chain only; it never changes what the simulation sends to the chain."""
+
+    discount_rate: float = Field(default=0.08, gt=0, lt=1)  # real, per year (1 SIM = 1 real TL)
+    max_age: int = Field(default=40, ge=1, le=100)  # last tree age with a cash flow
+
+
 class ScenarioV2(_Model):
     name: str
     seed: int = Field(ge=0)
@@ -218,6 +226,7 @@ class ScenarioV2(_Model):
     weather: WeatherSourceSpec = WeatherSourceSpec()
     harvest_risk: HarvestRiskSpec | None = None  # M6.2; absent = M4/M5 behaviour, same hashes
     harvest_policy: HarvestPolicySpec | None = None  # M6.3; absent = naive, same hashes
+    valuation: ValuationSpec | None = None  # §11.3 tree value; absent = none, same hashes
 
     @model_validator(mode="after")
     def _check(self) -> ScenarioV2:
@@ -259,6 +268,8 @@ class ScenarioV2(_Model):
                 raise ValueError(f"harvest_risk: unknown crop code(s) {sorted(unknown)}")
         if self.policy.kind == "optimizer" and self.harvest_risk is None:
             raise ValueError("harvest_policy=optimizer needs harvest_risk (so real prices and weather)")
+        if self.valuation is not None and self.harvest_risk is None:
+            raise ValueError("valuation needs harvest_risk (its value per kg comes from the M6.3 scenarios)")
         return self
 
     @property
@@ -385,7 +396,7 @@ def scenario_hash(scenario: ScenarioV2) -> str:
     """sha256 hex of the scenario's canonical JSON (sorted keys, no whitespace). Keys added after M5
     are left out while unset, so older scenarios keep their hash."""
     data = scenario.model_dump(mode="json")
-    for key in ("harvest_risk", "harvest_policy"):  # M6.2, M6.3
+    for key in ("harvest_risk", "harvest_policy", "valuation"):  # M6.2, M6.3, §11.3
         if data.get(key) is None:
             data.pop(key, None)
     if data["hal"].get("budget_per_marketing_year_sim") is None:  # M6.3
