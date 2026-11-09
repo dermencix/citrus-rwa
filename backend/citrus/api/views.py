@@ -4,10 +4,22 @@ import re
 from decimal import Decimal
 
 from fastapi import HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from citrus.api import schemas
-from citrus.db.models import Listing, Lot, LotBalance, OperatorApproval, TreeOwnership, TreeSeason
+from citrus.db.models import (
+    CropFreeze,
+    Listing,
+    Lot,
+    LotBalance,
+    OperatorApproval,
+    Season,
+    SellerEpoch,
+    TreeOwnership,
+    TreeSeason,
+)
+from citrus.db.models.projections import NO_EXPIRY
 from citrus.domain.lots import lot_status
 
 ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
@@ -65,10 +77,24 @@ def _operator_approved(s: Session, token: str, owner: str, operator: str) -> boo
     return bool(row and row.approved)
 
 
+def listing_alive(s: Session, listing: Listing, today: int) -> bool:
+    """ADR-0010: not past its last day, the seller's epoch unchanged and, for a tree, not moved since.
+    Unlike a stale listing (no balance or approval), a dead one can never be bought again."""
+    if today > listing.valid_until_day:
+        return False
+    epoch = s.get(SellerEpoch, listing.seller)
+    if (epoch.epoch if epoch else 0) != listing.epoch:
+        return False
+    if listing.asset_type == "Tree":
+        tree = s.get(TreeOwnership, listing.token_id)
+        return tree is not None and tree.transfer_count == listing.tree_transfers
+    return True
+
+
 def fillable_amount(s: Session, listing: Listing, marketplace: str, today: int) -> int:
     """How much of the listing a buyer could take right now. Mirrors the marketplace's stale-listing
     checks plus the lot's lazy expiry; computed on read instead of stored."""
-    if not listing.active:
+    if not listing.active or not listing_alive(s, listing, today):
         return 0
     if listing.asset_type == "Tree":
         tree = s.get(TreeOwnership, listing.token_id)
@@ -85,6 +111,28 @@ def fillable_amount(s: Session, listing: Listing, marketplace: str, today: int) 
     return min(listing.remaining, balance.balance if balance else 0)
 
 
+SNAPSHOT_TAKEN = ("Snapshotting", "Locked", "Harvesting")  # season right fixed, season not over
+
+
+def listing_rights(s: Session, listing: Listing) -> schemas.ListingRightsOut | None:
+    """Season rights a tree buyer would get right now; None for lots or unknown trees."""
+    if listing.asset_type != "Tree":
+        return None
+    tree = s.get(TreeOwnership, listing.token_id)
+    if tree is None:
+        return None
+    freeze = s.get(CropFreeze, tree.crop_id)
+    seasons = s.scalars(
+        select(Season).where(Season.crop_id == tree.crop_id).order_by(Season.marketing_year)
+    ).all()
+    return schemas.ListingRightsOut(
+        snapshot_count=freeze.snapshot_count if freeze else 0,
+        included=[season_label(x.marketing_year) for x in seasons if x.state == "Open"],
+        kept_by_seller=[season_label(x.marketing_year) for x in seasons if x.state in SNAPSHOT_TAKEN],
+        frozen=bool(freeze and freeze.frozen),
+    )
+
+
 def listing_out(s: Session, listing: Listing, marketplace: str, today: int) -> schemas.ListingOut:
     return schemas.ListingOut(
         listing_id=listing.listing_id,
@@ -94,5 +142,8 @@ def listing_out(s: Session, listing: Listing, marketplace: str, today: int) -> s
         remaining=listing.remaining,
         price_per_unit=wei(listing.price_per_unit),
         active=listing.active,
+        alive=listing.active and listing_alive(s, listing, today),
+        valid_until_day=None if listing.valid_until_day == NO_EXPIRY else listing.valid_until_day,
         fillable_amount=fillable_amount(s, listing, marketplace, today),
+        rights=listing_rights(s, listing),
     )

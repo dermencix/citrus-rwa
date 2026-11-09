@@ -24,10 +24,12 @@ contract CitrusHarvestToken is ICitrusHarvestToken, ERC1155Supply, ERC1155Burnab
     event LotCreated(uint256 indexed lotId, bytes32 indexed lotKey, LotSpec spec);
 
     error UnknownLot(uint256 lotId);
+    error ZeroAddress();
     error InvalidLotSpec();
     error LotExpired(uint256 lotId, uint32 expiryDay, uint32 today);
 
     constructor(address admin, ISimClock clock_, string memory uri_) ERC1155(uri_) {
+        if (admin == address(0) || address(clock_) == address(0)) revert ZeroAddress();
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         clock = clock_;
     }

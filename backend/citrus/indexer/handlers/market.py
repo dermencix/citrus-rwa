@@ -2,8 +2,8 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
-from citrus.db.models import ChainEvent, Listing, Trade
-from citrus.indexer.handlers import on
+from citrus.db.models import ChainEvent, Listing, SellerEpoch, Trade
+from citrus.indexer.handlers import get_or_create, on
 
 C = "CitrusMarketplace"
 ASSET_TYPES = ["Tree", "Harvest"]
@@ -28,8 +28,16 @@ def listed(s: Session, e: ChainEvent) -> None:
             price_per_unit=Decimal(e.args["pricePerUnit"]),
             active=True,
             created_block=e.block_number,
+            valid_until_day=int(e.args["validUntilDay"]),
+            epoch=int(e.args["epoch"]),
+            tree_transfers=int(e.args["treeTransfers"]),
         )
     )
+
+
+@on(C, "SellerEpochIncremented")
+def seller_epoch_incremented(s: Session, e: ChainEvent) -> None:
+    get_or_create(s, SellerEpoch, {"epoch": 0}, seller=e.args["seller"]).epoch = int(e.args["epoch"])
 
 
 @on(C, "PriceUpdated")

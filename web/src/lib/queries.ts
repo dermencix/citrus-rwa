@@ -73,10 +73,11 @@ export const useReports = (query: { season?: number; status?: "Pending" | "Appro
 
 export const useLots = () => useQuery({ queryKey: [KEY, "lots"], queryFn: () => unwrap(api.GET("/lots")) });
 
-export const useLot = (lotId: number) =>
+export const useLot = (lotId: number, enabled = true) =>
   useQuery({
     queryKey: [KEY, "lots", lotId],
     queryFn: () => unwrap(api.GET("/lots/{lot_id}", { params: { path: { lot_id: lotId } } })),
+    enabled,
   });
 
 export const usePortfolio = (address: string | undefined) =>
@@ -87,10 +88,15 @@ export const usePortfolio = (address: string | undefined) =>
       unwrap(api.GET("/accounts/{address}/portfolio", { params: { path: { address: address ?? "" } } })),
   });
 
+/** `active`: open listings only; dead ones (expired, epoch-cancelled, tree moved; ADR-0010) can
+ * never be bought, so they are left out too. The seller still sees them in the dashboard. */
 export const useListings = (active?: boolean) =>
   useQuery({
     queryKey: [KEY, "listings", active],
-    queryFn: () => unwrap(api.GET("/listings", { params: { query: { active } } })),
+    queryFn: async () => {
+      const rows = await unwrap(api.GET("/listings", { params: { query: { active } } }));
+      return active ? rows.filter((l) => l.alive) : rows;
+    },
   });
 
 export const useTrades = () =>

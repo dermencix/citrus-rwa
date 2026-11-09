@@ -15,8 +15,10 @@ contract SimClock is ISimClock, AccessControl {
     event DayAdvanced(uint32 previousDay, uint32 newDay);
 
     error DayNotInFuture(uint32 today, uint32 requested);
+    error ZeroAddress();
 
     constructor(address admin) {
+        if (admin == address(0)) revert ZeroAddress();
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         _grantRole(CLOCK_KEEPER_ROLE, admin);
     }

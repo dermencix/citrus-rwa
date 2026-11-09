@@ -12,7 +12,10 @@ contract MockSIM is ERC20, AccessControl {
 
     event SimMinted(address indexed to, uint256 amount, string reason);
 
+    error ZeroAddress();
+
     constructor(address admin) ERC20("Citrus Simulation Money", "SIM") {
+        if (admin == address(0)) revert ZeroAddress();
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         _grantRole(MINTER_ROLE, admin);
     }

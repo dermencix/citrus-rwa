@@ -9,6 +9,7 @@ from web3 import Web3
 from citrus.chain.registry import Registry
 from citrus.db.models import (
     Claimable,
+    CropFreeze,
     HalDailyFill,
     HalProduct,
     HarvestReport,
@@ -17,8 +18,10 @@ from citrus.db.models import (
     LotBalance,
     OracleConfig,
     PriceFeedLatest,
+    ProducerAgreement,
     RoleAssignment,
     Season,
+    SellerEpoch,
     SimBalance,
     SimClockState,
     TreeOwnership,
@@ -61,7 +64,18 @@ def verify(s: Session, registry: Registry) -> list[str]:
 
     for row in s.scalars(select(TreeOwnership)):
         check(f"tree {row.tree_id} owner", row.owner, trees.functions.ownerOf(row.tree_id).call().lower())
+        transfers = trees.functions.transferCount(row.tree_id).call()
+        check(f"tree {row.tree_id} transfers", row.transfer_count, transfers)
         check(f"tree {row.tree_id} crop", row.crop_id, trees.functions.cropOf(row.tree_id).call())
+    for freeze in s.scalars(select(CropFreeze)):
+        check(
+            f"crop {freeze.crop_id} freeze",
+            (freeze.frozen, freeze.snapshot_count),
+            (
+                trees.functions.cropFrozen(freeze.crop_id).call(),
+                trees.functions.snapshotCount(freeze.crop_id).call(),
+            ),
+        )
 
     lot_supply = harvest.get_function_by_signature("totalSupply(uint256)")
     for lot in s.scalars(select(Lot)):
@@ -90,10 +104,28 @@ def verify(s: Session, registry: Registry) -> list[str]:
         check(f"lot {row.lot_id} claimable {row.account}", row.claimable, chain)
 
     for season in s.scalars(select(Season)):
-        (_cfg, state_index, tree_count, snapshotted, planned, approved) = seasons.functions.getSeason(
+        (cfg, state_index, tree_count, snapshotted, planned, approved) = seasons.functions.getSeason(
             season.season_id
         ).call()
         check(f"season {season.season_id} state", season.state, SEASON_STATES[state_index])
+        agreement = s.get(ProducerAgreement, season.season_id)
+        check(
+            f"season {season.season_id} config",
+            (
+                season.crop_id,
+                season.marketing_year,
+                season.location_id,
+                season.producer,
+                season.window_start_day,
+                season.window_end_day,
+                season.plan_deadline_day,
+                season.daily_capacity,
+                season.shelf_life_days,
+                season.storage_class,
+                agreement.beneficiary_share_bps if agreement else None,
+            ),
+            (*cfg[:3], cfg[3].lower(), *cfg[4:10], cfg[10][1]),
+        )
         check(
             f"season {season.season_id} counters",
             (season.tree_count, season.snapshotted, season.planned, season.approved),
@@ -125,9 +157,9 @@ def verify(s: Session, registry: Registry) -> list[str]:
         )
 
     for listing in s.scalars(select(Listing)):
-        seller, asset_type, token_id, remaining, price, active = market.functions.getListing(
-            listing.listing_id
-        ).call()
+        (seller, asset_type, token_id, remaining, price, active, valid_until, epoch, transfers) = (
+            market.functions.getListing(listing.listing_id).call()
+        )
         check(
             f"listing {listing.listing_id}",
             (
@@ -137,9 +169,24 @@ def verify(s: Session, registry: Registry) -> list[str]:
                 listing.remaining,
                 int(listing.price_per_unit),
                 listing.active,
+                listing.valid_until_day,
+                listing.epoch,
+                listing.tree_transfers,
             ),
-            (seller.lower(), ASSET_TYPES[asset_type], token_id, remaining, price, active),
+            (
+                seller.lower(),
+                ASSET_TYPES[asset_type],
+                token_id,
+                remaining,
+                price,
+                active,
+                valid_until,
+                epoch,
+                transfers,
+            ),
         )
+    for row in s.scalars(select(SellerEpoch)):
+        check(f"seller epoch {row.seller}", row.epoch, market.functions.sellerEpoch(cs(row.seller)).call())
 
     hal = registry.contract("HalBuyer")
     for product in s.scalars(select(HalProduct)):

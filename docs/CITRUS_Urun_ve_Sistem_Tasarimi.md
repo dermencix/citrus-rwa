@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.10 (M7.1 borsa tasarımı)  
+**Sürüm:** 0.11 (ilan ömrü düzeltmesi)  
 **Tarih:** 9 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -119,7 +119,7 @@ Ağaç NFT'si farklı yıllarda farklı hasatlar üretir. NFT'nin transferi geç
 
 - Pazaryeri **emanetsiz (non-custodial)** çalışır: ilandaki NFT satıcının cüzdanında kalır. Böylece snapshot sırasında hak sahibi yanlışlıkla pazaryeri kontratı olamaz.
 - Snapshot sırasında o ürünün ağaçlarına yönelik satın alma işlemleri revert eder. Arayüz bunu "snapshot sürüyor" olarak gösterir.
-- NFT satış ekranında mevcut sezon hakkının dahil olup olmadığı açıkça gösterilir.
+- NFT satış ekranında mevcut sezon hakkının dahil olup olmadığı açıkça gösterilir. Ağaç alımı, alıcının gördüğü snapshot sayısını (`CitrusTreeNFT.snapshotCount`) taşır; arada snapshot başladıysa alım revert eder ([ADR-0010](adr/0010-pazar-ilani-omru.md)).
 - 100 ağaç için bu yöntem yeterlidir. Ölçek büyürse başka snapshot yöntemleri (ör. sahiplik checkpoint'leri, lazy snapshot) ve gas maliyetleri ayrıca incelenir.
 
 **Örnek:** Ahmet, Washington `2026/27` snapshot'ı tamamlandığında `TREE-0042` sahibi. Snapshot'tan sonra NFT'yi Mehmet'e satıyor. `2026/27` ürününün hakkı Ahmet'te kalır. `2027/28` snapshot'ında NFT Mehmet'teyse o sezonun hakkı Mehmet'e geçer.
@@ -131,7 +131,7 @@ Hasat günü **snapshot'tan sonra**, yalnızca o sezonun hak sahibi tarafından 
 - Üretici sezon için izin verilen pencereyi (`windowStartDay – windowEndDay`) ve **günlük kapasiteyi** tanımlar. v0.1'de kapasite birimi "günde hasat edilebilecek ağaç sayısı"dır.
 - Hak sahibi `planDeadlineDay` gününe kadar pencere içinden kapasitesi dolmamış bir gün seçer ve bu süre içinde değiştirebilir.
 - Son tarihe kadar gün seçmeyen ağaçlara üretici, kapasite kuralına uyarak **varsayılan gün** atar. Sezon ancak bütün ağaçların günü belli olunca `Harvesting` durumuna geçer.
-- Zorunlu tarih değişiklikleri (hava, hastalık) üretici tarafından yapılır ve event ile kayıt altına alınır. Açık veya onaylanmış raporu olan ağacın günü değiştirilemez. Denetçi onaylı yeniden planlama v0.2'ye bırakılmıştır. (Kontratta ikisi de `producerSetHarvestDay` ile yapılır.)
+- Zorunlu tarih değişiklikleri (hava, hastalık) üretici tarafından yapılır ve event ile kayıt altına alınır. Yeni gün bugün veya sonrası olmalıdır (`DayInPast`); gerçekleşmiş bir hasat planlanan gününde geç raporlanır, geçmişe tarih düzeltmesi yoktur. Açık veya onaylanmış raporu olan ağacın günü değiştirilemez. Denetçi onaylı yeniden planlama v0.2'ye bırakılmıştır. (Kontratta ikisi de `producerSetHarvestDay` ile yapılır.)
 - Hasat raporu, ağacın hasat günü gelmeden gönderilemez.
 - Hava, verim ve fiyat tahminleri yalnızca **karar desteği**dir; gerçekleşme garantisi vermez.
 
@@ -403,7 +403,7 @@ OpenZeppelin `AccessControl` kullanılır.
 | Rol | Yetki |
 |---|---|
 | `DEFAULT_ADMIN_ROLE` | Rol atama, sezon açma ve geçişleri |
-| `PRODUCER_ROLE` | Pencere/kapasite, varsayılan gün atama, rapor gönderme |
+| `PRODUCER_ROLE` | Varsayılan/zorunlu gün atama ve rapor gönderme; yalnızca adresi sezonun `config.producer`'ı olan sezonlarda (`NotSeasonProducer`) |
 | `AUDITOR_ROLE` | Rapor onay/ret (gönderen adres ≠ onaylayan adres) |
 | `CLOCK_KEEPER_ROLE` | `SimClock` ilerletme |
 | `MINTER_ROLE` | SIM mint (MockSIM), ağaç mint (TreeNFT) |
@@ -412,6 +412,8 @@ OpenZeppelin `AccessControl` kullanılır.
 | `ORACLE_ADMIN_ROLE` | Feed ayarları (heartbeat, sapma sınırı) ve sapma kontrolü olmadan rapor (M5) |
 
 Kontratlar arası yetkiler de rol ile verilir: örneğin ERC-1155 mint yetkisi yalnızca SeasonManager adresindedir, ağaç dondurma yetkisi de yalnızca SeasonManager'dadır.
+
+Kurulum: kontrat constructor'ları sıfır admin ve sıfır bağımlılık adresini reddeder (`ZeroAddress`). `ReportSubmitted` event'i raporu gönderen gerçek adresi (`msg.sender`) taşır; indexer işlemin dış göndereni yerine bunu kullanır (kontrat cüzdanı üretici olabilir).
 
 ### 8.2. Simülasyon saati
 
@@ -438,7 +440,7 @@ stateDiagram-v2
 
 | Sezon durumu | İzin verilen işlemler |
 |---|---|
-| `Open` | Pencere/kapasite/sözleşme ayarları |
+| `Open` | Pencere/kapasite/sözleşme ayarları (`updateSeasonConfig`; ürün ve pazarlama yılı değişmez). Pencere × günlük kapasite ürünün ağaç sayısını karşılamalı |
 | `Snapshotting` | `snapshotBatch`; bu ürünün ağaçlarının transferi kapalı |
 | `Locked` | Hak sahibi gün seçer/değiştirir; son tarihten sonra üretici varsayılan gün atar |
 | `Harvesting` | Rapor gönderme, onay/ret; onaylananlar için claim |
@@ -486,8 +488,9 @@ Dolum: `Eşleşti → Gönderildi → Uzlaştı | Bozuldu`. Bir dolum zincirde u
 
 - **Emanetsiz:** Satıcı `approve` / `setApprovalForAll` verir, varlık satış anına kadar satıcıda kalır.
 - **İlan:** `(satıcı, varlık türü, kontrat, id, kalan miktar, birim fiyat)`. NFT için miktar 1'dir; ürün için gramdır ve **kısmi alım** desteklenir.
-- **Alım:** `buy(listingId, amount, maxPricePerUnit)`. Satıcı fiyatı alıcının işleminden hemen önce yükseltirse işlem revert eder.
-- **Bayat ilan:** Satıcının bakiyesi veya onayı artık yoksa alım temiz bir hata ile revert eder. API her ilan için `fillable_amount` alanını satıcının bakiyesi, onayı ve partinin geçerliliğinden okuma anında hesaplar (saklanmaz).
+- **Alım:** `buy(listingId, amount, maxPricePerUnit, expectedSnapshots)`. Satıcı fiyatı alıcının işleminden hemen önce yükseltirse işlem revert eder. Ağaçta, alıcının gördüğünden sonra ürünün snapshot'ı başladıysa da revert eder (`SeasonRightsChanged`); partide son parametre yok sayılır.
+- **İlanın ömrü** ([ADR-0010](adr/0010-pazar-ilani-omru.md)): İlan; dolunca, iptal edilince, `validUntilDay` geçince (`list`'in son parametresi, `NO_EXPIRY` = süresiz), satıcı `incrementEpoch()` ile bütün eski ilanlarını iptal edince ve ağaç ilanında ağacın ilk transferiyle (`CitrusTreeNFT.transferCount`) kalıcı olarak biter. Bu "ölü" ilan bir daha alınamaz. Onay kaldırmak ilanı bitirmez; arayüz onayı kaldırırken toplu iptali de yapar.
+- **Bayat ilan:** Satıcının bakiyesi veya onayı artık yoksa alım temiz bir hata ile revert eder. Bayat ilan ölü değildir: bakiye veya onay geri gelirse yeniden alınabilir. API her ilan için `fillable_amount` alanını satıcının bakiyesi, onayı ve partinin geçerliliğinden okuma anında hesaplar (saklanmaz).
 - **Komisyon:** `feeBps` parametresi, hazine adresine gider. `fee = floor(toplam × feeBps / 10000)`, satıcıya `toplam − fee`.
 - **Reentrancy:** `safeTransfer` alıcı kontratı geri çağırdığı için checks-effects-interactions sırası ve `ReentrancyGuard` zorunludur.
 
@@ -511,7 +514,7 @@ Dolum: `Eşleşti → Gönderildi → Uzlaştı | Bozuldu`. Bir dolum zincirde u
 6. Bir partinin toplam mint'i, o partiye bağlı onaylı raporların gram toplamını aşamaz.
 7. Aynı talep edilebilir bakiye iki kez claim edilemez.
 8. Süresi dolmuş partide transfer ve mint yapılamaz.
-9. Bir günün planlanan ağaç sayısı o günün kapasitesini aşamaz.
+9. Bir günün planlanan ağaç sayısı o günün kapasitesini aşamaz. Sezon açılışında, ayar güncellemesinde ve snapshot başında `(pencere sonu − pencere başı + 1) × günlük kapasite` ürünün ağaç sayısından az olamaz; böylece her ağaca bir gün düşer. Sezon ayarları yalnızca `Open` iken değişir.
 10. Pazar alımında varlık ve ödeme aynı işlemde el değiştirir veya hiçbiri değişmez.
 11. Bir alımda `alıcının ödediği = satıcının aldığı + komisyon`.
 12. Yetkisiz adresler ağaç/SIM mint edemez, sezon geçişi yapamaz, rapor onaylayamaz, saati ilerletemez.
@@ -520,6 +523,13 @@ Dolum: `Eşleşti → Gönderildi → Uzlaştı | Bozuldu`. Bir dolum zincirde u
 15. Hal'in harcadığı SIM bütçesini, günlük alımı da günlük limiti aşamaz. Bir satışı parçalara bölmek tek satıştan fazla ödeme getirmez (`HalBuyer.t.sol`: fuzz + invariant).
 16. (M5) Fiyat feed'inde bir (ürün, kalite) için rapor günü kesin artar ve `SimClock.today()`'yi geçemez; yalnızca `FEEDER_ROLE` sahibinin imzaladığı rapor kabul edilir.
 17. (M5) `syncFromFeed` sonrası Hal referans fiyatı, o (ürün, kalite) için bayat olmayan son feed fiyatına eşittir.
+
+Pazar ilanı ömrü ([ADR-0010](adr/0010-pazar-ilani-omru.md); `CitrusMarketplace.t.sol`'de test edildi):
+
+24. Bir ağaç ilanı, ağaç listelendikten sonra bir kez transfer edildiyse (geri dönse bile) alınamaz; son günü geçmiş veya satıcının epoch'u artmış ilan da alınamaz.
+25. Bir ağaç alımı, alıcının verdiği snapshot sayısı ürünün güncel `snapshotCount`'una eşit değilse gerçekleşmez; yani alıcı gördüğünden farklı bir sezon hakkı durumuyla ağaç alamaz.
+26. Üretici bir ağacın hasat gününü `SimClock.today()`'den önceki bir güne taşıyamaz; parti haftası ve son kullanma günü geriye tarihlenemez (`CitrusSeasonManager.t.sol`).
+27. Üretici işlemleri yalnızca sezonun `config.producer` adresine açıktır. Sezon ayarlarında parti son günü (`pencere sonu + 6 + raf ömrü`) `uint32`'ye sığar ve hasat paylaşımı sözleşmesinde sabit ücret sıfırdır; aksi halde sezon açılmaz (`Hardening.t.sol`).
 
 Borsa (M7, [ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md); M7.2'de test edilecek):
 
@@ -1002,6 +1012,11 @@ Bunlar ilgili milestone'a gelindiğinde küçük ADR'lerle kapatılır.
 | Hasadın günlere bölünmesi | ✅ ADR-0006 | Ortalama–CVaR LP; senaryolar hava yılı × fiyat yılı (bağımsız varsayılır); M6.1 fanı yerine seviyeye ölçeklenmiş geçmiş yollar; karar zincir dışında |
 | Karar destek paneli | ✅ ADR-0007 | Öneri simülasyonda as-of hesaplanır ve saklanır, API okur; λ ızgaraya oturur; gerçekleşen yalnızca sezon kapanınca; uygulama ağaç başına kullanıcı imzasıyla |
 | Hal bütçesinin yenilenmesi | ✅ ADR-0006 | İsteğe bağlı `hal.budget_per_marketing_year_sim`: her pazarlama yılı başında açık mint ile tamamlanır; yoksa M4 davranışı |
+| Pazar ilanının ömrü | ✅ ADR-0010 | Ağaç ilanı ilk transferde biter; her ilanın son günü var; satıcı başına toplu iptal (epoch); onay kaldırma ilanı bitirmez, arayüz toplu iptali yapar |
+| Üretici yetkisinin kapsamı | ✅ Kullanıcı kararı (9 Kasım 2026) | `PRODUCER_ROLE` yalnızca kendi sezonunda (`config.producer`); çoklu üreticiye (v0.7+) hazır |
+| Üreticinin hasat gününü geçmişe taşıması | ✅ Kullanıcı kararı (9 Kasım 2026) | Yalnızca bugün ve sonrası (`DayInPast`); geç rapor planlanan günde verilir (§8.5 #26) |
+| Geçmiş tarihli hasat düzeltmesi | Açık | Gerekirse denetçi onaylı yeniden planlamayla birlikte, gerekçe ve onay süreciyle tanımlanır |
+| Alıcının gördüğü sezon hakkı | ✅ ADR-0010 | Ürün başına snapshot sayısı; ağaç alımı görülen sayıyı taşır, değiştiyse revert; ilan başına hak durumu gösterilir |
 | Borsa enstrümanı | ✅ ADR-0009 | Parti (`lotId`) başına defter; ürün sınıfı defteri v0.5'e |
 | Borsa para modeli | ✅ ADR-0009 | Emanetsiz, onay modeli; zincirde başarısız dolum "bozuldu", suçlu emir bayat |
 | Eşleştirme motoru ile backend sınırı | ✅ ADR-0009 | Ayrı Rust süreci (HTTP + WebSocket); API doğrular; motor sıralı olay kaydından kurtarılır |
@@ -1037,3 +1052,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.8 | 8 Kasım 2026 | M6.4 karar destek paneli: sezon sayfasında öneri, fan, risk, model kartları ve takip kaydı; `/seasons/{id}/plan`, `citrus plan track`; ADR-0007 |
 | 0.9 | 9 Kasım 2026 | Ağaç değerlemesi: indirgenmiş nakit akışı, pazar fiyatıyla karşılaştırma, `valuation` senaryo bölümü, `/valuation/trees`, `citrus plan value`; ADR-0008 |
 | 0.10 | 9 Kasım 2026 | M7.1 borsa tasarımı: parti başına limit emir defteri, EIP-712 emir, uzlaşma ve operatör kuralları, emir/dolum durum makineleri, planlanan invariant'lar #18–23, M7 adımları; ADR-0009 |
+| 0.11 | 9 Kasım 2026 | M1 düzeltmeleri: sıfır gramlık ERC-1155 olayları indexer'ı durdurmaz; sezon kapasitesi açılışta ve snapshot'ta kontrol edilir, `Open` sezonun ayarları güncellenebilir (§8.5 #9); pazar ilanının ömrü (son gün, toplu iptal, ağaç ilanı ilk transferde biter; #24); ağaç alımında alıcının gördüğü sezon hakkı koşulu (#25); üretici hasat gününü geçmişe taşıyamaz (#26); üretici yetkisi sezona bağlı, raf ömrü taşması ve sabit ücret yapılandırmada reddedilir, constructor'lar sıfır adresi reddeder, rapor event'i göndereni taşır (#27); ADR-0010 |

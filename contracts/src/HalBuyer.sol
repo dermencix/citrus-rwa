@@ -65,6 +65,7 @@ contract HalBuyer is AccessControl, ReentrancyGuardTransient {
     error InvalidProduct();
     error ProductNotConfigured(uint16 cropId, uint8 grade);
     error ZeroAmount();
+    error ZeroAddress();
     error LotNotActive(uint256 lotId);
     error DailyLimitExceeded(uint256 requested, uint256 remaining);
     error PriceBelowMin(uint256 totalPrice, uint256 minTotal);
@@ -78,6 +79,10 @@ contract HalBuyer is AccessControl, ReentrancyGuardTransient {
     );
 
     constructor(address admin, IERC20 sim_, CitrusHarvestToken harvest_, ISimClock clock_) {
+        if (
+            admin == address(0) || address(sim_) == address(0) || address(harvest_) == address(0)
+                || address(clock_) == address(0)
+        ) revert ZeroAddress();
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         _grantRole(PRICE_SETTER_ROLE, admin);
         sim = sim_;

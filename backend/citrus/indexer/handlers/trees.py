@@ -28,6 +28,8 @@ def transfer(s: Session, e: ChainEvent) -> None:
     if e.args["to"] == ZERO_ADDRESS:
         s.delete(row)
         return
+    if e.args["from"] != ZERO_ADDRESS:
+        row.transfer_count += 1  # mirrors CitrusTreeNFT.transferCount (mints do not count)
     row.owner = e.args["to"]
     row.approved = None  # ERC-721 clears the single-token approval on transfer
     row.updated_block = e.block_number
@@ -48,9 +50,10 @@ def approval_for_all(s: Session, e: ChainEvent) -> None:
 
 @on("CitrusTreeNFT", "CropFrozenSet")
 def crop_frozen(s: Session, e: ChainEvent) -> None:
-    get_or_create(s, CropFreeze, {"frozen": False}, crop_id=int(e.args["cropId"])).frozen = bool(
-        e.args["frozen"]
-    )
+    row = get_or_create(s, CropFreeze, {"frozen": False, "snapshot_count": 0}, crop_id=int(e.args["cropId"]))
+    row.frozen = bool(e.args["frozen"])
+    if row.frozen:
+        row.snapshot_count += 1  # mirrors CitrusTreeNFT.snapshotCount
 
 
 def _set_operator(s: Session, token: str, e: ChainEvent) -> None:

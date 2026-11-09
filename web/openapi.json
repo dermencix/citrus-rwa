@@ -2619,9 +2619,34 @@
             "type": "boolean",
             "title": "Active"
           },
+          "alive": {
+            "type": "boolean",
+            "title": "Alive"
+          },
+          "valid_until_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid Until Day"
+          },
           "fillable_amount": {
             "type": "integer",
             "title": "Fillable Amount"
+          },
+          "rights": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ListingRightsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -2633,9 +2658,41 @@
           "remaining",
           "price_per_unit",
           "active",
+          "alive",
+          "valid_until_day",
           "fillable_amount"
         ],
         "title": "ListingOut"
+      },
+      "ListingRightsOut": {
+        "properties": {
+          "snapshot_count": {
+            "type": "integer",
+            "title": "Snapshot Count"
+          },
+          "included": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Included"
+          },
+          "kept_by_seller": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Kept By Seller"
+          },
+          "frozen": {
+            "type": "boolean",
+            "title": "Frozen"
+          }
+        },
+        "type": "object",
+        "required": ["snapshot_count", "included", "kept_by_seller", "frozen"],
+        "title": "ListingRightsOut",
+        "description": "Tree listings: which season rights a buyer gets now (§4.4)."
       },
       "LotDetailOut": {
         "properties": {

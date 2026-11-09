@@ -58,6 +58,7 @@ function SeasonControl({ season }: { season: S["SeasonOut"] }) {
   const recorded = useSeasonTrees(season.season_id);
   const cropName = useCropName();
   const { today, formatDay } = useSimCalendar();
+  const [editing, setEditing] = useState(false);
   const id = BigInt(season.season_id);
 
   const cropTrees = (trees.data ?? [])
@@ -145,41 +146,72 @@ function SeasonControl({ season }: { season: S["SeasonOut"] }) {
           </TxButton>
         </div>
       )}
+      {season.state === "Open" && (
+        <div>
+          <button type="button" className="text-xs text-brand-700" onClick={() => setEditing(!editing)}>
+            {editing ? "Ayarları kapat" : "Ayarları düzenle (yalnızca snapshot'tan önce)"}
+          </button>
+          {editing && <SeasonConfigForm season={season} />}
+        </div>
+      )}
     </div>
   );
 }
 
-function OpenSeasonForm() {
+/** Opens a season, or with `season` changes an Open one (crop and marketing year stay). */
+function SeasonConfigForm({ season }: { season?: S["SeasonOut"] }) {
   const contracts = useContracts();
   const crops = useCrops();
-  const [f, setF] = useState({
-    cropId: 1,
-    marketingYear: 2026,
-    locationId: 7,
-    producer: producerAddress(),
-    windowStartDay: 90,
-    windowEndDay: 120,
-    planDeadlineDay: 80,
-    dailyCapacity: 2,
-    shelfLifeDays: 30,
-    storageClass: 1,
-    beneficiaryShareBps: 7000,
-  });
+  const trees = useTrees();
+  const [f, setF] = useState(() =>
+    season
+      ? {
+          cropId: season.crop_id,
+          marketingYear: season.marketing_year,
+          locationId: season.location_id,
+          producer: season.producer,
+          windowStartDay: season.window_start_day,
+          windowEndDay: season.window_end_day,
+          planDeadlineDay: season.plan_deadline_day,
+          dailyCapacity: season.daily_capacity,
+          shelfLifeDays: season.shelf_life_days,
+          storageClass: season.storage_class,
+          beneficiaryShareBps: season.agreement?.beneficiary_share_bps ?? 7000,
+        }
+      : {
+          cropId: 1,
+          marketingYear: 2026,
+          locationId: 7,
+          producer: producerAddress(),
+          windowStartDay: 90,
+          windowEndDay: 120,
+          planDeadlineDay: 80,
+          dailyCapacity: 2,
+          shelfLifeDays: 30,
+          storageClass: 1,
+          beneficiaryShareBps: 7000,
+        },
+  );
   const num = (key: keyof typeof f) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setF({ ...f, [key]: Number(e.target.value) });
+  // The contract requires room for every tree of the crop (window days x daily capacity).
+  // Only minted trees count (an owner on chain), as in the contract's treeCountByCrop.
+  const cropTrees = (trees.data ?? []).filter((t) => t.owner && t.crop?.crop_id === f.cropId).length;
+  const capacity = Math.max(0, f.windowEndDay - f.windowStartDay + 1) * f.dailyCapacity;
   const valid =
     isAddress(f.producer) &&
     f.windowStartDay <= f.windowEndDay &&
     f.planDeadlineDay < f.windowStartDay &&
     f.dailyCapacity > 0 &&
+    capacity >= cropTrees &&
     f.beneficiaryShareBps >= 0 &&
     f.beneficiaryShareBps <= 10_000;
 
   return (
-    <Card title="Yeni sezon">
+    <Card title={season ? "Sezon ayarları" : "Yeni sezon"}>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Field label="Ürün">
-          <select className="input" value={f.cropId} onChange={num("cropId")}>
+          <select className="input" value={f.cropId} onChange={num("cropId")} disabled={Boolean(season)}>
             {(crops.data ?? []).map((c) => (
               <option key={c.crop_id} value={c.crop_id}>
                 {c.name} · {c.variety}
@@ -191,7 +223,13 @@ function OpenSeasonForm() {
           label="Pazarlama yılı"
           hint={`${f.marketingYear}/${String((f.marketingYear + 1) % 100).padStart(2, "0")}`}
         >
-          <input className="input" type="number" value={f.marketingYear} onChange={num("marketingYear")} />
+          <input
+            className="input"
+            type="number"
+            value={f.marketingYear}
+            onChange={num("marketingYear")}
+            disabled={Boolean(season)}
+          />
         </Field>
         <Field label="Bölge (location id)">
           <input className="input" type="number" value={f.locationId} onChange={num("locationId")} />
@@ -217,7 +255,14 @@ function OpenSeasonForm() {
             onChange={num("planDeadlineDay")}
           />
         </Field>
-        <Field label="Günlük kapasite (ağaç)">
+        <Field
+          label="Günlük kapasite (ağaç)"
+          hint={
+            capacity < cropTrees
+              ? `Yetersiz: pencere ${capacity} ağaç alıyor, üründe ${cropTrees} ağaç var`
+              : `Pencere ${capacity} ağaç alıyor (üründe ${cropTrees} ağaç)`
+          }
+        >
           <input className="input" type="number" value={f.dailyCapacity} onChange={num("dailyCapacity")} />
         </Field>
         <Field label="Raf ömrü (gün)">
@@ -244,30 +289,33 @@ function OpenSeasonForm() {
       <div className="mt-4">
         <TxButton
           disabled={!valid}
-          steps={() => [
-            txStep("Sezon aç", {
-              ...contracts.seasons,
-              functionName: "openSeason",
-              args: [
-                {
-                  cropId: f.cropId,
-                  marketingYear: f.marketingYear,
-                  locationId: f.locationId,
-                  producer: getAddress(f.producer),
-                  windowStartDay: f.windowStartDay,
-                  windowEndDay: f.windowEndDay,
-                  planDeadlineDay: f.planDeadlineDay,
-                  dailyCapacity: f.dailyCapacity,
-                  shelfLifeDays: f.shelfLifeDays,
-                  storageClass: f.storageClass,
-                  // v0.1 implements the harvest-share agreement only (kind 1).
-                  agreement: { kind: 1, beneficiaryShareBps: f.beneficiaryShareBps, fixedFeeWei: 0n },
-                },
-              ],
-            }),
-          ]}
+          steps={() => {
+            const cfg = {
+              cropId: f.cropId,
+              marketingYear: f.marketingYear,
+              locationId: f.locationId,
+              producer: getAddress(f.producer),
+              windowStartDay: f.windowStartDay,
+              windowEndDay: f.windowEndDay,
+              planDeadlineDay: f.planDeadlineDay,
+              dailyCapacity: f.dailyCapacity,
+              shelfLifeDays: f.shelfLifeDays,
+              storageClass: f.storageClass,
+              // v0.1 implements the harvest-share agreement only (kind 1).
+              agreement: { kind: 1, beneficiaryShareBps: f.beneficiaryShareBps, fixedFeeWei: 0n },
+            };
+            return [
+              season
+                ? txStep("Ayarları güncelle", {
+                    ...contracts.seasons,
+                    functionName: "updateSeasonConfig",
+                    args: [BigInt(season.season_id), cfg],
+                  })
+                : txStep("Sezon aç", { ...contracts.seasons, functionName: "openSeason", args: [cfg] }),
+            ];
+          }}
         >
-          Sezonu aç
+          {season ? "Ayarları güncelle" : "Sezonu aç"}
         </TxButton>
       </div>
     </Card>
@@ -625,7 +673,7 @@ export function Admin() {
           }
         </QueryView>
       </Card>
-      <OpenSeasonForm />
+      <SeasonConfigForm />
       <HalConfigForm />
       <PriceFeedCard />
       <MintForms />

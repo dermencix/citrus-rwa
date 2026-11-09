@@ -62,7 +62,7 @@ contract CitrusHandler is Test {
         amount = bound(amount, 1, balance);
         price = bound(price, 1, 1e17);
         vm.prank(actor);
-        market.list(CitrusMarketplace.AssetType.Harvest, lotId, amount, price);
+        market.list(CitrusMarketplace.AssetType.Harvest, lotId, amount, price, type(uint32).max);
     }
 
     function buy(uint256 actorSeed, uint256 listingSeed, uint256 amount) external {
@@ -74,7 +74,7 @@ contract CitrusHandler is Test {
         amount = bound(amount, 1, l.remaining);
         bool expired = harvest.isExpired(lotId);
         vm.prank(_actor(actorSeed));
-        market.buy(listingId, amount, l.pricePerUnit);
+        market.buy(listingId, amount, l.pricePerUnit, 0);
         if (expired) transfersAfterExpiry++;
     }
 

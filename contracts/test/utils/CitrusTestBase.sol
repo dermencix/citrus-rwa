@@ -60,7 +60,7 @@ abstract contract CitrusTestBase is Test {
         trees = new CitrusTreeNFT(admin, "http://localhost:8000/metadata/v1/trees/");
         harvest = new CitrusHarvestToken(admin, clock, "http://localhost:8000/metadata/v1/lots/{id}.json");
         seasons = new CitrusSeasonManager(admin, clock, trees, harvest);
-        market = new CitrusMarketplace(admin, sim, trees, harvest, treasury, FEE_BPS);
+        market = new CitrusMarketplace(admin, clock, sim, trees, harvest, treasury, FEE_BPS);
 
         trees.grantRole(SEASON_MANAGER_ROLE, address(seasons));
         harvest.grantRole(LOT_MANAGER_ROLE, address(seasons));

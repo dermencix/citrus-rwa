@@ -10,10 +10,23 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, inspect, select
 from web3 import Web3
+from web3.exceptions import ContractCustomError
 
+from citrus.api import views
 from citrus.chain.registry import Registry
 from citrus.config import Settings
-from citrus.db.models import PROJECTION_TABLES, Lot, LotBalance, Season, SimBalance, TreeSeason
+from citrus.db.models import (
+    PROJECTION_TABLES,
+    Listing,
+    Lot,
+    LotBalance,
+    ProducerAgreement,
+    Season,
+    SimBalance,
+    SimClockState,
+    TreeOwnership,
+    TreeSeason,
+)
 from citrus.db.session import session_scope
 from citrus.domain import reports
 from citrus.indexer.service import index_once, rebuild
@@ -114,6 +127,93 @@ def test_hal_sale_and_waste_keep_reports_consistent(chain: tuple[Registry, Setti
         assert all(c.ok for c in money.checks), money.checks
         assert money.minted_by_reason["hal budget"] == 5_000 * SIM
         assert money.held_by_group["hal"] == 5_000 * SIM - 245 * SIM  # 10 kg at 25 SIM/kg minus slope
+
+
+def test_zero_value_moves_do_not_stop_the_indexer(chain: tuple[Registry, Settings], engine: Engine) -> None:
+    """ERC-1155 allows zero-value burns and transfers, also of lots that were never created; anyone can
+    send one. They stay in chain_events but must not halt the projector or touch balances."""
+    registry, settings = chain
+    harvest = registry.contract("CitrusHarvestToken")
+    cs = Web3.to_checksum_address
+    index_once(engine, registry, settings)
+    before = projection_snapshot(engine)
+    harvest.functions.burn(cs(AYSE), 999, 0).transact({"from": cs(AYSE)})
+    harvest.functions.burn(cs(AYSE), 1, 0).transact({"from": cs(AYSE)})
+    harvest.functions.safeTransferFrom(cs(AYSE), cs(MEHMET), 1, 0, b"").transact({"from": cs(AYSE)})
+
+    index_once(engine, registry, settings)
+    with session_scope(engine) as s:
+        assert verify(s, registry) == []
+        assert s.get(Lot, 999) is None
+        assert s.scalars(select(LotBalance).where(LotBalance.lot_id == 999)).first() is None
+    after = projection_snapshot(engine)
+    assert after["lots"] == before["lots"] and after["lot_balances"] == before["lot_balances"]
+
+
+def test_open_season_config_update_is_projected(chain: tuple[Registry, Settings], engine: Engine) -> None:
+    registry, settings = chain
+    seasons = registry.contract("CitrusSeasonManager")
+    cs = Web3.to_checksum_address
+    agreement = (1, 7_000, 0)
+    cfg = [1, 2027, 7, cs(PRODUCER), 455, 485, 445, 2, 30, 1, agreement]
+    seasons.functions.openSeason(cfg).transact({"from": cs(ADMIN)})
+    season_id = seasons.functions.seasonIdOf(1, 2027).call()
+    cfg[4:8] = [460, 500, 450, 3]
+    cfg[10] = (1, 6_000, 0)
+    seasons.functions.updateSeasonConfig(season_id, cfg).transact({"from": cs(ADMIN)})
+
+    index_once(engine, registry, settings)
+    with session_scope(engine) as s:
+        assert verify(s, registry) == []
+        season = s.get(Season, season_id)
+        assert season is not None
+        assert (season.window_start_day, season.window_end_day, season.plan_deadline_day) == (460, 500, 450)
+        assert season.daily_capacity == 3 and season.state == "Open"
+        terms = s.get(ProducerAgreement, season_id)
+        assert terms is not None and terms.beneficiary_share_bps == 6_000
+
+
+def test_dead_listings_stay_dead(chain: tuple[Registry, Settings], engine: Engine) -> None:
+    """ADR-0010: a tree listing ends at the tree's first transfer, even if the tree comes back; an
+    epoch increment ends every older listing of the seller. The API and verify agree with the chain."""
+    registry, settings = chain
+    market, trees = registry.contract("CitrusMarketplace"), registry.contract("CitrusTreeNFT")
+    cs = Web3.to_checksum_address
+    owner = trees.functions.ownerOf(1).call()
+    other = cs(AYSE) if owner.lower() != AYSE else cs(MEHMET)
+    trees.functions.setApprovalForAll(market.address, True).transact({"from": owner})
+    market.functions.list(0, 1, 1, 100 * SIM, 2**32 - 1).transact({"from": owner})
+    tree_listing = market.functions.listingCount().call()
+    trees.functions.transferFrom(owner, other, 1).transact({"from": owner})
+    trees.functions.transferFrom(other, owner, 1).transact({"from": other})
+    market.functions.list(0, 1, 1, 100 * SIM, 2**32 - 1).transact({"from": owner})
+    fresh = market.functions.listingCount().call()
+    with pytest.raises(ContractCustomError):
+        market.functions.buy(tree_listing, 1, 100 * SIM, 0).call({"from": cs(BUYER)})
+
+    index_once(engine, registry, settings)
+    marketplace = market.address.lower()
+    with session_scope(engine) as s:
+        assert verify(s, registry) == []
+        today = s.get(SimClockState, 1).today  # type: ignore[union-attr]
+        dead = views.listing_out(s, s.get(Listing, tree_listing), marketplace, today)  # type: ignore[arg-type]
+        alive = views.listing_out(s, s.get(Listing, fresh), marketplace, today)  # type: ignore[arg-type]
+        assert (dead.active, dead.alive, dead.fillable_amount) == (True, False, 0)
+        assert (alive.alive, alive.fillable_amount, alive.valid_until_day) == (True, 1, None)
+        # Season rights a buyer gets: the 2026 season is over, the 2027 one (opened above) is still Open.
+        assert alive.rights is not None
+        assert alive.rights.snapshot_count == trees.functions.snapshotCount(1).call() == 1
+        r = alive.rights
+        assert (r.included, r.kept_by_seller, r.frozen) == (["2027/28"], [], False)
+        assert s.get(TreeOwnership, 1).transfer_count == 2 + int(owner.lower() != PRODUCER)  # type: ignore[union-attr]
+
+    market.functions.incrementEpoch().transact({"from": owner})
+    index_once(engine, registry, settings)
+    with session_scope(engine) as s:
+        assert verify(s, registry) == []
+        today = s.get(SimClockState, 1).today  # type: ignore[union-attr]
+        after = views.listing_out(s, s.get(Listing, fresh), marketplace, today)  # type: ignore[arg-type]
+        assert (after.alive, after.fillable_amount) == (False, 0)
 
 
 def test_reorg_is_rolled_back(chain: tuple[Registry, Settings], engine: Engine) -> None:

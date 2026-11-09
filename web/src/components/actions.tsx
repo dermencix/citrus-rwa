@@ -6,6 +6,8 @@ import { useConnection, useReadContract } from "wagmi";
 import type { S } from "../lib/api";
 import { useContracts } from "../lib/config";
 import { explainError } from "../lib/errors";
+import { useLot } from "../lib/queries";
+import { useSimCalendar } from "../lib/time";
 import {
   GRAMS_PER_KG,
   formatKg,
@@ -19,6 +21,7 @@ import { TxButton } from "./TxButton";
 import { Field } from "./ui";
 
 const ASSET_TYPE = { Tree: 0, Harvest: 1 } as const;
+const NO_EXPIRY = 2 ** 32 - 1; // CitrusMarketplace.NO_EXPIRY
 
 function tryParse<T>(fn: () => T): [T | undefined, string | undefined] {
   try {
@@ -72,11 +75,23 @@ export function ListForSale({
   const approved = useOperatorApproved(isTree ? "trees" : "harvest", address);
   const [kg, setKg] = useState(maxGrams ? String(maxGrams / 1000).replace(".", ",") : "");
   const [price, setPrice] = useState("");
+  // ADR-0010: a listing has a last day. Lots default to the lot's own last day; trees to none.
+  const lot = useLot(tokenId, !isTree);
+  const lotLastDay = isTree ? undefined : lot.data?.expiry_day;
+  const [lastDay, setLastDay] = useState("");
+  const { today, formatDay } = useSimCalendar();
+  const chosenDay = lastDay.trim() === "" ? (lotLastDay ?? NO_EXPIRY) : Number(lastDay);
+  const dayError =
+    !Number.isInteger(chosenDay) || chosenDay < today
+      ? "Son gün bugünden önce olamaz"
+      : lotLastDay !== undefined && chosenDay > lotLastDay
+        ? "Son gün partinin son kullanma gününü geçemez"
+        : undefined;
 
   const [grams, kgError] = isTree ? [1n, undefined] : tryParse(() => parseKgToGrams(kg));
   const [unitPrice, priceError] = tryParse(() => (isTree ? parseSim(price) : simPerKgToWeiPerGram(price)));
   const tooMuch = !isTree && grams !== undefined && maxGrams !== undefined && grams > BigInt(maxGrams);
-  const invalid = !grams || grams <= 0n || !unitPrice || unitPrice <= 0n || tooMuch;
+  const invalid = !grams || grams <= 0n || !unitPrice || unitPrice <= 0n || tooMuch || Boolean(dayError);
 
   return (
     <div className="space-y-3">
@@ -97,7 +112,25 @@ export function ListForSale({
             placeholder={isTree ? "1200" : "25"}
           />
         </Field>
+        <Field
+          label="Son gün (isteğe bağlı)"
+          hint={
+            chosenDay === NO_EXPIRY
+              ? "Süresiz: iptal edene, ağaç el değiştirene veya toplu iptale kadar"
+              : `${formatDay(chosenDay)} sonuna kadar alınabilir`
+          }
+        >
+          <input
+            className="input"
+            type="number"
+            value={lastDay}
+            onChange={(e) => setLastDay(e.target.value)}
+            placeholder={lotLastDay !== undefined ? String(lotLastDay) : "Süresiz"}
+            aria-label="İlanın son günü"
+          />
+        </Field>
       </div>
+      {dayError && <p className="text-xs text-red-600">{dayError}</p>}
       {price && priceError && <p className="text-xs text-red-600">{priceError}</p>}
       {kg && kgError && <p className="text-xs text-red-600">{kgError}</p>}
       {tooMuch && <p className="text-xs text-red-600">Elinizdeki miktardan fazla</p>}
@@ -110,7 +143,7 @@ export function ListForSale({
                 txStep("İlan ver", {
                   ...contracts.market,
                   functionName: "list",
-                  args: [ASSET_TYPE[assetType], BigInt(tokenId), grams, unitPrice],
+                  args: [ASSET_TYPE[assetType], BigInt(tokenId), grams, unitPrice, chosenDay],
                 }),
               ]
             : null
@@ -118,6 +151,75 @@ export function ListForSale({
       >
         Satışa çıkar
       </TxButton>
+    </div>
+  );
+}
+
+/** ADR-0010: ends every listing the user has made so far; optionally revokes the marketplace's
+ * approval first. Revoking alone would leave the listings to come back once approval is granted again. */
+export function SellerControls() {
+  const { address } = useConnection();
+  const contracts = useContracts();
+  const treesApproved = useOperatorApproved("trees", address);
+  const harvestApproved = useOperatorApproved("harvest", address);
+  const epoch = txStep("Bütün ilanları iptal", {
+    ...contracts.market,
+    functionName: "incrementEpoch",
+    args: [],
+  });
+  return (
+    <div className="flex flex-wrap gap-2">
+      <TxButton variant="secondary" steps={() => [epoch]}>
+        Bütün açık ilanlarımı iptal et
+      </TxButton>
+      <TxButton
+        variant="secondary"
+        steps={() => [
+          txStep(
+            "Ağaç onayını kaldır",
+            {
+              ...contracts.trees,
+              functionName: "setApprovalForAll",
+              args: [contracts.market.address, false],
+            },
+            !treesApproved,
+          ),
+          txStep(
+            "Parti onayını kaldır",
+            {
+              ...contracts.harvest,
+              functionName: "setApprovalForAll",
+              args: [contracts.market.address, false],
+            },
+            !harvestApproved,
+          ),
+          epoch,
+        ]}
+      >
+        Pazar onayını kaldır ve ilanlarımı iptal et
+      </TxButton>
+    </div>
+  );
+}
+
+/** §4.4: which season rights come with a tree bought now. */
+export function SeasonRights({ rights }: { rights: S["ListingRightsOut"] }) {
+  return (
+    <div className="space-y-1 text-xs">
+      {rights.frozen && <p className="text-amber-700">Snapshot sürüyor: ağaç şu an satın alınamaz.</p>}
+      {rights.included.map((label) => (
+        <p key={label} className="text-leaf-700">
+          {label} sezonunun ürün hakkı ağaçla birlikte size geçer (snapshot henüz alınmadı).
+        </p>
+      ))}
+      {rights.kept_by_seller.map((label) => (
+        <p key={label} className="text-amber-700">
+          {label} sezonunun ürün hakkı satıcıda kalır (snapshot alındı).
+        </p>
+      ))}
+      {rights.included.length === 0 && rights.kept_by_seller.length === 0 && !rights.frozen && (
+        <p className="text-stone-500">Açık sezon yok: sonraki sezonların hakkı ağaçla birlikte size geçer.</p>
+      )}
     </div>
   );
 }
@@ -159,6 +261,7 @@ export function BuyListing({ listing }: { listing: S["ListingOut"] }) {
       {!own && amount !== undefined && amount > 0n && (
         <p className="text-xs text-stone-500">Toplam: {formatSim(total)}</p>
       )}
+      {isTree && listing.rights && <SeasonRights rights={listing.rights} />}
       <TxButton
         disabled={invalid}
         steps={() =>
@@ -172,7 +275,9 @@ export function BuyListing({ listing }: { listing: S["ListingOut"] }) {
                 txStep("Satın al", {
                   ...contracts.market,
                   functionName: "buy",
-                  args: [BigInt(listing.listing_id), amount, price],
+                  // Trees: the snapshot count shown above; if a snapshot starts first, the purchase
+                  // reverts instead of silently leaving that season's right with the seller.
+                  args: [BigInt(listing.listing_id), amount, price, listing.rights?.snapshot_count ?? 0],
                 }),
               ]
             : null

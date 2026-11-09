@@ -21,11 +21,11 @@ contract ReentrantBuyer is IERC1155Receiver {
 
     function attack(uint256 listingId_, uint256 amount, uint256 maxPrice) external {
         listingId = listingId_;
-        market.buy(listingId_, amount, maxPrice);
+        market.buy(listingId_, amount, maxPrice, 0);
     }
 
     function onERC1155Received(address, address, uint256, uint256, bytes calldata) external returns (bytes4) {
-        market.buy(listingId, 1, type(uint256).max);
+        market.buy(listingId, 1, type(uint256).max, 0);
         return this.onERC1155Received.selector;
     }
 
@@ -85,12 +85,13 @@ contract CitrusMarketplaceTest is CitrusTestBase {
 
     function _listTree() internal returns (uint256) {
         vm.prank(ayse);
-        return market.list(CitrusMarketplace.AssetType.Tree, 42, 1, TREE_PRICE);
+        return market.list(CitrusMarketplace.AssetType.Tree, 42, 1, TREE_PRICE, type(uint32).max);
     }
 
     function _listLot(uint256 grams) internal returns (uint256) {
         vm.prank(ayse);
-        return market.list(CitrusMarketplace.AssetType.Harvest, lotId, grams, PRICE_PER_GRAM);
+        return
+            market.list(CitrusMarketplace.AssetType.Harvest, lotId, grams, PRICE_PER_GRAM, type(uint32).max);
     }
 
     // ---------------------------------------------------------------------
@@ -103,7 +104,7 @@ contract CitrusMarketplaceTest is CitrusTestBase {
         uint256 buyerBefore = sim.balanceOf(buyer);
 
         vm.prank(buyer);
-        market.buy(listingId, 1, TREE_PRICE);
+        market.buy(listingId, 1, TREE_PRICE, 0);
 
         assertEq(trees.ownerOf(42), buyer);
         assertEq(sim.balanceOf(buyer), buyerBefore - TREE_PRICE);
@@ -116,9 +117,9 @@ contract CitrusMarketplaceTest is CitrusTestBase {
         uint256 listingId = _listLot(30_000);
 
         vm.prank(buyer);
-        market.buy(listingId, 10_000, PRICE_PER_GRAM);
+        market.buy(listingId, 10_000, PRICE_PER_GRAM, 0);
         vm.prank(mehmet);
-        market.buy(listingId, 20_000, PRICE_PER_GRAM);
+        market.buy(listingId, 20_000, PRICE_PER_GRAM, 0);
 
         assertEq(harvest.balanceOf(buyer, lotId), 10_000);
         assertEq(harvest.balanceOf(mehmet, lotId), 20_000);
@@ -145,7 +146,7 @@ contract CitrusMarketplaceTest is CitrusTestBase {
         vm.expectRevert(
             abi.encodeWithSelector(CitrusMarketplace.PriceAboveMax.selector, 2 * TREE_PRICE, TREE_PRICE)
         );
-        market.buy(listingId, 1, TREE_PRICE);
+        market.buy(listingId, 1, TREE_PRICE, 0);
     }
 
     function test_Buy_RevertsOnStaleListing() public {
@@ -155,7 +156,7 @@ contract CitrusMarketplaceTest is CitrusTestBase {
 
         vm.prank(buyer);
         vm.expectRevert(abi.encodeWithSelector(CitrusMarketplace.ListingStale.selector, listingId));
-        market.buy(listingId, 1, PRICE_PER_GRAM);
+        market.buy(listingId, 1, PRICE_PER_GRAM, 0);
     }
 
     function test_Buy_RevertsWhenApprovalRevoked() public {
@@ -165,7 +166,7 @@ contract CitrusMarketplaceTest is CitrusTestBase {
 
         vm.prank(buyer);
         vm.expectRevert(abi.encodeWithSelector(CitrusMarketplace.ListingStale.selector, listingId));
-        market.buy(listingId, 1, TREE_PRICE);
+        market.buy(listingId, 1, TREE_PRICE, 0);
     }
 
     function test_Buy_RevertsForSelfPurchaseAndBadAmount() public {
@@ -173,15 +174,15 @@ contract CitrusMarketplaceTest is CitrusTestBase {
 
         vm.prank(ayse);
         vm.expectRevert(CitrusMarketplace.SelfPurchase.selector);
-        market.buy(listingId, 1, PRICE_PER_GRAM);
+        market.buy(listingId, 1, PRICE_PER_GRAM, 0);
 
         vm.prank(buyer);
         vm.expectRevert(CitrusMarketplace.InvalidAmount.selector);
-        market.buy(listingId, 101, PRICE_PER_GRAM);
+        market.buy(listingId, 101, PRICE_PER_GRAM, 0);
 
         vm.prank(buyer);
         vm.expectRevert(CitrusMarketplace.InvalidAmount.selector);
-        market.buy(listingId, 0, PRICE_PER_GRAM);
+        market.buy(listingId, 0, PRICE_PER_GRAM, 0);
     }
 
     function test_Buy_RevertsWhileTreeCropIsFrozen() public {
@@ -190,9 +191,10 @@ contract CitrusMarketplaceTest is CitrusTestBase {
         vm.prank(admin);
         seasons.beginSnapshot(seasonId);
 
+        // Even a buyer who saw the snapshot start cannot buy until it is finalized.
         vm.prank(buyer);
         vm.expectRevert(abi.encodeWithSelector(CitrusTreeNFT.CropTransfersFrozen.selector, 42, WASHINGTON));
-        market.buy(listingId, 1, TREE_PRICE);
+        market.buy(listingId, 1, TREE_PRICE, 1);
         assertEq(sim.balanceOf(treasury), 0, "payment must roll back");
     }
 
@@ -201,7 +203,7 @@ contract CitrusMarketplaceTest is CitrusTestBase {
         _advanceTo(135);
         vm.prank(buyer);
         vm.expectRevert(); // LotExpired from the token
-        market.buy(listingId, 100, PRICE_PER_GRAM);
+        market.buy(listingId, 100, PRICE_PER_GRAM, 0);
     }
 
     function test_Buy_BlocksReentrancy() public {
@@ -215,23 +217,161 @@ contract CitrusMarketplaceTest is CitrusTestBase {
     }
 
     // ---------------------------------------------------------------------
+    // Listing lifetime (ADR-0010)
+    // ---------------------------------------------------------------------
+
+    function test_TreeListing_EndsForGoodWhenTheTreeLeavesAndComesBack() public {
+        uint256 listingId = _listTree();
+        vm.prank(ayse);
+        trees.transferFrom(ayse, mehmet, 42);
+        vm.prank(mehmet);
+        trees.transferFrom(mehmet, ayse, 42);
+        assertEq(trees.transferCount(42), 2);
+
+        vm.prank(buyer);
+        vm.expectRevert(abi.encodeWithSelector(CitrusMarketplace.ListingInvalidated.selector, listingId));
+        market.buy(listingId, 1, TREE_PRICE, 0);
+
+        // A fresh listing after the round trip is valid.
+        uint256 fresh = _listTree();
+        assertEq(market.getListing(fresh).treeTransfers, 2);
+        vm.prank(buyer);
+        market.buy(fresh, 1, TREE_PRICE, 0);
+        assertEq(trees.ownerOf(42), buyer);
+    }
+
+    function test_TreeListing_SecondListingDiesWithTheFirstSale() public {
+        uint256 first = _listTree();
+        uint256 second = _listTree();
+        vm.prank(buyer);
+        market.buy(first, 1, TREE_PRICE, 0);
+        vm.prank(buyer);
+        trees.transferFrom(buyer, ayse, 42); // back to the seller of the second listing
+
+        vm.prank(mehmet);
+        vm.expectRevert(abi.encodeWithSelector(CitrusMarketplace.ListingInvalidated.selector, second));
+        market.buy(second, 1, TREE_PRICE, 0);
+    }
+
+    function test_Listing_ExpiresAfterValidUntilDay() public {
+        vm.prank(ayse);
+        uint256 listingId =
+            market.list(CitrusMarketplace.AssetType.Harvest, lotId, 10_000, PRICE_PER_GRAM, 20);
+        _advanceTo(20);
+        vm.prank(buyer);
+        market.buy(listingId, 1_000, PRICE_PER_GRAM, 0); // the last day is inclusive
+
+        _advanceTo(21);
+        vm.prank(buyer);
+        vm.expectRevert(abi.encodeWithSelector(CitrusMarketplace.ListingExpired.selector, listingId, 20, 21));
+        market.buy(listingId, 1_000, PRICE_PER_GRAM, 0);
+    }
+
+    function test_List_RevertsForAPastValidUntilDay() public {
+        _advanceTo(10);
+        vm.prank(ayse);
+        vm.expectRevert(abi.encodeWithSelector(CitrusMarketplace.InvalidValidUntil.selector, 9, 10));
+        market.list(CitrusMarketplace.AssetType.Harvest, lotId, 1_000, PRICE_PER_GRAM, 9);
+    }
+
+    function test_IncrementEpoch_InvalidatesOlderListingsOnly() public {
+        uint256 lotListing = _listLot(10_000);
+        uint256 treeListing = _listTree();
+
+        vm.expectEmit(true, false, false, true, address(market));
+        emit CitrusMarketplace.SellerEpochIncremented(ayse, 1);
+        vm.prank(ayse);
+        market.incrementEpoch();
+        assertEq(market.sellerEpoch(ayse), 1);
+
+        vm.startPrank(buyer);
+        vm.expectRevert(abi.encodeWithSelector(CitrusMarketplace.ListingInvalidated.selector, lotListing));
+        market.buy(lotListing, 1_000, PRICE_PER_GRAM, 0);
+        vm.expectRevert(abi.encodeWithSelector(CitrusMarketplace.ListingInvalidated.selector, treeListing));
+        market.buy(treeListing, 1, TREE_PRICE, 0);
+        vm.stopPrank();
+
+        // Revoke and re-grant approval, then list again: only the new listing sells.
+        vm.startPrank(ayse);
+        harvest.setApprovalForAll(address(market), false);
+        harvest.setApprovalForAll(address(market), true);
+        vm.stopPrank();
+        uint256 fresh = _listLot(10_000);
+        assertEq(market.getListing(fresh).epoch, 1);
+        vm.prank(buyer);
+        market.buy(fresh, 1_000, PRICE_PER_GRAM, 0);
+
+        // Another seller's listings are untouched.
+        assertEq(market.sellerEpoch(mehmet), 0);
+    }
+
+    function test_Listed_RecordsLifetimeFields() public {
+        vm.expectEmit(true, true, true, true, address(market));
+        emit CitrusMarketplace.Listed(1, ayse, CitrusMarketplace.AssetType.Tree, 42, 1, TREE_PRICE, 300, 0, 0);
+        vm.prank(ayse);
+        market.list(CitrusMarketplace.AssetType.Tree, 42, 1, TREE_PRICE, 300);
+    }
+
+    // ---------------------------------------------------------------------
+    // Season rights the buyer saw (§4.4)
+    // ---------------------------------------------------------------------
+
+    function test_BuyTree_RevertsWhenASnapshotStartedSinceTheBuyerLooked() public {
+        uint256 listingId = _listTree();
+        assertEq(trees.snapshotCount(WASHINGTON), 0); // what the buyer saw: the season right is included
+
+        uint256 seasonId = _openSeason(WASHINGTON);
+        _snapshot(seasonId, _ids(42)); // freezes, records Ayse, unfreezes
+        assertEq(trees.snapshotCount(WASHINGTON), 1);
+
+        vm.prank(buyer);
+        vm.expectRevert(
+            abi.encodeWithSelector(CitrusMarketplace.SeasonRightsChanged.selector, listingId, 0, 1)
+        );
+        market.buy(listingId, 1, TREE_PRICE, 0);
+
+        // Knowingly buying without this season's right works and the right stays with Ayse.
+        vm.prank(buyer);
+        market.buy(listingId, 1, TREE_PRICE, 1);
+        assertEq(trees.ownerOf(42), buyer);
+        assertEq(seasons.getTreeSeason(seasonId, 42).beneficiary, ayse);
+    }
+
+    function test_BuyLot_IgnoresExpectedSnapshots() public {
+        uint256 listingId = _listLot(10_000);
+        vm.prank(buyer);
+        market.buy(listingId, 1_000, PRICE_PER_GRAM, 7);
+        assertEq(harvest.balanceOf(buyer, lotId), 1_000);
+    }
+
+    function test_SnapshotCount_CountsFreezesOnly() public {
+        vm.startPrank(address(seasons));
+        trees.setCropFrozen(VALENCIA, true);
+        trees.setCropFrozen(VALENCIA, false);
+        trees.setCropFrozen(VALENCIA, true);
+        vm.stopPrank();
+        assertEq(trees.snapshotCount(VALENCIA), 2);
+        assertEq(trees.snapshotCount(WASHINGTON), 0);
+    }
+
+    // ---------------------------------------------------------------------
     // Listing management
     // ---------------------------------------------------------------------
 
     function test_List_RevertsWithoutOwnershipOrApproval() public {
         vm.prank(mehmet);
         vm.expectRevert(CitrusMarketplace.NotAssetOwner.selector);
-        market.list(CitrusMarketplace.AssetType.Tree, 42, 1, TREE_PRICE);
+        market.list(CitrusMarketplace.AssetType.Tree, 42, 1, TREE_PRICE, type(uint32).max);
 
         vm.prank(ayse);
         harvest.setApprovalForAll(address(market), false);
         vm.prank(ayse);
         vm.expectRevert(CitrusMarketplace.MarketplaceNotApproved.selector);
-        market.list(CitrusMarketplace.AssetType.Harvest, lotId, 1, PRICE_PER_GRAM);
+        market.list(CitrusMarketplace.AssetType.Harvest, lotId, 1, PRICE_PER_GRAM, type(uint32).max);
 
         vm.prank(ayse);
         vm.expectRevert(CitrusMarketplace.InvalidAmount.selector);
-        market.list(CitrusMarketplace.AssetType.Tree, 42, 2, TREE_PRICE);
+        market.list(CitrusMarketplace.AssetType.Tree, 42, 2, TREE_PRICE, type(uint32).max);
     }
 
     function test_Cancel_OnlySellerThenInactive() public {
@@ -246,7 +386,7 @@ contract CitrusMarketplaceTest is CitrusTestBase {
 
         vm.prank(buyer);
         vm.expectRevert(abi.encodeWithSelector(CitrusMarketplace.ListingInactive.selector, listingId));
-        market.buy(listingId, 1, TREE_PRICE);
+        market.buy(listingId, 1, TREE_PRICE, 0);
     }
 
     function test_SetFee_AdminOnlyAndCapped() public {
@@ -275,12 +415,13 @@ contract CitrusMarketplaceTest is CitrusTestBase {
         market.setFeeBps(feeBps);
 
         vm.prank(ayse);
-        uint256 listingId = market.list(CitrusMarketplace.AssetType.Harvest, lotId, grams, pricePerGram);
+        uint256 listingId =
+            market.list(CitrusMarketplace.AssetType.Harvest, lotId, grams, pricePerGram, type(uint32).max);
 
         uint256 buyerBefore = sim.balanceOf(buyer);
         uint256 sellerBefore = sim.balanceOf(ayse);
         vm.prank(buyer);
-        market.buy(listingId, grams, pricePerGram);
+        market.buy(listingId, grams, pricePerGram, 0);
 
         uint256 paid = buyerBefore - sim.balanceOf(buyer);
         uint256 received = sim.balanceOf(ayse) - sellerBefore;

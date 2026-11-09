@@ -951,6 +951,98 @@
     "stateMutability": "view"
   },
   {
+    "type": "function",
+    "name": "updateSeasonConfig",
+    "inputs": [
+      {
+        "name": "seasonId",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "cfg",
+        "type": "tuple",
+        "internalType": "struct CitrusSeasonManager.SeasonConfig",
+        "components": [
+          {
+            "name": "cropId",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "marketingYear",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "locationId",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "producer",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "windowStartDay",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "windowEndDay",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "planDeadlineDay",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "dailyCapacity",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "shelfLifeDays",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "storageClass",
+            "type": "uint8",
+            "internalType": "uint8"
+          },
+          {
+            "name": "agreement",
+            "type": "tuple",
+            "internalType": "struct CitrusSeasonManager.ProducerAgreement",
+            "components": [
+              {
+                "name": "kind",
+                "type": "uint8",
+                "internalType": "enum CitrusSeasonManager.AgreementKind"
+              },
+              {
+                "name": "beneficiaryShareBps",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "fixedFeeWei",
+                "type": "uint256",
+                "internalType": "uint256"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
     "type": "event",
     "name": "BeneficiaryRecorded",
     "inputs": [
@@ -1163,6 +1255,12 @@
         "type": "bytes32",
         "indexed": false,
         "internalType": "bytes32"
+      },
+      {
+        "name": "submitter",
+        "type": "address",
+        "indexed": false,
+        "internalType": "address"
       }
     ],
     "anonymous": false
@@ -1238,6 +1336,99 @@
         "type": "address",
         "indexed": true,
         "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "SeasonConfigUpdated",
+    "inputs": [
+      {
+        "name": "seasonId",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "config",
+        "type": "tuple",
+        "indexed": false,
+        "internalType": "struct CitrusSeasonManager.SeasonConfig",
+        "components": [
+          {
+            "name": "cropId",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "marketingYear",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "locationId",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "producer",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "windowStartDay",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "windowEndDay",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "planDeadlineDay",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "dailyCapacity",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "shelfLifeDays",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "storageClass",
+            "type": "uint8",
+            "internalType": "uint8"
+          },
+          {
+            "name": "agreement",
+            "type": "tuple",
+            "internalType": "struct CitrusSeasonManager.ProducerAgreement",
+            "components": [
+              {
+                "name": "kind",
+                "type": "uint8",
+                "internalType": "enum CitrusSeasonManager.AgreementKind"
+              },
+              {
+                "name": "beneficiaryShareBps",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "fixedFeeWei",
+                "type": "uint256",
+                "internalType": "uint256"
+              }
+            ]
+          }
+        ]
       }
     ],
     "anonymous": false
@@ -1427,6 +1618,22 @@
   },
   {
     "type": "error",
+    "name": "DayInPast",
+    "inputs": [
+      {
+        "name": "day",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "today",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "DayOutsideWindow",
     "inputs": [
       {
@@ -1475,6 +1682,22 @@
   },
   {
     "type": "error",
+    "name": "InsufficientCapacity",
+    "inputs": [
+      {
+        "name": "capacity",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "treeCount",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "InvalidGrade",
     "inputs": []
   },
@@ -1505,6 +1728,22 @@
       },
       {
         "name": "beneficiary",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "NotSeasonProducer",
+    "inputs": [
+      {
+        "name": "caller",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "producer",
         "type": "address",
         "internalType": "address"
       }
@@ -1645,6 +1884,11 @@
   },
   {
     "type": "error",
+    "name": "SeasonKeyChanged",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "SelfApproval",
     "inputs": [
       {
@@ -1766,6 +2010,11 @@
         "internalType": "enum CitrusSeasonManager.SeasonState"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "ZeroAddress",
+    "inputs": []
   },
   {
     "type": "error",

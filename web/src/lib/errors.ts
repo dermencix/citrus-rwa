@@ -3,7 +3,15 @@ import { BaseError, ContractFunctionRevertedError, UserRejectedRequestError } fr
 
 const MESSAGES: Record<string, string> = {
   // CitrusSeasonManager
+  SeasonRightsChanged:
+    "Siz bakarken bu ürünün sezon snapshot'ı başladı: o sezonun hakkı artık satıcıda kalıyor. Sayfayı yenileyip yeniden karar verin",
+  ListingExpired: "İlanın son günü geçti",
+  ListingInvalidated: "İlan artık geçersiz: satıcı bütün ilanlarını iptal etti ya da ağaç el değiştirdi",
+  InvalidValidUntil: "İlanın son günü bugünden önce olamaz",
   InvalidSeasonConfig: "Sezon ayarları geçersiz",
+  InsufficientCapacity:
+    "Hasat penceresi bütün ağaçlara yetmiyor: pencere gün sayısı × günlük kapasite, ağaç sayısından az",
+  SeasonKeyChanged: "Sezonun ürünü ve pazarlama yılı değiştirilemez",
   AgreementNotSupported: "Bu üretici sözleşmesi türü henüz desteklenmiyor",
   SeasonAlreadyExists: "Bu ürün ve yıl için sezon zaten açık",
   UnknownSeason: "Sezon bulunamadı",
@@ -18,6 +26,9 @@ const MESSAGES: Record<string, string> = {
   PlanDeadlinePassed: "Hasat günü seçim süresi doldu",
   PlanDeadlineNotPassed: "Plan son tarihi henüz geçmedi",
   DayOutsideWindow: "Seçilen gün hasat penceresinin dışında",
+  NotSeasonProducer:
+    "Bu sezonun üreticisi değilsiniz: üretici işlemleri yalnızca sezonun kendi üreticisine açık",
+  DayInPast: "Hasat günü bugünden önceki bir güne taşınamaz",
   DayAtCapacity: "Bu günün kapasitesi dolu",
   HarvestNotPlanned: "Ağacın hasat günü belli değil",
   UnplannedTrees: "Hasat günü seçilmemiş ağaçlar var",

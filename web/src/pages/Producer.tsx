@@ -128,9 +128,10 @@ function DefaultDays({ season }: { season: S["SeasonOut"] }) {
   const contracts = useContracts();
   const trees = useSeasonTrees(season.season_id);
   const capacity = useSeasonCapacity(season.season_id);
-  const { formatDay } = useSimCalendar();
+  const { today, formatDay } = useSimCalendar();
   const [choice, setChoice] = useState<Record<number, number>>({});
-  const free = (capacity.data ?? []).filter((d) => d.planned < d.capacity);
+  // The contract only accepts today or later (DayInPast).
+  const free = (capacity.data ?? []).filter((d) => d.planned < d.capacity && d.day >= today);
   const unplanned = (trees.data ?? []).filter((t) => !t.planned);
   if (unplanned.length === 0) return <Empty>Bütün ağaçların hasat günü belli.</Empty>;
   return (

@@ -1,4 +1,5 @@
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -44,39 +45,40 @@ def _report(s: Session, e: ChainEvent) -> HarvestReport:
     return report
 
 
+def _apply_config(season: Season, agreement: ProducerAgreement, cfg: dict[str, Any]) -> None:
+    season.crop_id = int(cfg["cropId"])
+    season.marketing_year = int(cfg["marketingYear"])
+    season.location_id = int(cfg["locationId"])
+    season.producer = cfg["producer"]
+    season.window_start_day = int(cfg["windowStartDay"])
+    season.window_end_day = int(cfg["windowEndDay"])
+    season.plan_deadline_day = int(cfg["planDeadlineDay"])
+    season.daily_capacity = int(cfg["dailyCapacity"])
+    season.shelf_life_days = int(cfg["shelfLifeDays"])
+    season.storage_class = int(cfg["storageClass"])
+    terms = cfg["agreement"]
+    agreement.kind = AGREEMENT_KINDS[int(terms["kind"])]
+    agreement.beneficiary_share_bps = int(terms["beneficiaryShareBps"])
+    agreement.fixed_fee_wei = Decimal(terms["fixedFeeWei"])
+
+
 @on(C, "SeasonOpened")
 def season_opened(s: Session, e: ChainEvent) -> None:
-    cfg = e.args["config"]
     season_id = int(e.args["seasonId"])
-    s.add(
-        Season(
-            season_id=season_id,
-            crop_id=int(cfg["cropId"]),
-            marketing_year=int(cfg["marketingYear"]),
-            location_id=int(cfg["locationId"]),
-            producer=cfg["producer"],
-            window_start_day=int(cfg["windowStartDay"]),
-            window_end_day=int(cfg["windowEndDay"]),
-            plan_deadline_day=int(cfg["planDeadlineDay"]),
-            daily_capacity=int(cfg["dailyCapacity"]),
-            shelf_life_days=int(cfg["shelfLifeDays"]),
-            storage_class=int(cfg["storageClass"]),
-            state="Open",
-            tree_count=0,
-            snapshotted=0,
-            planned=0,
-            approved=0,
-        )
-    )
-    agreement = cfg["agreement"]
-    s.add(
-        ProducerAgreement(
-            season_id=season_id,
-            kind=AGREEMENT_KINDS[int(agreement["kind"])],
-            beneficiary_share_bps=int(agreement["beneficiaryShareBps"]),
-            fixed_fee_wei=Decimal(agreement["fixedFeeWei"]),
-        )
-    )
+    season = Season(season_id=season_id, state="Open", tree_count=0, snapshotted=0, planned=0, approved=0)
+    agreement = ProducerAgreement(season_id=season_id)
+    _apply_config(season, agreement, e.args["config"])
+    s.add_all([season, agreement])
+
+
+@on(C, "SeasonConfigUpdated")
+def season_config_updated(s: Session, e: ChainEvent) -> None:
+    """Only while Open (the contract enforces it); crop and marketing year never change."""
+    season = _season(s, e)
+    agreement = s.get(ProducerAgreement, season.season_id)
+    if agreement is None:
+        raise LookupError(f"agreement of season {season.season_id} not projected yet")
+    _apply_config(season, agreement, e.args["config"])
 
 
 @on(C, "SeasonStateChanged")
@@ -139,7 +141,7 @@ def report_submitted(s: Session, e: ChainEvent) -> None:
             grams=int(e.args["grams"]),
             grade=int(e.args["grade"]),
             report_hash=e.args["reportHash"],
-            submitter=e.tx_from,
+            submitter=e.args["submitter"],  # the real msg.sender (a contract wallet may differ from tx_from)
             status="Pending",
         )
     )

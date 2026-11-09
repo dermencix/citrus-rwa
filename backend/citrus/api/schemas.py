@@ -282,6 +282,15 @@ class LotDetailOut(LotOut):
     holders: list[HolderOut]
 
 
+class ListingRightsOut(BaseModel):
+    """Tree listings: which season rights a buyer gets now (§4.4)."""
+
+    snapshot_count: int  # pass to `buy`; a snapshot starting first makes the purchase revert
+    included: list[str]  # Open seasons of the crop (snapshot not started): the right goes with the tree
+    kept_by_seller: list[str]  # snapshot started, season not finalized: the right stays with the seller
+    frozen: bool  # a snapshot is running: the tree cannot be bought right now
+
+
 class ListingOut(BaseModel):
     listing_id: int
     seller: str
@@ -290,7 +299,10 @@ class ListingOut(BaseModel):
     remaining: int
     price_per_unit: Wei
     active: bool
+    alive: bool  # false once expired, epoch-cancelled or (tree) moved: never buyable again
+    valid_until_day: int | None  # last day it can be bought; None = no expiry
     fillable_amount: int
+    rights: ListingRightsOut | None = None  # trees only
 
 
 class TradeOut(BaseModel):

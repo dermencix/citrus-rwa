@@ -71,6 +71,7 @@ from citrus.simulation.scenario import (
 
 ANVIL_CHAIN_ID = 31337
 ASSET_TREE, ASSET_HARVEST = 0, 1
+NO_EXPIRY = 2**32 - 1  # CitrusMarketplace.NO_EXPIRY: tree listings have no last day
 AGREEMENT_HARVEST_SHARE = 1
 INVESTOR_SPEND_CAP = 0.7  # investors keep part of their SIM for later trades
 TREE_BUY_PROBABILITY = 0.85
@@ -610,14 +611,17 @@ class Simulator:
         listing: dict[int, int] = {}
         for tree_id in order:
             price = self.sc.crop(self.tree_by_id[tree_id].crop_id).list_price_sim * WEI_PER_SIM
-            self.send(market.functions.list(ASSET_TREE, tree_id, 1, price), "producer")
+            self.send(market.functions.list(ASSET_TREE, tree_id, 1, price, NO_EXPIRY), "producer")
             listing[tree_id] = market.functions.listingCount().call()
         sold = 0
         for i, tree_id in enumerate(order):
             price = self.sc.crop(self.tree_by_id[tree_id].crop_id).list_price_sim * WEI_PER_SIM
             buyer = self.investors[i % len(self.investors)]
             if budget[buyer] >= price and self.random() < TREE_BUY_PROBABILITY:
-                self.send(market.functions.buy(listing[tree_id], 1, price), buyer)
+                snapshots = (
+                    self.c["CitrusTreeNFT"].functions.snapshotCount(self.tree_by_id[tree_id].crop_id).call()
+                )
+                self.send(market.functions.buy(listing[tree_id], 1, price, snapshots), buyer)
                 budget[buyer] -= price
                 sold += 1
                 self.records["tree_sales"].append([tree_id, buyer, price])
@@ -638,8 +642,11 @@ class Simulator:
             price = self.sc.crop(crop_id).list_price_sim * WEI_PER_SIM * 11 // 10
             if self.sim_balance(buyer) < price:
                 continue
-            self.send(market.functions.list(ASSET_TREE, tree_id, 1, price), seller)
-            self.send(market.functions.buy(market.functions.listingCount().call(), 1, price), buyer)
+            self.send(market.functions.list(ASSET_TREE, tree_id, 1, price, NO_EXPIRY), seller)
+            snapshots = trees_c.functions.snapshotCount(crop_id).call()
+            self.send(
+                market.functions.buy(market.functions.listingCount().call(), 1, price, snapshots), buyer
+            )
             self.records["tree_resales"].append([self.today, tree_id, seller, buyer])
 
     # ------------------------------------------------------------------ seasons
@@ -876,7 +883,10 @@ class Simulator:
             lot = self.lots[lot_id]
             price = math.floor(self.ref_price(lot["crop"], lot["grade"], self.today) * b.listing_markup)
             self.send(
-                self.c["CitrusMarketplace"].functions.list(ASSET_HARVEST, lot_id, to_market, price), account
+                self.c["CitrusMarketplace"].functions.list(
+                    ASSET_HARVEST, lot_id, to_market, price, lot["expiry"]
+                ),
+                account,
             )
             self.records["listings"].append([self.today, account, lot_id, to_market, price])
 
@@ -1019,7 +1029,7 @@ class Simulator:
         market = self.c["CitrusMarketplace"]
         count = market.functions.listingCount().call()
         for listing_id in range(1, count + 1):
-            seller, asset_type, lot_id, remaining, price, active = market.functions.getListing(
+            seller, asset_type, lot_id, remaining, price, active, *_ = market.functions.getListing(
                 listing_id
             ).call()
             if not active or asset_type != ASSET_HARVEST or lot_id not in self.lots:
@@ -1035,7 +1045,7 @@ class Simulator:
             amount = min(math.floor(available * TRADER_MAX_SHARE), self.sim_balance("buyer") // price)
             if amount <= 0:
                 continue
-            self.send(market.functions.buy(listing_id, amount, price), "buyer")
+            self.send(market.functions.buy(listing_id, amount, price, 0), "buyer")
             self.hal_queue[("buyer", lot_id)] += amount  # the trader resells to the Hal
             self.records["trades"].append([self.today, listing_id, amount, price])
 
@@ -1049,7 +1059,7 @@ class Simulator:
             return
         count = market.functions.listingCount().call()
         for listing_id in range(1, count + 1):
-            seller, asset_type, lot_id, _, _, active = market.functions.getListing(listing_id).call()
+            seller, asset_type, lot_id, _, _, active, *_ = market.functions.getListing(listing_id).call()
             if active and asset_type == ASSET_HARVEST and lot_id in expired:
                 self.send(market.functions.cancel(listing_id), self.actor_of(seller))
         for lot_id in expired:

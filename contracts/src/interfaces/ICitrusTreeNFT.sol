@@ -6,4 +6,6 @@ interface ICitrusTreeNFT {
     function cropOf(uint256 treeId) external view returns (uint16);
     function treeCountByCrop(uint16 cropId) external view returns (uint32);
     function setCropFrozen(uint16 cropId, bool frozen) external;
+    function transferCount(uint256 treeId) external view returns (uint64);
+    function snapshotCount(uint16 cropId) external view returns (uint32);
 }

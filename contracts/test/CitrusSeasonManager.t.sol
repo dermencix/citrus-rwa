@@ -70,6 +70,129 @@ contract CitrusSeasonManagerTest is CitrusTestBase {
     }
 
     // ---------------------------------------------------------------------
+    // Capacity and Open-only configuration
+    // ---------------------------------------------------------------------
+
+    /// @dev One window day with room for one tree.
+    function _tightConfig(uint16 cropId) internal view returns (CitrusSeasonManager.SeasonConfig memory cfg) {
+        cfg = _seasonConfig(cropId);
+        cfg.windowStartDay = 100;
+        cfg.windowEndDay = 100;
+        cfg.dailyCapacity = 1;
+    }
+
+    function test_OpenSeason_RevertsWhenTheWindowCannotHoldEveryTree() public {
+        _mintTree(ayse, 1, WASHINGTON);
+        _mintTree(mehmet, 2, WASHINGTON);
+        CitrusSeasonManager.SeasonConfig memory cfg = _tightConfig(WASHINGTON);
+        vm.prank(admin);
+        vm.expectRevert(abi.encodeWithSelector(CitrusSeasonManager.InsufficientCapacity.selector, 1, 2));
+        seasons.openSeason(cfg);
+
+        cfg.windowEndDay = 101; // 2 days x 1 tree: exactly enough
+        vm.prank(admin);
+        seasons.openSeason(cfg);
+    }
+
+    function test_BeginSnapshot_RechecksCapacityForTreesMintedAfterOpening() public {
+        _mintTree(ayse, 1, WASHINGTON);
+        vm.prank(admin);
+        uint256 seasonId = seasons.openSeason(_tightConfig(WASHINGTON));
+        _mintTree(mehmet, 2, WASHINGTON);
+
+        vm.prank(admin);
+        vm.expectRevert(abi.encodeWithSelector(CitrusSeasonManager.InsufficientCapacity.selector, 1, 2));
+        seasons.beginSnapshot(seasonId);
+
+        // The way out: widen the window while the season is still Open, then snapshot.
+        CitrusSeasonManager.SeasonConfig memory cfg = _tightConfig(WASHINGTON);
+        cfg.dailyCapacity = 2;
+        vm.prank(admin);
+        seasons.updateSeasonConfig(seasonId, cfg);
+        _snapshot(seasonId, _ids(1, 2));
+        assertEq(seasons.getSeason(seasonId).treeCount, 2);
+    }
+
+    function test_UpdateSeasonConfig_ChangesAnOpenSeason() public {
+        _mintTree(ayse, 1, WASHINGTON);
+        uint256 seasonId = _openSeason(WASHINGTON);
+        CitrusSeasonManager.SeasonConfig memory cfg = _seasonConfig(WASHINGTON);
+        cfg.windowStartDay = 95;
+        cfg.windowEndDay = 130;
+        cfg.planDeadlineDay = 85;
+        cfg.dailyCapacity = 3;
+        cfg.agreement.beneficiaryShareBps = 6_000;
+
+        vm.expectEmit(true, false, false, true, address(seasons));
+        emit CitrusSeasonManager.SeasonConfigUpdated(seasonId, cfg);
+        vm.prank(admin);
+        seasons.updateSeasonConfig(seasonId, cfg);
+
+        CitrusSeasonManager.SeasonConfig memory stored = seasons.getSeason(seasonId).config;
+        assertEq(stored.windowStartDay, 95);
+        assertEq(stored.windowEndDay, 130);
+        assertEq(stored.dailyCapacity, 3);
+        assertEq(stored.agreement.beneficiaryShareBps, 6_000);
+    }
+
+    function test_UpdateSeasonConfig_KeepsCropAndYearAndValidates() public {
+        _mintTree(ayse, 1, WASHINGTON);
+        _mintTree(mehmet, 2, WASHINGTON);
+        uint256 seasonId = _openSeason(WASHINGTON);
+
+        CitrusSeasonManager.SeasonConfig memory cfg = _seasonConfig(VALENCIA);
+        vm.prank(admin);
+        vm.expectRevert(CitrusSeasonManager.SeasonKeyChanged.selector);
+        seasons.updateSeasonConfig(seasonId, cfg);
+
+        cfg = _seasonConfig(WASHINGTON);
+        cfg.marketingYear = YEAR + 1;
+        vm.prank(admin);
+        vm.expectRevert(CitrusSeasonManager.SeasonKeyChanged.selector);
+        seasons.updateSeasonConfig(seasonId, cfg);
+
+        cfg = _seasonConfig(WASHINGTON);
+        cfg.planDeadlineDay = cfg.windowStartDay;
+        vm.prank(admin);
+        vm.expectRevert(CitrusSeasonManager.InvalidSeasonConfig.selector);
+        seasons.updateSeasonConfig(seasonId, cfg);
+
+        vm.prank(admin);
+        vm.expectRevert(abi.encodeWithSelector(CitrusSeasonManager.InsufficientCapacity.selector, 1, 2));
+        seasons.updateSeasonConfig(seasonId, _tightConfig(WASHINGTON));
+    }
+
+    function test_UpdateSeasonConfig_IsFinalOnceTheSnapshotStarts() public {
+        _mintTree(ayse, 1, WASHINGTON);
+        uint256 seasonId = _openSeason(WASHINGTON);
+        vm.prank(admin);
+        seasons.beginSnapshot(seasonId);
+
+        CitrusSeasonManager.SeasonConfig memory cfg = _seasonConfig(WASHINGTON);
+        vm.prank(admin);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                CitrusSeasonManager.WrongSeasonState.selector,
+                CitrusSeasonManager.SeasonState.Open,
+                CitrusSeasonManager.SeasonState.Snapshotting
+            )
+        );
+        seasons.updateSeasonConfig(seasonId, cfg);
+    }
+
+    function test_UpdateSeasonConfig_RevertsForNonAdmin() public {
+        uint256 seasonId = _openSeason(WASHINGTON);
+        CitrusSeasonManager.SeasonConfig memory cfg = _seasonConfig(WASHINGTON);
+        vm.prank(producer);
+        _expectUnauthorized(producer, DEFAULT_ADMIN_ROLE);
+        seasons.updateSeasonConfig(seasonId, cfg);
+
+        vm.prank(admin);
+        vm.expectRevert(abi.encodeWithSelector(CitrusSeasonManager.UnknownSeason.selector, 9));
+        seasons.updateSeasonConfig(9, cfg);
+    }
+
+    // ---------------------------------------------------------------------
     // Snapshot
     // ---------------------------------------------------------------------
 
@@ -243,6 +366,27 @@ contract CitrusSeasonManagerTest is CitrusTestBase {
         vm.prank(ayse);
         _expectUnauthorized(ayse, PRODUCER_ROLE);
         seasons.producerSetHarvestDay(seasonId, 1, 100);
+    }
+
+    function test_ProducerSetHarvestDay_CannotMoveAPlanIntoThePast() public {
+        uint256 seasonId = _harvestingSeasonWithTree(ayse, 1, 120);
+        _advanceTo(110);
+
+        vm.prank(producer);
+        vm.expectRevert(abi.encodeWithSelector(CitrusSeasonManager.DayInPast.selector, 90, 110));
+        seasons.producerSetHarvestDay(seasonId, 1, 90);
+
+        // Today itself and later days are fine (e.g. harvesting earlier than planned, or a rain delay).
+        vm.prank(producer);
+        seasons.producerSetHarvestDay(seasonId, 1, 110);
+        vm.prank(producer);
+        seasons.producerSetHarvestDay(seasonId, 1, 115);
+        assertEq(seasons.getTreeSeason(seasonId, 1).harvestDay, 115);
+
+        // A harvest that already happened is reported late on its planned day.
+        _advanceTo(118);
+        uint256 reportId = _submit(seasonId, 1, 50_000);
+        assertEq(seasons.getReport(reportId).treeId, 1);
     }
 
     // ---------------------------------------------------------------------

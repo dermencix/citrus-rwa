@@ -35,6 +35,11 @@ def require_lot(s: Session, lot_id: int) -> Lot:
 
 
 def _move(s: Session, sender: str, receiver: str, lot_id: int, grams: int) -> None:
+    # ERC-1155 allows zero-value transfers, mints and burns, even of ids that were never created
+    # (CitrusHarvestToken lets anyone burn 0 of any id). They change no balance or supply, so they
+    # stay in chain_events only. A positive amount on an unknown lot is still an error.
+    if grams == 0:
+        return
     if sender == ZERO_ADDRESS:
         require_lot(s, lot_id).total_supply += grams
     else:

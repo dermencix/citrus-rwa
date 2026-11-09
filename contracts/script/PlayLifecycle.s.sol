@@ -50,12 +50,13 @@ contract PlayLifecycle is Script {
         // Ayşe buys TREE-0001 from the producer.
         vm.startBroadcast(producerKey);
         trees.setApprovalForAll(address(market), true);
-        uint256 treeListing = market.list(CitrusMarketplace.AssetType.Tree, TREE_ID, 1, TREE_PRICE);
+        uint256 treeListing =
+            market.list(CitrusMarketplace.AssetType.Tree, TREE_ID, 1, TREE_PRICE, type(uint32).max);
         vm.stopBroadcast();
 
         vm.startBroadcast(ayseKey);
         sim.approve(address(market), type(uint256).max);
-        market.buy(treeListing, 1, TREE_PRICE);
+        market.buy(treeListing, 1, TREE_PRICE, 0);
         vm.stopBroadcast();
 
         // Season opens and the snapshot makes Ayşe the 2026/27 beneficiary.
@@ -95,13 +96,14 @@ contract PlayLifecycle is Script {
         vm.startBroadcast(ayseKey);
         seasons.claim(lotId, ayse);
         harvest.setApprovalForAll(address(market), true);
-        uint256 lotListing =
-            market.list(CitrusMarketplace.AssetType.Harvest, lotId, SOLD_GRAMS, PRICE_PER_GRAM);
+        uint256 lotListing = market.list(
+            CitrusMarketplace.AssetType.Harvest, lotId, SOLD_GRAMS, PRICE_PER_GRAM, type(uint32).max
+        );
         vm.stopBroadcast();
 
         vm.startBroadcast(buyerKey);
         sim.approve(address(market), type(uint256).max);
-        market.buy(lotListing, SOLD_GRAMS, PRICE_PER_GRAM);
+        market.buy(lotListing, SOLD_GRAMS, PRICE_PER_GRAM, 0);
         vm.stopBroadcast();
 
         console.log("Lifecycle played. season", seasonId);

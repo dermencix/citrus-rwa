@@ -1121,8 +1121,27 @@ export interface components {
       price_per_unit: string;
       /** Active */
       active: boolean;
+      /** Alive */
+      alive: boolean;
+      /** Valid Until Day */
+      valid_until_day: number | null;
       /** Fillable Amount */
       fillable_amount: number;
+      rights?: components["schemas"]["ListingRightsOut"] | null;
+    };
+    /**
+     * ListingRightsOut
+     * @description Tree listings: which season rights a buyer gets now (§4.4).
+     */
+    ListingRightsOut: {
+      /** Snapshot Count */
+      snapshot_count: number;
+      /** Included */
+      included: string[];
+      /** Kept By Seller */
+      kept_by_seller: string[];
+      /** Frozen */
+      frozen: boolean;
     };
     /** LotDetailOut */
     LotDetailOut: {

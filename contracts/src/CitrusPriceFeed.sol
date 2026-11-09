@@ -55,6 +55,7 @@ contract CitrusPriceFeed is AccessControl, EIP712 {
     event FeedConfigUpdated(uint32 heartbeatDays, uint16 maxDeviationBps);
 
     error InvalidReport();
+    error ZeroAddress();
     error InvalidConfig();
     error SignerNotFeeder(address signer);
     error StaleReport(uint32 day, uint32 lastDay);
@@ -64,6 +65,7 @@ contract CitrusPriceFeed is AccessControl, EIP712 {
     constructor(address admin, ISimClock clock_, uint32 heartbeatDays_, uint16 maxDeviationBps_)
         EIP712("CitrusPriceFeed", "1")
     {
+        if (admin == address(0) || address(clock_) == address(0)) revert ZeroAddress();
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         _grantRole(ORACLE_ADMIN_ROLE, admin);
         clock = clock_;

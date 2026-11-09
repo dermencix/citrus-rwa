@@ -1,8 +1,19 @@
 import { Link } from "react-router";
 import { useConnection } from "wagmi";
 
-import { ClaimButton, ListForSale, SellToHal } from "../components/actions";
-import { Card, Empty, Kg, QueryView, Sim, Stat, StatusBadge, treeLabel, TableScroll } from "../components/ui";
+import { ClaimButton, ListForSale, SellerControls, SellToHal } from "../components/actions";
+import {
+  Badge,
+  Card,
+  Empty,
+  Kg,
+  QueryView,
+  Sim,
+  Stat,
+  StatusBadge,
+  treeLabel,
+  TableScroll,
+} from "../components/ui";
 import { devAccountFor } from "../lib/connectors";
 import { usePortfolio } from "../lib/queries";
 import { formatKg, formatSimPerKg } from "../lib/units";
@@ -148,6 +159,7 @@ export function Dashboard() {
                           <th>Varlık</th>
                           <th>Kalan</th>
                           <th>Fiyat</th>
+                          <th>Son gün</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -165,11 +177,27 @@ export function Dashboard() {
                                 formatSimPerKg(l.price_per_unit)
                               )}
                             </td>
+                            <td>
+                              {l.valid_until_day == null ? "Süresiz" : formatDay(l.valid_until_day)}
+                              {!l.alive && (
+                                <div title="Süresi doldu, toplu iptal edildi veya ağaç el değiştirdi; bir daha alınamaz">
+                                  <Badge tone="amber">Geçersiz</Badge>
+                                </div>
+                              )}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </TableScroll>
+                  <div className="mt-4 space-y-2">
+                    <p className="text-xs text-stone-500">
+                      İlan, iptal edene, son gününe, ağaç el değiştirene veya toplu iptale kadar geçerlidir.
+                      Pazar onayını kaldırmak tek başına ilanları bitirmez: onay yeniden verilince eski
+                      ilanlar tekrar alınabilir. Bu yüzden onayı kaldırırken ilanları da iptal edin.
+                    </p>
+                    <SellerControls />
+                  </div>
                 </Card>
               )}
             </>

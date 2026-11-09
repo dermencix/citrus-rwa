@@ -8,6 +8,11 @@
         "internalType": "address"
       },
       {
+        "name": "clock_",
+        "type": "address",
+        "internalType": "contract ISimClock"
+      },
+      {
         "name": "sim_",
         "type": "address",
         "internalType": "contract IERC20"
@@ -76,6 +81,19 @@
   },
   {
     "type": "function",
+    "name": "NO_EXPIRY",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "buy",
     "inputs": [
       {
@@ -92,6 +110,11 @@
         "name": "maxPricePerUnit",
         "type": "uint256",
         "internalType": "uint256"
+      },
+      {
+        "name": "expectedSnapshots",
+        "type": "uint32",
+        "internalType": "uint32"
       }
     ],
     "outputs": [],
@@ -109,6 +132,19 @@
     ],
     "outputs": [],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "clock",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract ISimClock"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -168,6 +204,21 @@
             "name": "active",
             "type": "bool",
             "internalType": "bool"
+          },
+          {
+            "name": "validUntilDay",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "epoch",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "treeTransfers",
+            "type": "uint64",
+            "internalType": "uint64"
           }
         ]
       }
@@ -250,6 +301,13 @@
   },
   {
     "type": "function",
+    "name": "incrementEpoch",
+    "inputs": [],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "list",
     "inputs": [
       {
@@ -271,6 +329,11 @@
         "name": "pricePerUnit",
         "type": "uint256",
         "internalType": "uint256"
+      },
+      {
+        "name": "validUntilDay",
+        "type": "uint32",
+        "internalType": "uint32"
       }
     ],
     "outputs": [
@@ -359,6 +422,25 @@
     ],
     "outputs": [],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "sellerEpoch",
+    "inputs": [
+      {
+        "name": "seller",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "epoch",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -527,6 +609,24 @@
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
+      },
+      {
+        "name": "validUntilDay",
+        "type": "uint32",
+        "indexed": false,
+        "internalType": "uint32"
+      },
+      {
+        "name": "epoch",
+        "type": "uint64",
+        "indexed": false,
+        "internalType": "uint64"
+      },
+      {
+        "name": "treeTransfers",
+        "type": "uint64",
+        "indexed": false,
+        "internalType": "uint64"
       }
     ],
     "anonymous": false
@@ -670,6 +770,25 @@
   },
   {
     "type": "event",
+    "name": "SellerEpochIncremented",
+    "inputs": [
+      {
+        "name": "seller",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "epoch",
+        "type": "uint64",
+        "indexed": false,
+        "internalType": "uint64"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "TreasurySet",
     "inputs": [
       {
@@ -725,7 +844,55 @@
   },
   {
     "type": "error",
+    "name": "InvalidValidUntil",
+    "inputs": [
+      {
+        "name": "validUntilDay",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "today",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "ListingExpired",
+    "inputs": [
+      {
+        "name": "listingId",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "validUntilDay",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "today",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "ListingInactive",
+    "inputs": [
+      {
+        "name": "listingId",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "ListingInvalidated",
     "inputs": [
       {
         "name": "listingId",
@@ -795,6 +962,27 @@
         "name": "token",
         "type": "address",
         "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "SeasonRightsChanged",
+    "inputs": [
+      {
+        "name": "listingId",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "expectedSnapshots",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "snapshots",
+        "type": "uint32",
+        "internalType": "uint32"
       }
     ]
   },

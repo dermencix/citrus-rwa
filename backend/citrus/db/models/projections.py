@@ -11,6 +11,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from citrus.db.base import Base, Grams, Uint256
 
+NO_EXPIRY = 2**32 - 1  # CitrusMarketplace.NO_EXPIRY
+
 
 class RoleAssignment(Base):
     __tablename__ = "role_assignments"
@@ -53,6 +55,8 @@ class TreeOwnership(Base):
     owner: Mapped[str] = mapped_column(String(42), index=True)
     approved: Mapped[str | None] = mapped_column(String(42))
     updated_block: Mapped[int] = mapped_column(BigInteger)
+    # Owner-to-owner transfers so far (CitrusTreeNFT.transferCount): a tree listing dies when it moves.
+    transfer_count: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
 
 
 class CropFreeze(Base):
@@ -60,6 +64,8 @@ class CropFreeze(Base):
 
     crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
     frozen: Mapped[bool] = mapped_column(Boolean)
+    # CitrusTreeNFT.snapshotCount: snapshots started for the crop; a tree buyer passes it to `buy`.
+    snapshot_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class OperatorApproval(Base):
@@ -187,6 +193,19 @@ class Listing(Base):
     price_per_unit: Mapped[Decimal] = mapped_column(Uint256)
     active: Mapped[bool] = mapped_column(Boolean)
     created_block: Mapped[int] = mapped_column(BigInteger)
+    # Listing lifetime (ADR-0010). NO_EXPIRY (2**32 - 1) means no last day.
+    valid_until_day: Mapped[int] = mapped_column(BigInteger, default=NO_EXPIRY, server_default=str(NO_EXPIRY))
+    epoch: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    tree_transfers: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+
+
+class SellerEpoch(Base):
+    """CitrusMarketplace.sellerEpoch: listings made under an older epoch can no longer be bought."""
+
+    __tablename__ = "seller_epochs"
+
+    seller: Mapped[str] = mapped_column(String(42), primary_key=True)
+    epoch: Mapped[int] = mapped_column(BigInteger)
 
 
 class Trade(Base):
@@ -293,6 +312,7 @@ PROJECTION_TABLES = [
     LotBalance,
     Claimable,
     Listing,
+    SellerEpoch,
     Trade,
     HalProduct,
     HalDailyFill,

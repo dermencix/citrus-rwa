@@ -18,6 +18,12 @@ contract CitrusTreeNFT is ICitrusTreeNFT, ERC721, AccessControl {
     mapping(uint256 treeId => uint16 cropId) public override cropOf;
     mapping(uint16 cropId => uint32 count) public override treeCountByCrop;
     mapping(uint16 cropId => bool frozen) public cropFrozen;
+    /// @notice Owner-to-owner transfers of a tree so far; a marketplace listing is valid only while
+    ///         this is unchanged since it was listed (mints do not count).
+    mapping(uint256 treeId => uint64 count) public override transferCount;
+    /// @notice Season snapshots started for a crop so far (each freezes its trees). A tree buyer
+    ///         passes the number they saw, so a snapshot landing first stops the purchase.
+    mapping(uint16 cropId => uint32 count) public override snapshotCount;
 
     string private _baseTokenURI;
 
@@ -26,9 +32,11 @@ contract CitrusTreeNFT is ICitrusTreeNFT, ERC721, AccessControl {
     event BaseURISet(string baseURI);
 
     error InvalidCrop();
+    error ZeroAddress();
     error CropTransfersFrozen(uint256 treeId, uint16 cropId);
 
     constructor(address admin, string memory baseURI_) ERC721("Citrus Tree", "TREE") {
+        if (admin == address(0)) revert ZeroAddress();
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         _grantRole(MINTER_ROLE, admin);
         _baseTokenURI = baseURI_;
@@ -46,6 +54,7 @@ contract CitrusTreeNFT is ICitrusTreeNFT, ERC721, AccessControl {
 
     function setCropFrozen(uint16 cropId, bool frozen) external override onlyRole(SEASON_MANAGER_ROLE) {
         cropFrozen[cropId] = frozen;
+        if (frozen) ++snapshotCount[cropId];
         emit CropFrozenSet(cropId, frozen);
     }
 
@@ -78,6 +87,7 @@ contract CitrusTreeNFT is ICitrusTreeNFT, ERC721, AccessControl {
         if (from != address(0) && to != address(0)) {
             uint16 cropId = cropOf[treeId];
             if (cropFrozen[cropId]) revert CropTransfersFrozen(treeId, cropId);
+            ++transferCount[treeId];
         }
         return super._update(to, treeId, auth);
     }

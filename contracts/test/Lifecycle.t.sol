@@ -21,12 +21,13 @@ contract LifecycleTest is CitrusTestBase {
         // 2. Ayşe buys TREE-0042 for 1,200 SIM; NFT and SIM swap atomically.
         vm.startPrank(producer);
         trees.setApprovalForAll(address(market), true);
-        uint256 treeListing = market.list(CitrusMarketplace.AssetType.Tree, TREE_ID, 1, TREE_PRICE);
+        uint256 treeListing =
+            market.list(CitrusMarketplace.AssetType.Tree, TREE_ID, 1, TREE_PRICE, type(uint32).max);
         vm.stopPrank();
 
         vm.startPrank(ayse);
         sim.approve(address(market), type(uint256).max);
-        market.buy(treeListing, 1, TREE_PRICE);
+        market.buy(treeListing, 1, TREE_PRICE, 0);
         vm.stopPrank();
         assertEq(trees.ownerOf(TREE_ID), ayse);
         assertEq(sim.balanceOf(producer), 1_188 * SIM);
@@ -76,14 +77,15 @@ contract LifecycleTest is CitrusTestBase {
         // 9. Ayşe sells 30 kg at 25 SIM/kg to the buyer.
         vm.startPrank(ayse);
         harvest.setApprovalForAll(address(market), true);
-        uint256 lotListing = market.list(CitrusMarketplace.AssetType.Harvest, lotId, 30_000, PRICE_PER_GRAM);
+        uint256 lotListing =
+            market.list(CitrusMarketplace.AssetType.Harvest, lotId, 30_000, PRICE_PER_GRAM, type(uint32).max);
         vm.stopPrank();
 
         uint256 ayseSimBefore = sim.balanceOf(ayse);
         uint256 treasuryBefore = sim.balanceOf(treasury);
         vm.startPrank(buyer);
         sim.approve(address(market), type(uint256).max);
-        market.buy(lotListing, 30_000, PRICE_PER_GRAM);
+        market.buy(lotListing, 30_000, PRICE_PER_GRAM, 0);
         vm.stopPrank();
 
         assertEq(harvest.balanceOf(buyer, lotId), 30_000);

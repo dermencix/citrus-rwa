@@ -52,7 +52,7 @@ contract DeployLocal is Script {
         CitrusHarvestToken harvest =
             new CitrusHarvestToken(admin, clock, "http://localhost:8000/metadata/v1/lots/{id}.json");
         CitrusSeasonManager seasons = new CitrusSeasonManager(admin, clock, trees, harvest);
-        CitrusMarketplace market = new CitrusMarketplace(admin, sim, trees, harvest, treasury, FEE_BPS);
+        CitrusMarketplace market = new CitrusMarketplace(admin, clock, sim, trees, harvest, treasury, FEE_BPS);
         // Deployed last so the six addresses above stay the same as before the Hal existed.
         // It needs no roles on the harvest token: sellers approve it as an operator to burn.
         HalBuyer hal = new HalBuyer(admin, sim, harvest, clock);

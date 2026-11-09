@@ -553,6 +553,7 @@ export const citrusHarvestTokenAbi = [
     inputs: [{ name: "lotId", internalType: "uint256", type: "uint256" }],
     name: "UnknownLot",
   },
+  { type: "error", inputs: [], name: "ZeroAddress" },
 ] as const;
 
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -564,6 +565,7 @@ export const citrusMarketplaceAbi = [
     type: "constructor",
     inputs: [
       { name: "admin", internalType: "address", type: "address" },
+      { name: "clock_", internalType: "contract ISimClock", type: "address" },
       { name: "sim_", internalType: "contract IERC20", type: "address" },
       { name: "trees_", internalType: "contract IERC721", type: "address" },
       {
@@ -599,10 +601,18 @@ export const citrusMarketplaceAbi = [
   },
   {
     type: "function",
+    inputs: [],
+    name: "NO_EXPIRY",
+    outputs: [{ name: "", internalType: "uint32", type: "uint32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
     inputs: [
       { name: "listingId", internalType: "uint256", type: "uint256" },
       { name: "amount", internalType: "uint256", type: "uint256" },
       { name: "maxPricePerUnit", internalType: "uint256", type: "uint256" },
+      { name: "expectedSnapshots", internalType: "uint32", type: "uint32" },
     ],
     name: "buy",
     outputs: [],
@@ -614,6 +624,13 @@ export const citrusMarketplaceAbi = [
     name: "cancel",
     outputs: [],
     stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    inputs: [],
+    name: "clock",
+    outputs: [{ name: "", internalType: "contract ISimClock", type: "address" }],
+    stateMutability: "view",
   },
   {
     type: "function",
@@ -642,6 +659,9 @@ export const citrusMarketplaceAbi = [
           { name: "remaining", internalType: "uint256", type: "uint256" },
           { name: "pricePerUnit", internalType: "uint256", type: "uint256" },
           { name: "active", internalType: "bool", type: "bool" },
+          { name: "validUntilDay", internalType: "uint32", type: "uint32" },
+          { name: "epoch", internalType: "uint64", type: "uint64" },
+          { name: "treeTransfers", internalType: "uint64", type: "uint64" },
         ],
       },
     ],
@@ -683,6 +703,13 @@ export const citrusMarketplaceAbi = [
   },
   {
     type: "function",
+    inputs: [],
+    name: "incrementEpoch",
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
     inputs: [
       {
         name: "assetType",
@@ -692,6 +719,7 @@ export const citrusMarketplaceAbi = [
       { name: "tokenId", internalType: "uint256", type: "uint256" },
       { name: "amount", internalType: "uint256", type: "uint256" },
       { name: "pricePerUnit", internalType: "uint256", type: "uint256" },
+      { name: "validUntilDay", internalType: "uint32", type: "uint32" },
     ],
     name: "list",
     outputs: [{ name: "listingId", internalType: "uint256", type: "uint256" }],
@@ -736,6 +764,13 @@ export const citrusMarketplaceAbi = [
     name: "revokeRole",
     outputs: [],
     stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    inputs: [{ name: "seller", internalType: "address", type: "address" }],
+    name: "sellerEpoch",
+    outputs: [{ name: "epoch", internalType: "uint64", type: "uint64" }],
+    stateMutability: "view",
   },
   {
     type: "function",
@@ -853,6 +888,19 @@ export const citrusMarketplaceAbi = [
         name: "pricePerUnit",
         internalType: "uint256",
         type: "uint256",
+        indexed: false,
+      },
+      {
+        name: "validUntilDay",
+        internalType: "uint32",
+        type: "uint32",
+        indexed: false,
+      },
+      { name: "epoch", internalType: "uint64", type: "uint64", indexed: false },
+      {
+        name: "treeTransfers",
+        internalType: "uint64",
+        type: "uint64",
         indexed: false,
       },
     ],
@@ -980,6 +1028,20 @@ export const citrusMarketplaceAbi = [
     anonymous: false,
     inputs: [
       {
+        name: "seller",
+        internalType: "address",
+        type: "address",
+        indexed: true,
+      },
+      { name: "epoch", internalType: "uint64", type: "uint64", indexed: false },
+    ],
+    name: "SellerEpochIncremented",
+  },
+  {
+    type: "event",
+    anonymous: false,
+    inputs: [
+      {
         name: "treasury",
         internalType: "address",
         type: "address",
@@ -1006,8 +1068,30 @@ export const citrusMarketplaceAbi = [
   { type: "error", inputs: [], name: "InvalidPrice" },
   {
     type: "error",
+    inputs: [
+      { name: "validUntilDay", internalType: "uint32", type: "uint32" },
+      { name: "today", internalType: "uint32", type: "uint32" },
+    ],
+    name: "InvalidValidUntil",
+  },
+  {
+    type: "error",
+    inputs: [
+      { name: "listingId", internalType: "uint256", type: "uint256" },
+      { name: "validUntilDay", internalType: "uint32", type: "uint32" },
+      { name: "today", internalType: "uint32", type: "uint32" },
+    ],
+    name: "ListingExpired",
+  },
+  {
+    type: "error",
     inputs: [{ name: "listingId", internalType: "uint256", type: "uint256" }],
     name: "ListingInactive",
+  },
+  {
+    type: "error",
+    inputs: [{ name: "listingId", internalType: "uint256", type: "uint256" }],
+    name: "ListingInvalidated",
   },
   {
     type: "error",
@@ -1034,6 +1118,15 @@ export const citrusMarketplaceAbi = [
     type: "error",
     inputs: [{ name: "token", internalType: "address", type: "address" }],
     name: "SafeERC20FailedOperation",
+  },
+  {
+    type: "error",
+    inputs: [
+      { name: "listingId", internalType: "uint256", type: "uint256" },
+      { name: "expectedSnapshots", internalType: "uint32", type: "uint32" },
+      { name: "snapshots", internalType: "uint32", type: "uint32" },
+    ],
+    name: "SeasonRightsChanged",
   },
   { type: "error", inputs: [], name: "SelfPurchase" },
   {
@@ -1451,6 +1544,7 @@ export const citrusPriceFeedAbi = [
     inputs: [{ name: "str", internalType: "string", type: "string" }],
     name: "StringTooLong",
   },
+  { type: "error", inputs: [], name: "ZeroAddress" },
 ] as const;
 
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1928,6 +2022,50 @@ export const citrusSeasonManagerAbi = [
     stateMutability: "view",
   },
   {
+    type: "function",
+    inputs: [
+      { name: "seasonId", internalType: "uint256", type: "uint256" },
+      {
+        name: "cfg",
+        internalType: "struct CitrusSeasonManager.SeasonConfig",
+        type: "tuple",
+        components: [
+          { name: "cropId", internalType: "uint16", type: "uint16" },
+          { name: "marketingYear", internalType: "uint16", type: "uint16" },
+          { name: "locationId", internalType: "uint32", type: "uint32" },
+          { name: "producer", internalType: "address", type: "address" },
+          { name: "windowStartDay", internalType: "uint32", type: "uint32" },
+          { name: "windowEndDay", internalType: "uint32", type: "uint32" },
+          { name: "planDeadlineDay", internalType: "uint32", type: "uint32" },
+          { name: "dailyCapacity", internalType: "uint16", type: "uint16" },
+          { name: "shelfLifeDays", internalType: "uint32", type: "uint32" },
+          { name: "storageClass", internalType: "uint8", type: "uint8" },
+          {
+            name: "agreement",
+            internalType: "struct CitrusSeasonManager.ProducerAgreement",
+            type: "tuple",
+            components: [
+              {
+                name: "kind",
+                internalType: "enum CitrusSeasonManager.AgreementKind",
+                type: "uint8",
+              },
+              {
+                name: "beneficiaryShareBps",
+                internalType: "uint16",
+                type: "uint16",
+              },
+              { name: "fixedFeeWei", internalType: "uint256", type: "uint256" },
+            ],
+          },
+        ],
+      },
+    ],
+    name: "updateSeasonConfig",
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
     type: "event",
     anonymous: false,
     inputs: [
@@ -2121,6 +2259,12 @@ export const citrusSeasonManagerAbi = [
         type: "bytes32",
         indexed: false,
       },
+      {
+        name: "submitter",
+        internalType: "address",
+        type: "address",
+        indexed: false,
+      },
     ],
     name: "ReportSubmitted",
   },
@@ -2183,6 +2327,55 @@ export const citrusSeasonManagerAbi = [
       },
     ],
     name: "RoleRevoked",
+  },
+  {
+    type: "event",
+    anonymous: false,
+    inputs: [
+      {
+        name: "seasonId",
+        internalType: "uint256",
+        type: "uint256",
+        indexed: true,
+      },
+      {
+        name: "config",
+        internalType: "struct CitrusSeasonManager.SeasonConfig",
+        type: "tuple",
+        components: [
+          { name: "cropId", internalType: "uint16", type: "uint16" },
+          { name: "marketingYear", internalType: "uint16", type: "uint16" },
+          { name: "locationId", internalType: "uint32", type: "uint32" },
+          { name: "producer", internalType: "address", type: "address" },
+          { name: "windowStartDay", internalType: "uint32", type: "uint32" },
+          { name: "windowEndDay", internalType: "uint32", type: "uint32" },
+          { name: "planDeadlineDay", internalType: "uint32", type: "uint32" },
+          { name: "dailyCapacity", internalType: "uint16", type: "uint16" },
+          { name: "shelfLifeDays", internalType: "uint32", type: "uint32" },
+          { name: "storageClass", internalType: "uint8", type: "uint8" },
+          {
+            name: "agreement",
+            internalType: "struct CitrusSeasonManager.ProducerAgreement",
+            type: "tuple",
+            components: [
+              {
+                name: "kind",
+                internalType: "enum CitrusSeasonManager.AgreementKind",
+                type: "uint8",
+              },
+              {
+                name: "beneficiaryShareBps",
+                internalType: "uint16",
+                type: "uint16",
+              },
+              { name: "fixedFeeWei", internalType: "uint256", type: "uint256" },
+            ],
+          },
+        ],
+        indexed: false,
+      },
+    ],
+    name: "SeasonConfigUpdated",
   },
   {
     type: "event",
@@ -2296,6 +2489,14 @@ export const citrusSeasonManagerAbi = [
     type: "error",
     inputs: [
       { name: "day", internalType: "uint32", type: "uint32" },
+      { name: "today", internalType: "uint32", type: "uint32" },
+    ],
+    name: "DayInPast",
+  },
+  {
+    type: "error",
+    inputs: [
+      { name: "day", internalType: "uint32", type: "uint32" },
       { name: "windowStart", internalType: "uint32", type: "uint32" },
       { name: "windowEnd", internalType: "uint32", type: "uint32" },
     ],
@@ -2314,6 +2515,14 @@ export const citrusSeasonManagerAbi = [
     inputs: [{ name: "treeId", internalType: "uint256", type: "uint256" }],
     name: "HarvestNotPlanned",
   },
+  {
+    type: "error",
+    inputs: [
+      { name: "capacity", internalType: "uint256", type: "uint256" },
+      { name: "treeCount", internalType: "uint32", type: "uint32" },
+    ],
+    name: "InsufficientCapacity",
+  },
   { type: "error", inputs: [], name: "InvalidGrade" },
   { type: "error", inputs: [], name: "InvalidSeasonConfig" },
   {
@@ -2328,6 +2537,14 @@ export const citrusSeasonManagerAbi = [
       { name: "beneficiary", internalType: "address", type: "address" },
     ],
     name: "NotBeneficiary",
+  },
+  {
+    type: "error",
+    inputs: [
+      { name: "caller", internalType: "address", type: "address" },
+      { name: "producer", internalType: "address", type: "address" },
+    ],
+    name: "NotSeasonProducer",
   },
   {
     type: "error",
@@ -2402,6 +2619,7 @@ export const citrusSeasonManagerAbi = [
     ],
     name: "SeasonAlreadyExists",
   },
+  { type: "error", inputs: [], name: "SeasonKeyChanged" },
   {
     type: "error",
     inputs: [{ name: "account", internalType: "address", type: "address" }],
@@ -2470,6 +2688,7 @@ export const citrusSeasonManagerAbi = [
     ],
     name: "WrongSeasonState",
   },
+  { type: "error", inputs: [], name: "ZeroAddress" },
   { type: "error", inputs: [], name: "ZeroRecipient" },
 ] as const;
 
@@ -2679,6 +2898,13 @@ export const citrusTreeNftAbi = [
   },
   {
     type: "function",
+    inputs: [{ name: "cropId", internalType: "uint16", type: "uint16" }],
+    name: "snapshotCount",
+    outputs: [{ name: "count", internalType: "uint32", type: "uint32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
     inputs: [{ name: "interfaceId", internalType: "bytes4", type: "bytes4" }],
     name: "supportsInterface",
     outputs: [{ name: "", internalType: "bool", type: "bool" }],
@@ -2696,6 +2922,13 @@ export const citrusTreeNftAbi = [
     inputs: [{ name: "treeId", internalType: "uint256", type: "uint256" }],
     name: "tokenURI",
     outputs: [{ name: "", internalType: "string", type: "string" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [{ name: "treeId", internalType: "uint256", type: "uint256" }],
+    name: "transferCount",
+    outputs: [{ name: "count", internalType: "uint64", type: "uint64" }],
     stateMutability: "view",
   },
   {
@@ -2938,6 +3171,7 @@ export const citrusTreeNftAbi = [
     name: "ERC721NonexistentToken",
   },
   { type: "error", inputs: [], name: "InvalidCrop" },
+  { type: "error", inputs: [], name: "ZeroAddress" },
 ] as const;
 
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -3405,6 +3639,7 @@ export const halBuyerAbi = [
     inputs: [{ name: "token", internalType: "address", type: "address" }],
     name: "SafeERC20FailedOperation",
   },
+  { type: "error", inputs: [], name: "ZeroAddress" },
   { type: "error", inputs: [], name: "ZeroAmount" },
 ] as const;
 
@@ -3740,6 +3975,7 @@ export const mockSimAbi = [
     inputs: [{ name: "spender", internalType: "address", type: "address" }],
     name: "ERC20InvalidSpender",
   },
+  { type: "error", inputs: [], name: "ZeroAddress" },
 ] as const;
 
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -3930,4 +4166,5 @@ export const simClockAbi = [
     ],
     name: "DayNotInFuture",
   },
+  { type: "error", inputs: [], name: "ZeroAddress" },
 ] as const;

@@ -112,6 +112,7 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
         uint256 indexed seasonId, uint16 indexed cropId, uint16 marketingYear, SeasonConfig config
     );
     event SeasonStateChanged(uint256 indexed seasonId, SeasonState state);
+    event SeasonConfigUpdated(uint256 indexed seasonId, SeasonConfig config);
     event BeneficiaryRecorded(uint256 indexed seasonId, uint256 indexed treeId, address indexed beneficiary);
     event HarvestDayChosen(uint256 indexed seasonId, uint256 indexed treeId, uint32 day);
     event HarvestDaySetByProducer(
@@ -123,7 +124,8 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
         uint256 indexed treeId,
         uint64 grams,
         uint8 grade,
-        bytes32 reportHash
+        bytes32 reportHash,
+        address submitter
     );
     event ReportApproved(
         uint256 indexed reportId,
@@ -136,6 +138,8 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
     event Claimed(uint256 indexed lotId, address indexed account, address indexed recipient, uint256 grams);
 
     error InvalidSeasonConfig();
+    error InsufficientCapacity(uint256 capacity, uint32 treeCount);
+    error SeasonKeyChanged();
     error AgreementNotSupported(AgreementKind kind);
     error SeasonAlreadyExists(uint16 cropId, uint16 marketingYear);
     error UnknownSeason(uint256 seasonId);
@@ -151,6 +155,7 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
     error PlanDeadlineNotPassed(uint32 deadline, uint32 today);
     error DayOutsideWindow(uint32 day, uint32 windowStart, uint32 windowEnd);
     error DayAtCapacity(uint32 day, uint16 capacity);
+    error DayInPast(uint32 day, uint32 today);
     error HarvestNotPlanned(uint256 treeId);
     error UnplannedTrees(uint32 planned, uint32 treeCount);
     error HarvestDayNotReached(uint32 harvestDay, uint32 today);
@@ -162,8 +167,14 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
     error ReportsOutstanding(uint32 approved, uint32 treeCount);
     error NothingToClaim(uint256 lotId, address account);
     error ZeroRecipient();
+    error ZeroAddress();
+    error NotSeasonProducer(address caller, address producer);
 
     constructor(address admin, ISimClock clock_, ICitrusTreeNFT trees_, ICitrusHarvestToken harvestToken_) {
+        if (
+            admin == address(0) || address(clock_) == address(0) || address(trees_) == address(0)
+                || address(harvestToken_) == address(0)
+        ) revert ZeroAddress();
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         clock = clock_;
         trees = trees_;
@@ -174,19 +185,15 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
     // Season lifecycle (admin)
     // ---------------------------------------------------------------------
 
+    /// @notice Opens a season. The window must have room for every tree of the crop known now;
+    ///         `beginSnapshot` checks again once the tree count is fixed.
     function openSeason(SeasonConfig calldata cfg)
         external
         onlyRole(DEFAULT_ADMIN_ROLE)
         returns (uint256 seasonId)
     {
-        if (
-            cfg.cropId == 0 || cfg.producer == address(0) || cfg.dailyCapacity == 0
-                || cfg.windowStartDay > cfg.windowEndDay || cfg.planDeadlineDay >= cfg.windowStartDay
-        ) revert InvalidSeasonConfig();
-        if (cfg.agreement.kind != AgreementKind.HarvestShare) {
-            revert AgreementNotSupported(cfg.agreement.kind);
-        }
-        if (cfg.agreement.beneficiaryShareBps > BPS_DENOMINATOR) revert InvalidSeasonConfig();
+        _validateConfig(cfg);
+        _requireCapacity(cfg, trees.treeCountByCrop(cfg.cropId));
         if (seasonIdOf[cfg.cropId][cfg.marketingYear] != 0) {
             revert SeasonAlreadyExists(cfg.cropId, cfg.marketingYear);
         }
@@ -201,6 +208,23 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
         emit SeasonStateChanged(seasonId, SeasonState.Open);
     }
 
+    /// @notice Changes an `Open` season's window, deadline, capacity, terms or agreement. Crop and
+    ///         marketing year stay; once the snapshot starts the configuration is final.
+    function updateSeasonConfig(uint256 seasonId, SeasonConfig calldata cfg)
+        external
+        onlyRole(DEFAULT_ADMIN_ROLE)
+    {
+        Season storage s = _season(seasonId);
+        _requireState(s, SeasonState.Open);
+        if (cfg.cropId != s.config.cropId || cfg.marketingYear != s.config.marketingYear) {
+            revert SeasonKeyChanged();
+        }
+        _validateConfig(cfg);
+        _requireCapacity(cfg, trees.treeCountByCrop(cfg.cropId));
+        s.config = cfg;
+        emit SeasonConfigUpdated(seasonId, cfg);
+    }
+
     /// @notice Freezes transfers of the season's crop and fixes the number of trees to snapshot.
     function beginSnapshot(uint256 seasonId) external onlyRole(DEFAULT_ADMIN_ROLE) {
         Season storage s = _season(seasonId);
@@ -211,6 +235,8 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
         if (other != 0) revert SnapshotInProgress(cropId, other);
         uint32 count = trees.treeCountByCrop(cropId);
         if (count == 0) revert NoTreesForCrop(cropId);
+        // Trees may have been minted since the season opened: every one needs a harvest day.
+        _requireCapacity(s.config, count);
 
         s.treeCount = count;
         snapshottingSeasonOf[cropId] = seasonId;
@@ -297,8 +323,12 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
         if (s.state != SeasonState.Locked && s.state != SeasonState.Harvesting) {
             revert WrongSeasonState(SeasonState.Locked, s.state);
         }
+        _requireSeasonProducer(s);
         uint32 today = clock.today();
         if (today <= s.config.planDeadlineDay) revert PlanDeadlineNotPassed(s.config.planDeadlineDay, today);
+        // A plan is about the future: a day before today would date the lot week and expiry back.
+        // A harvest that already happened is reported late on its planned day instead.
+        if (day < today) revert DayInPast(day, today);
         TreeSeason storage ts = _treeSeasons[seasonId][treeId];
         if (ts.beneficiary == address(0)) revert TreeNotInSeason(treeId);
         _requireNoOpenReport(ts);
@@ -319,6 +349,7 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
     {
         Season storage s = _season(seasonId);
         _requireState(s, SeasonState.Harvesting);
+        _requireSeasonProducer(s);
         TreeSeason storage ts = _treeSeasons[seasonId][treeId];
         if (ts.beneficiary == address(0)) revert TreeNotInSeason(treeId);
         if (!ts.planned) revert HarvestNotPlanned(treeId);
@@ -340,7 +371,7 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
             lotId: 0
         });
         ts.latestReportId = reportId;
-        emit ReportSubmitted(reportId, seasonId, treeId, grams, grade, reportHash);
+        emit ReportSubmitted(reportId, seasonId, treeId, grams, grade, reportHash, msg.sender);
     }
 
     /// @notice Approves a report, assigns it to its standard lot and credits claimable grams
@@ -497,5 +528,34 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
     function _setState(uint256 seasonId, Season storage s, SeasonState state) private {
         s.state = state;
         emit SeasonStateChanged(seasonId, state);
+    }
+
+    function _validateConfig(SeasonConfig calldata cfg) private pure {
+        if (
+            cfg.cropId == 0 || cfg.producer == address(0) || cfg.dailyCapacity == 0
+                || cfg.windowStartDay > cfg.windowEndDay || cfg.planDeadlineDay >= cfg.windowStartDay
+        ) revert InvalidSeasonConfig();
+        if (cfg.agreement.kind != AgreementKind.HarvestShare) {
+            revert AgreementNotSupported(cfg.agreement.kind);
+        }
+        if (cfg.agreement.beneficiaryShareBps > BPS_DENOMINATOR) revert InvalidSeasonConfig();
+        // The harvest-share agreement has no fixed fee; a non-zero one would be silently ignored.
+        if (cfg.agreement.fixedFeeWei != 0) revert InvalidSeasonConfig();
+        // A lot's last day (harvest week end + shelf life) must fit in uint32, or approvals would overflow.
+        if (uint256(cfg.windowEndDay) + 6 + cfg.shelfLifeDays > type(uint32).max) {
+            revert InvalidSeasonConfig();
+        }
+    }
+
+    /// @dev The producer role works only in the producer's own seasons (several producers, v0.7+).
+    function _requireSeasonProducer(Season storage s) private view {
+        address producer = s.config.producer;
+        if (msg.sender != producer) revert NotSeasonProducer(msg.sender, producer);
+    }
+
+    /// @dev Every tree needs a harvest day: window days x daily capacity >= trees (no overflow in uint256).
+    function _requireCapacity(SeasonConfig memory cfg, uint32 treeCount) private pure {
+        uint256 capacity = (uint256(cfg.windowEndDay) - cfg.windowStartDay + 1) * cfg.dailyCapacity;
+        if (capacity < treeCount) revert InsufficientCapacity(capacity, treeCount);
     }
 }
