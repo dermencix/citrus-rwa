@@ -45,7 +45,9 @@ export type MyTree = { tree_id: number; harvest_day: number | null; planned: boo
 export type Move = { tree: number; from: number | null; to: number };
 
 /** The user's trees spread over the split's days. Their own current slots count as free (they are
- * being re-planned); trees already on their target day get no transaction. */
+ * being re-planned); trees already on their target day are left out. Moves come in ascending tree
+ * order, ready for one `chooseHarvestDays` call: the contract checks capacity against the final
+ * plan, so swaps between full days work (ADR-0011). */
 export function planMoves(split: PlanSplit, capacity: CapacityDay[], mine: MyTree[]): Move[] {
   const own = new Map<number, number>();
   for (const t of mine) {
@@ -82,24 +84,16 @@ export function planMoves(split: PlanSplit, capacity: CapacityDay[], mine: MyTre
   const moves = sorted
     .filter((t) => !(t.planned && t.harvest_day === target.get(t.tree_id)))
     .map((t) => ({ tree: t.tree_id, from: t.planned ? t.harvest_day : null, to: target.get(t.tree_id)! }));
-  return orderMoves(moves, capacity);
+  return moves;
 }
 
-/** Transactions run one by one and each must find room on its day: send first the moves whose
- * target has room, freeing the days later moves need. Throws on a cycle it cannot order. */
-export function orderMoves(moves: Move[], capacity: CapacityDay[]): Move[] {
-  const planned = new Map(capacity.map((c) => [c.day, c.planned]));
-  const cap = new Map(capacity.map((c) => [c.day, c.capacity]));
-  const left = [...moves];
-  const out: Move[] = [];
-  while (left.length > 0) {
-    const i = left.findIndex((m) => (planned.get(m.to) ?? 0) < (cap.get(m.to) ?? 0));
-    if (i < 0) throw new Error("the moves cannot be ordered within the day capacities");
-    const [m] = left.splice(i, 1);
-    if (m!.from != null) planned.set(m!.from, (planned.get(m!.from) ?? 0) - 1);
-    planned.set(m!.to, (planned.get(m!.to) ?? 0) + 1);
-    out.push(m!);
-  }
+/** CitrusSeasonManager.MAX_BATCH: the batch functions take at most this many trees or lots. */
+export const MAX_BATCH = 50;
+
+/** Splits ascending ids into MAX_BATCH-sized chunks (one transaction each). */
+export function chunks<T>(items: T[], size = MAX_BATCH): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
   return out;
 }
 

@@ -28,6 +28,10 @@ const MESSAGES: Record<string, string> = {
   DayOutsideWindow: "Seçilen gün hasat penceresinin dışında",
   NotSeasonProducer:
     "Bu sezonun üreticisi değilsiniz: üretici işlemleri yalnızca sezonun kendi üreticisine açık",
+  EmptyBatch: "Toplu işlemde en az bir öğe olmalı",
+  BatchTooLarge: "Toplu işlem en fazla 50 öğe alabilir",
+  LengthMismatch: "Toplu işlemde ağaç ve gün sayıları eşit olmalı",
+  IdsNotAscending: "Toplu işlemde kimlikler artan sırada ve tekrarsız olmalı",
   DayInPast: "Hasat günü bugünden önceki bir güne taşınamaz",
   DayAtCapacity: "Bu günün kapasitesi dolu",
   HarvestNotPlanned: "Ağacın hasat günü belli değil",

@@ -8,6 +8,7 @@ import { Card, Empty, Field, QueryView, treeLabel } from "../components/ui";
 import { type S, api, unwrap } from "../lib/api";
 import { useContracts } from "../lib/config";
 import { useMe, useReports, useSeasonCapacity, useSeasonTrees, useSeasons, useTrees } from "../lib/queries";
+import { chunks } from "../lib/plan";
 import { useSimCalendar } from "../lib/time";
 import { parseKgToGrams, parseSim } from "../lib/units";
 import { txStep } from "../lib/useTx";
@@ -134,8 +135,38 @@ function DefaultDays({ season }: { season: S["SeasonOut"] }) {
   const free = (capacity.data ?? []).filter((d) => d.planned < d.capacity && d.day >= today);
   const unplanned = (trees.data ?? []).filter((t) => !t.planned);
   if (unplanned.length === 0) return <Empty>Bütün ağaçların hasat günü belli.</Empty>;
+  // ADR-0002 default: the first day with capacity left, from today on, tree by tree (ascending ids).
+  const left = new Map(free.map((d) => [d.day, d.capacity - d.planned]));
+  const defaults: { tree: number; day: number }[] = [];
+  for (const t of [...unplanned].sort((a, b) => a.tree_id - b.tree_id)) {
+    const day = free.find((d) => (left.get(d.day) ?? 0) > 0)?.day;
+    if (day === undefined) break;
+    left.set(day, left.get(day)! - 1);
+    defaults.push({ tree: t.tree_id, day });
+  }
   return (
     <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-stone-200 p-3">
+        <span className="text-sm text-stone-600">
+          {defaults.length < unplanned.length
+            ? `Boş kapasite ${defaults.length} ağaca yetiyor (${unplanned.length} ağacın günü yok).`
+            : `${unplanned.length} ağacın her birini kapasitesi olan ilk güne ata.`}
+        </span>
+        <TxButton
+          disabled={defaults.length === 0}
+          steps={() =>
+            chunks(defaults).map((part, i, all) =>
+              txStep(all.length > 1 ? `Varsayılan günler (${i + 1}/${all.length})` : "Varsayılan günler", {
+                ...contracts.seasons,
+                functionName: "producerSetHarvestDays",
+                args: [BigInt(season.season_id), part.map((d) => BigInt(d.tree)), part.map((d) => d.day)],
+              }),
+            )
+          }
+        >
+          Hepsine varsayılan gün ata
+        </TxButton>
+      </div>
       {unplanned.map((t) => {
         const day = choice[t.tree_id] ?? free[0]?.day;
         return (

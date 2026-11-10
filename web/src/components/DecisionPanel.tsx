@@ -11,6 +11,7 @@ import {
   LAMBDA_LABELS,
   explain,
   lambdaIndex,
+  chunks,
   planMoves,
   type Move,
   type PlanSplit,
@@ -284,16 +285,17 @@ function ApplySplit({
       <TxButton
         disabled={moves.length === 0}
         steps={() =>
-          moves.map((m) =>
-            txStep(`${treeLabel(m.tree)} hasat günü`, {
+          // ADR-0011: one all-or-nothing transaction per MAX_BATCH trees (ascending ids).
+          chunks(moves).map((part, i, all) =>
+            txStep(all.length > 1 ? `Hasat günleri (${i + 1}/${all.length})` : "Hasat günleri", {
               ...contracts.seasons,
-              functionName: "chooseHarvestDay",
-              args: [BigInt(season.season_id), BigInt(m.tree), m.to],
+              functionName: "chooseHarvestDays",
+              args: [BigInt(season.season_id), part.map((m) => BigInt(m.tree)), part.map((m) => m.to)],
             }),
           )
         }
       >
-        Öneriyi uygula ({moves.length} imza)
+        Öneriyi uygula ({moves.length} ağaç, tek imza)
       </TxButton>
       <p className="text-xs text-stone-500">
         Önerilen paylar o anki boş kapasiteyle tam ağaca çevrilir; dolu güne düşen ağaç önerilen güne en yakın

@@ -1594,6 +1594,13 @@ export const citrusSeasonManagerAbi = [
   {
     type: "function",
     inputs: [],
+    name: "MAX_BATCH",
+    outputs: [{ name: "", internalType: "uint256", type: "uint256" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [],
     name: "PRODUCER_ROLE",
     outputs: [{ name: "", internalType: "bytes32", type: "bytes32" }],
     stateMutability: "view",
@@ -1626,10 +1633,31 @@ export const citrusSeasonManagerAbi = [
   {
     type: "function",
     inputs: [
+      { name: "seasonId", internalType: "uint256", type: "uint256" },
+      { name: "treeIds", internalType: "uint256[]", type: "uint256[]" },
+      { name: "harvestDays", internalType: "uint32[]", type: "uint32[]" },
+    ],
+    name: "chooseHarvestDays",
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    inputs: [
       { name: "lotId", internalType: "uint256", type: "uint256" },
       { name: "recipient", internalType: "address", type: "address" },
     ],
     name: "claim",
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "lotIds", internalType: "uint256[]", type: "uint256[]" },
+      { name: "recipient", internalType: "address", type: "address" },
+    ],
+    name: "claimBatch",
     outputs: [],
     stateMutability: "nonpayable",
   },
@@ -1900,6 +1928,17 @@ export const citrusSeasonManagerAbi = [
       { name: "day", internalType: "uint32", type: "uint32" },
     ],
     name: "producerSetHarvestDay",
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "seasonId", internalType: "uint256", type: "uint256" },
+      { name: "treeIds", internalType: "uint256[]", type: "uint256[]" },
+      { name: "harvestDays", internalType: "uint32[]", type: "uint32[]" },
+    ],
+    name: "producerSetHarvestDays",
     outputs: [],
     stateMutability: "nonpayable",
   },
@@ -2480,6 +2519,14 @@ export const citrusSeasonManagerAbi = [
   {
     type: "error",
     inputs: [
+      { name: "length", internalType: "uint256", type: "uint256" },
+      { name: "max", internalType: "uint256", type: "uint256" },
+    ],
+    name: "BatchTooLarge",
+  },
+  {
+    type: "error",
+    inputs: [
       { name: "day", internalType: "uint32", type: "uint32" },
       { name: "capacity", internalType: "uint16", type: "uint16" },
     ],
@@ -2502,6 +2549,7 @@ export const citrusSeasonManagerAbi = [
     ],
     name: "DayOutsideWindow",
   },
+  { type: "error", inputs: [], name: "EmptyBatch" },
   {
     type: "error",
     inputs: [
@@ -2517,6 +2565,11 @@ export const citrusSeasonManagerAbi = [
   },
   {
     type: "error",
+    inputs: [{ name: "index", internalType: "uint256", type: "uint256" }],
+    name: "IdsNotAscending",
+  },
+  {
+    type: "error",
     inputs: [
       { name: "capacity", internalType: "uint256", type: "uint256" },
       { name: "treeCount", internalType: "uint32", type: "uint32" },
@@ -2525,6 +2578,14 @@ export const citrusSeasonManagerAbi = [
   },
   { type: "error", inputs: [], name: "InvalidGrade" },
   { type: "error", inputs: [], name: "InvalidSeasonConfig" },
+  {
+    type: "error",
+    inputs: [
+      { name: "ids", internalType: "uint256", type: "uint256" },
+      { name: "values", internalType: "uint256", type: "uint256" },
+    ],
+    name: "LengthMismatch",
+  },
   {
     type: "error",
     inputs: [{ name: "cropId", internalType: "uint16", type: "uint16" }],

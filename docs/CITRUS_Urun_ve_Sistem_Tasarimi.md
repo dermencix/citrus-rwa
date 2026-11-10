@@ -1,7 +1,7 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.11 (ilan ömrü düzeltmesi)  
-**Tarih:** 9 Kasım 2026  
+**Sürüm:** 0.12 (toplu planlama ve claim)  
+**Tarih:** 10 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
 
@@ -129,7 +129,7 @@ Ağaç NFT'si farklı yıllarda farklı hasatlar üretir. NFT'nin transferi geç
 Hasat günü **snapshot'tan sonra**, yalnızca o sezonun hak sahibi tarafından seçilir.
 
 - Üretici sezon için izin verilen pencereyi (`windowStartDay – windowEndDay`) ve **günlük kapasiteyi** tanımlar. v0.1'de kapasite birimi "günde hasat edilebilecek ağaç sayısı"dır.
-- Hak sahibi `planDeadlineDay` gününe kadar pencere içinden kapasitesi dolmamış bir gün seçer ve bu süre içinde değiştirebilir.
+- Hak sahibi `planDeadlineDay` gününe kadar pencere içinden kapasitesi dolmamış bir gün seçer ve bu süre içinde değiştirebilir. Birden çok ağaç tek işlemde seçilebilir (`chooseHarvestDays`; üretici için `producerSetHarvestDays`): kapasite son plana göre kontrol edilir, işlem ya hep ya hiç uygulanır ([ADR-0011](adr/0011-toplu-planlama-ve-claim.md)).
 - Son tarihe kadar gün seçmeyen ağaçlara üretici, kapasite kuralına uyarak **varsayılan gün** atar. Sezon ancak bütün ağaçların günü belli olunca `Harvesting` durumuna geçer.
 - Zorunlu tarih değişiklikleri (hava, hastalık) üretici tarafından yapılır ve event ile kayıt altına alınır. Yeni gün bugün veya sonrası olmalıdır (`DayInPast`); gerçekleşmiş bir hasat planlanan gününde geç raporlanır, geçmişe tarih düzeltmesi yoktur. Açık veya onaylanmış raporu olan ağacın günü değiştirilemez. Denetçi onaylı yeniden planlama v0.2'ye bırakılmıştır. (Kontratta ikisi de `producerSetHarvestDay` ile yapılır.)
 - Hasat raporu, ağacın hasat günü gelmeden gönderilemez.
@@ -172,7 +172,7 @@ $$
 $$
 
 - `claim` fonksiyonunu yalnızca bakiyenin sahibi çağırabilir, ancak tokenların gideceği adresi kendisi seçer. Hedef adres ERC-1155 kabul etmeyen bir kontratsa işlem revert eder, bakiye korunur ve başka bir adresle tekrar denenebilir. Ürün hakkı başarısız bir teslim yüzünden kaybolmaz.
-- Aynı ağaç-sezon için yalnızca bir rapor onaylanabilir. Aynı bakiye iki kez claim edilemez.
+- Aynı ağaç-sezon için yalnızca bir rapor onaylanabilir. Aynı bakiye iki kez claim edilemez. Farklı partilerdeki paylar tek işlemde alınabilir (`claimBatch`): önce bütün paylar sıfırlanır, sonra tek tek mint edilir; bir parti başarısız olursa hiçbiri alınmaz.
 - Tahmin edilen ama gerçekleşmemiş miktar için hiçbir zaman token oluşmaz.
 
 ### 4.8. Ürün geçerlilik süresi (lazy expiry)
@@ -530,6 +530,7 @@ Pazar ilanı ömrü ([ADR-0010](adr/0010-pazar-ilani-omru.md); `CitrusMarketplac
 25. Bir ağaç alımı, alıcının verdiği snapshot sayısı ürünün güncel `snapshotCount`'una eşit değilse gerçekleşmez; yani alıcı gördüğünden farklı bir sezon hakkı durumuyla ağaç alamaz.
 26. Üretici bir ağacın hasat gününü `SimClock.today()`'den önceki bir güne taşıyamaz; parti haftası ve son kullanma günü geriye tarihlenemez (`CitrusSeasonManager.t.sol`).
 27. Üretici işlemleri yalnızca sezonun `config.producer` adresine açıktır. Sezon ayarlarında parti son günü (`pencere sonu + 6 + raf ömrü`) `uint32`'ye sığar ve hasat paylaşımı sözleşmesinde sabit ücret sıfırdır; aksi halde sezon açılmaz (`Hardening.t.sol`).
+28. Toplu planlama (`chooseHarvestDays`, `producerSetHarvestDays`) ya bütünüyle uygulanır ya hiç; sonuçta her günün planlanan ağaç sayısı kapasiteyi aşmaz ve tekli çağrılarla aynı son durumu verir. `claimBatch` payların toplamını değiştirmez, her partiyi tekli `claim` gibi işler (`Batch.t.sol`).
 
 Borsa (M7, [ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md); M7.2'de test edilecek):
 
@@ -1016,6 +1017,7 @@ Bunlar ilgili milestone'a gelindiğinde küçük ADR'lerle kapatılır.
 | Üretici yetkisinin kapsamı | ✅ Kullanıcı kararı (9 Kasım 2026) | `PRODUCER_ROLE` yalnızca kendi sezonunda (`config.producer`); çoklu üreticiye (v0.7+) hazır |
 | Üreticinin hasat gününü geçmişe taşıması | ✅ Kullanıcı kararı (9 Kasım 2026) | Yalnızca bugün ve sonrası (`DayInPast`); geç rapor planlanan günde verilir (§8.5 #26) |
 | Geçmiş tarihli hasat düzeltmesi | Açık | Gerekirse denetçi onaylı yeniden planlamayla birlikte, gerekçe ve onay süreciyle tanımlanır |
+| Toplu planlama ve claim | ✅ ADR-0011 | `chooseHarvestDays`, `producerSetHarvestDays`, `claimBatch`; en fazla 50 öğe, artan kimlik; kapasite son plana göre; ürün tokenı değişmez (`_mintBatch` sonraya) |
 | Alıcının gördüğü sezon hakkı | ✅ ADR-0010 | Ürün başına snapshot sayısı; ağaç alımı görülen sayıyı taşır, değiştiyse revert; ilan başına hak durumu gösterilir |
 | Borsa enstrümanı | ✅ ADR-0009 | Parti (`lotId`) başına defter; ürün sınıfı defteri v0.5'e |
 | Borsa para modeli | ✅ ADR-0009 | Emanetsiz, onay modeli; zincirde başarısız dolum "bozuldu", suçlu emir bayat |
@@ -1053,3 +1055,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.9 | 9 Kasım 2026 | Ağaç değerlemesi: indirgenmiş nakit akışı, pazar fiyatıyla karşılaştırma, `valuation` senaryo bölümü, `/valuation/trees`, `citrus plan value`; ADR-0008 |
 | 0.10 | 9 Kasım 2026 | M7.1 borsa tasarımı: parti başına limit emir defteri, EIP-712 emir, uzlaşma ve operatör kuralları, emir/dolum durum makineleri, planlanan invariant'lar #18–23, M7 adımları; ADR-0009 |
 | 0.11 | 9 Kasım 2026 | M1 düzeltmeleri: sıfır gramlık ERC-1155 olayları indexer'ı durdurmaz; sezon kapasitesi açılışta ve snapshot'ta kontrol edilir, `Open` sezonun ayarları güncellenebilir (§8.5 #9); pazar ilanının ömrü (son gün, toplu iptal, ağaç ilanı ilk transferde biter; #24); ağaç alımında alıcının gördüğü sezon hakkı koşulu (#25); üretici hasat gününü geçmişe taşıyamaz (#26); üretici yetkisi sezona bağlı, raf ömrü taşması ve sabit ücret yapılandırmada reddedilir, constructor'lar sıfır adresi reddeder, rapor event'i göndereni taşır (#27); ADR-0010 |
+| 0.12 | 10 Kasım 2026 | Toplu planlama ve claim: `chooseHarvestDays`, `producerSetHarvestDays`, `claimBatch`, son plana göre kapasite, simülasyon ve arayüz tek işlem (#28); ADR-0011 |

@@ -18,6 +18,8 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
     bytes32 public constant AUDITOR_ROLE = keccak256("AUDITOR_ROLE");
 
     uint16 public constant BPS_DENOMINATOR = 10_000;
+    /// @notice Upper bound of the batch functions (ADR-0011): bounded loops, measured up to 50.
+    uint256 public constant MAX_BATCH = 50;
 
     enum SeasonState {
         None,
@@ -169,6 +171,10 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
     error ZeroRecipient();
     error ZeroAddress();
     error NotSeasonProducer(address caller, address producer);
+    error EmptyBatch();
+    error BatchTooLarge(uint256 length, uint256 max);
+    error LengthMismatch(uint256 ids, uint256 values);
+    error IdsNotAscending(uint256 index);
 
     constructor(address admin, ISimClock clock_, ICitrusTreeNFT trees_, ICitrusHarvestToken harvestToken_) {
         if (
@@ -313,6 +319,28 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
         emit HarvestDayChosen(seasonId, treeId, day);
     }
 
+    /// @notice Several of the caller's trees in one transaction, all or nothing (ADR-0011). Capacity
+    ///         is checked against the final plan, so trees can swap days that are full one by one.
+    /// @param treeIds Strictly ascending (no duplicates), at most MAX_BATCH; `harvestDays` in the same order.
+    function chooseHarvestDays(uint256 seasonId, uint256[] calldata treeIds, uint32[] calldata harvestDays)
+        external
+    {
+        Season storage s = _season(seasonId);
+        _requireState(s, SeasonState.Locked);
+        uint32 today = clock.today();
+        if (today > s.config.planDeadlineDay) revert PlanDeadlinePassed(s.config.planDeadlineDay, today);
+        _requireBatch(treeIds, harvestDays.length);
+        for (uint256 i = 0; i < treeIds.length; ++i) {
+            TreeSeason storage ts = _treeSeasons[seasonId][treeIds[i]];
+            if (ts.beneficiary == address(0)) revert TreeNotInSeason(treeIds[i]);
+            if (msg.sender != ts.beneficiary) revert NotBeneficiary(msg.sender, ts.beneficiary);
+        }
+        _planBatch(seasonId, s, treeIds, harvestDays);
+        for (uint256 i = 0; i < treeIds.length; ++i) {
+            emit HarvestDayChosen(seasonId, treeIds[i], harvestDays[i]);
+        }
+    }
+
     /// @notice After the plan deadline the producer assigns default days to unplanned trees and
     ///         records forced reschedules (weather, disease) for trees without an open report.
     function producerSetHarvestDay(uint256 seasonId, uint256 treeId, uint32 day)
@@ -336,6 +364,33 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
         uint32 previous = ts.harvestDay;
         _plan(seasonId, s, ts, day);
         emit HarvestDaySetByProducer(seasonId, treeId, previous, day);
+    }
+
+    /// @notice `producerSetHarvestDay` for several trees, all or nothing, capacity checked against the
+    ///         final plan (ADR-0011). Same rules per tree: today or later, no open report.
+    function producerSetHarvestDays(
+        uint256 seasonId,
+        uint256[] calldata treeIds,
+        uint32[] calldata harvestDays
+    ) external onlyRole(PRODUCER_ROLE) {
+        Season storage s = _season(seasonId);
+        if (s.state != SeasonState.Locked && s.state != SeasonState.Harvesting) {
+            revert WrongSeasonState(SeasonState.Locked, s.state);
+        }
+        _requireSeasonProducer(s);
+        uint32 today = clock.today();
+        if (today <= s.config.planDeadlineDay) revert PlanDeadlineNotPassed(s.config.planDeadlineDay, today);
+        _requireBatch(treeIds, harvestDays.length);
+        for (uint256 i = 0; i < treeIds.length; ++i) {
+            if (harvestDays[i] < today) revert DayInPast(harvestDays[i], today);
+            TreeSeason storage ts = _treeSeasons[seasonId][treeIds[i]];
+            if (ts.beneficiary == address(0)) revert TreeNotInSeason(treeIds[i]);
+            _requireNoOpenReport(ts);
+        }
+        uint32[] memory previous = _planBatch(seasonId, s, treeIds, harvestDays);
+        for (uint256 i = 0; i < treeIds.length; ++i) {
+            emit HarvestDaySetByProducer(seasonId, treeIds[i], previous[i], harvestDays[i]);
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -429,6 +484,30 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
         lotClaimedGrams[lotId] += grams;
         emit Claimed(lotId, msg.sender, recipient, grams);
         harvestToken.mint(recipient, lotId, grams);
+    }
+
+    /// @notice Claims the caller's share of several lots to `recipient` in one transaction (ADR-0011).
+    ///         Every balance is settled before the first mint; any lot without a share, an expired lot
+    ///         or a recipient that rejects ERC-1155 reverts the whole batch.
+    /// @param lotIds Strictly ascending (no duplicates), at most MAX_BATCH.
+    function claimBatch(uint256[] calldata lotIds, address recipient) external nonReentrant {
+        if (recipient == address(0)) revert ZeroRecipient();
+        _requireBatch(lotIds, lotIds.length);
+        uint256[] memory grams = new uint256[](lotIds.length);
+        for (uint256 i = 0; i < lotIds.length; ++i) {
+            uint256 lotId = lotIds[i];
+            uint256 amount = claimable[lotId][msg.sender];
+            if (amount == 0) revert NothingToClaim(lotId, msg.sender);
+            claimable[lotId][msg.sender] = 0;
+            lotClaimedGrams[lotId] += amount;
+            grams[i] = amount;
+            emit Claimed(lotId, msg.sender, recipient, amount);
+        }
+        for (uint256 i = 0; i < lotIds.length; ++i) {
+            // Bounded by MAX_BATCH; the minter is our own token contract.
+            // forge-lint: disable-next-line(calls-loop)
+            harvestToken.mint(recipient, lotIds[i], grams[i]);
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -544,6 +623,51 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
         // A lot's last day (harvest week end + shelf life) must fit in uint32, or approvals would overflow.
         if (uint256(cfg.windowEndDay) + 6 + cfg.shelfLifeDays > type(uint32).max) {
             revert InvalidSeasonConfig();
+        }
+    }
+
+    /// @dev Batch shape: 1..MAX_BATCH ids, strictly ascending (so no duplicate), one value per id.
+    function _requireBatch(uint256[] calldata ids, uint256 values) private pure {
+        uint256 n = ids.length;
+        if (n == 0) revert EmptyBatch();
+        if (n > MAX_BATCH) revert BatchTooLarge(n, MAX_BATCH);
+        if (values != n) revert LengthMismatch(n, values);
+        for (uint256 i = 1; i < n; ++i) {
+            if (ids[i] <= ids[i - 1]) revert IdsNotAscending(i);
+        }
+    }
+
+    /// @dev Moves trees as one step: first every chosen tree leaves its current day, then each is
+    ///      placed and the capacity checked, so the final plan is what counts. Returns the previous days.
+    function _planBatch(
+        uint256 seasonId,
+        Season storage s,
+        uint256[] calldata treeIds,
+        uint32[] calldata harvestDays
+    ) private returns (uint32[] memory previous) {
+        SeasonConfig storage cfg = s.config;
+        uint256 n = treeIds.length;
+        previous = new uint32[](n);
+        for (uint256 i = 0; i < n; ++i) {
+            TreeSeason storage ts = _treeSeasons[seasonId][treeIds[i]];
+            previous[i] = ts.harvestDay;
+            if (ts.planned) {
+                plannedOnDay[seasonId][ts.harvestDay] -= 1;
+            } else {
+                ts.planned = true;
+                s.planned += 1;
+            }
+        }
+        for (uint256 i = 0; i < n; ++i) {
+            uint32 day = harvestDays[i];
+            if (day < cfg.windowStartDay || day > cfg.windowEndDay) {
+                revert DayOutsideWindow(day, cfg.windowStartDay, cfg.windowEndDay);
+            }
+            if (plannedOnDay[seasonId][day] >= cfg.dailyCapacity) {
+                revert DayAtCapacity(day, cfg.dailyCapacity);
+            }
+            plannedOnDay[seasonId][day] += 1;
+            _treeSeasons[seasonId][treeIds[i]].harvestDay = day;
         }
     }
 

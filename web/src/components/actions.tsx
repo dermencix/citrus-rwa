@@ -6,6 +6,7 @@ import { useConnection, useReadContract } from "wagmi";
 import type { S } from "../lib/api";
 import { useContracts } from "../lib/config";
 import { explainError } from "../lib/errors";
+import { chunks } from "../lib/plan";
 import { useLot } from "../lib/queries";
 import { useSimCalendar } from "../lib/time";
 import {
@@ -290,6 +291,33 @@ export function BuyListing({ listing }: { listing: S["ListingOut"] }) {
 }
 
 /** Pull-based claim: tokens are minted to a recipient the claimant chooses. */
+/** ADR-0011: claims every given lot to the user's own address, one all-or-nothing transaction per
+ * MAX_BATCH lots. The caller passes only lots that can still be claimed (active, share > 0). */
+export function ClaimAll({ lots }: { lots: { lot_id: number; claimable: number }[] }) {
+  const { address } = useConnection();
+  const contracts = useContracts();
+  const sorted = [...lots].sort((a, b) => a.lot_id - b.lot_id);
+  const grams = sorted.reduce((sum, l) => sum + l.claimable, 0);
+  return (
+    <TxButton
+      disabled={!address || sorted.length === 0}
+      steps={() =>
+        address
+          ? chunks(sorted).map((part, i, all) =>
+              txStep(all.length > 1 ? `Claim (${i + 1}/${all.length})` : "Claim", {
+                ...contracts.seasons,
+                functionName: "claimBatch",
+                args: [part.map((l) => BigInt(l.lot_id)), getAddress(address)],
+              }),
+            )
+          : null
+      }
+    >
+      Hepsini al ({sorted.length} parti, {formatKg(grams)})
+    </TxButton>
+  );
+}
+
 export function ClaimButton({ lotId, grams }: { lotId: number; grams: number }) {
   const { address } = useConnection();
   const contracts = useContracts();

@@ -39,6 +39,7 @@ pytestmark = pytest.mark.integration
 PORT = 8546
 
 ADMIN = "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+AUDITOR = "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc"
 PRODUCER = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8"
 TREASURY = "0x90f79bf6eb2c4f870365e785982e1f101e93b906"
 AYSE = "0x15d34aaf54267db7d7c367839aaf71a00a2c6a65"
@@ -214,6 +215,52 @@ def test_dead_listings_stay_dead(chain: tuple[Registry, Settings], engine: Engin
         today = s.get(SimClockState, 1).today  # type: ignore[union-attr]
         after = views.listing_out(s, s.get(Listing, fresh), marketplace, today)  # type: ignore[arg-type]
         assert (after.alive, after.fillable_amount) == (False, 0)
+
+
+def test_batch_planning_and_claims_project_like_single_calls(
+    chain: tuple[Registry, Settings], engine: Engine
+) -> None:
+    """ADR-0011 on the 2027 season opened above: a beneficiary plans and swaps several trees in one
+    transaction, the producer sets the rest in one, and claimBatch takes two lots at once. Many
+    events in one transaction must project like single calls, and a rebuild must change nothing."""
+    registry, settings = chain
+    names = ("CitrusSeasonManager", "CitrusTreeNFT", "SimClock")
+    seasons, trees, clock = (registry.contract(n) for n in names)
+    cs = Web3.to_checksum_address
+    season_id = seasons.functions.seasonIdOf(1, 2027).call()
+    trees.functions.mint(cs(AYSE), 2, 1).transact({"from": cs(ADMIN)})
+    trees.functions.mint(cs(AYSE), 3, 1).transact({"from": cs(ADMIN)})
+    seasons.functions.beginSnapshot(season_id).transact({"from": cs(ADMIN)})
+    seasons.functions.snapshotBatch(season_id, [1, 2, 3]).transact({"from": cs(ADMIN)})
+    seasons.functions.finalizeSnapshot(season_id).transact({"from": cs(ADMIN)})
+
+    seasons.functions.chooseHarvestDays(season_id, [2, 3], [461, 462]).transact({"from": cs(AYSE)})
+    seasons.functions.chooseHarvestDays(season_id, [2, 3], [462, 461]).transact({"from": cs(AYSE)})  # swap
+    clock.functions.advanceTo(451).transact({"from": cs(ADMIN)})
+    seasons.functions.producerSetHarvestDays(season_id, [1], [470]).transact({"from": cs(PRODUCER)})
+    seasons.functions.startHarvest(season_id).transact({"from": cs(ADMIN)})
+    clock.functions.advanceTo(470).transact({"from": cs(ADMIN)})
+    lots = []
+    for tree_id in (1, 2, 3):
+        report_hash = Web3.keccak(text=f"batch-{tree_id}")
+        submit = seasons.functions.submitReport(season_id, tree_id, 40_000, 1, report_hash)
+        submit.transact({"from": cs(PRODUCER)})
+        report_id = seasons.functions.reportCount().call()
+        seasons.functions.approveReport(report_id).transact({"from": cs(AUDITOR)})
+        lots.append(seasons.functions.getReport(report_id).call()[8])
+    ayse_lots = sorted(set(lots[1:]))  # trees 2 and 3 were harvested in different weeks
+    assert len(ayse_lots) == 2
+    seasons.functions.claimBatch(ayse_lots, cs(AYSE)).transact({"from": cs(AYSE)})
+
+    index_once(engine, registry, settings)
+    with session_scope(engine) as s:
+        assert verify(s, registry) == []
+        rows = s.scalars(select(TreeSeason).where(TreeSeason.season_id == season_id))
+        days = {t.tree_id: t.harvest_day for t in rows}
+        assert days == {1: 470, 2: 462, 3: 461}
+    before = projection_snapshot(engine)
+    rebuild(engine, registry)
+    assert projection_snapshot(engine) == before
 
 
 def test_reorg_is_rolled_back(chain: tuple[Registry, Settings], engine: Engine) -> None:

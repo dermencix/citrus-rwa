@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { explain, lambdaIndex, orderMoves, planMoves, treesPerDay, type PlanDay } from "./plan";
+import { chunks, explain, lambdaIndex, planMoves, treesPerDay, type PlanDay } from "./plan";
 
 describe("treesPerDay (same vectors as backend tests/plan/test_cvar.py)", () => {
   it("matches the Python allocator", () => {
@@ -69,32 +69,24 @@ describe("planMoves", () => {
     expect(planMoves({ lam: 0, days: [[10, 1]], mean: 1, tail: 1 }, capacity, mine)).toEqual([]);
   });
 
-  it("orders moves so every transaction finds room", () => {
+  it("returns moves in ascending tree order for one batch call", () => {
     const cap = [
       { day: 1, planned: 1, capacity: 1 },
       { day: 2, planned: 0, capacity: 1 },
     ];
-    // tree 1 must leave day 1 before tree 2 can take it
-    const ordered = orderMoves(
-      [
-        { tree: 2, from: null, to: 1 },
-        { tree: 1, from: 1, to: 2 },
-      ],
-      cap,
-    );
-    expect(ordered.map((m) => m.tree)).toEqual([1, 2]);
-    expect(() =>
-      orderMoves(
-        [
-          { tree: 1, from: 1, to: 2 },
-          { tree: 2, from: 2, to: 1 },
-        ],
-        [
-          { day: 1, planned: 1, capacity: 1 },
-          { day: 2, planned: 1, capacity: 1 },
-        ],
-      ),
-    ).toThrow();
+    // tree 9 sits on day 1; the split wants day 2 first, so the unplanned tree 2 takes day 2 and 9
+    // stays: whatever the plan, the moves come sorted and need no ordering any more
+    const moves = planMoves({ lam: 0, days: [[2, 1]], mean: 1, tail: 1 }, cap, [
+      { tree_id: 9, harvest_day: 1, planned: true },
+      { tree_id: 2, harvest_day: null, planned: false },
+    ]);
+    expect(moves.map((m) => m.tree)).toEqual([...moves.map((m) => m.tree)].sort((a, b) => a - b));
+  });
+
+  it("splits batches at MAX_BATCH", () => {
+    const ids = Array.from({ length: 120 }, (_, i) => i + 1);
+    expect(chunks(ids).map((c) => c.length)).toEqual([50, 50, 20]);
+    expect(chunks([])).toEqual([]);
   });
 });
 

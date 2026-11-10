@@ -81,6 +81,7 @@ HAL_PRICE_PERIOD = 7
 TRADER_PERIOD = 7
 TRADER_PRICE_TOLERANCE = 1.15  # traders buy listings up to 15% above the reference price
 TRADER_MAX_SHARE = 0.5  # of a listing per visit
+MAX_BATCH = 50  # CitrusSeasonManager.MAX_BATCH (ADR-0011)
 
 
 class SimulationError(RuntimeError):
@@ -695,6 +696,7 @@ class Simulator:
                 expected = model.expected_tree_grams(self.tree_by_id[tree_id], spec.marketing_year)
                 risk = run.risk.expected_by_day() if run.risk is not None else None
                 self.choose(run, tree_id, model.best_harvest_day(free, expected, self.sc, crop, risk))
+        self.send_choices(run, planning)
         label = f"{spec.marketing_year}/{(spec.marketing_year + 1) % 100:02d}"
         self.log(
             f"sezon #{run.season_id} {crop.code} {label}: "
@@ -702,10 +704,24 @@ class Simulator:
         )
 
     def choose(self, run: SeasonRun, tree_id: int, day: int) -> None:
-        seasons = self.c["CitrusSeasonManager"]
-        self.send(seasons.functions.chooseHarvestDay(run.season_id, tree_id, day), run.beneficiaries[tree_id])
+        """Records a beneficiary's choice; `send_choices` writes them to the chain."""
         run.harvest_day[tree_id] = day
         run.planned_per_day[day] += 1
+
+    def send_choices(self, run: SeasonRun, trees: list[int]) -> None:
+        """ADR-0011: one `chooseHarvestDays` per beneficiary (ascending tree ids, MAX_BATCH per call),
+        in the order of each beneficiary's first tree. Initial plans only fill days, so the per-day
+        totals and every choice are the same as with one transaction per tree."""
+        seasons = self.c["CitrusSeasonManager"]
+        by_owner: dict[str, list[int]] = {}
+        for tree_id in trees:
+            by_owner.setdefault(run.beneficiaries[tree_id], []).append(tree_id)
+        for owner, owned in by_owner.items():
+            ids = sorted(owned)
+            for i in range(0, len(ids), MAX_BATCH):
+                chunk = ids[i : i + MAX_BATCH]
+                days = [run.harvest_day[t] for t in chunk]
+                self.send(seasons.functions.chooseHarvestDays(run.season_id, chunk, days), owner)
 
     def choose_by_plan(self, run: SeasonRun, planning: list[int]) -> None:
         """M6.3 optimizer: each beneficiary (in order of their first tree) splits their trees over the
@@ -742,6 +758,7 @@ class Simulator:
 
     def start_harvest(self, run: SeasonRun) -> None:
         seasons, spec = self.c["CitrusSeasonManager"], run.spec
+        defaults: list[int] = []
         for tree_id in run.trees:
             if tree_id in run.harvest_day:
                 continue
@@ -750,9 +767,15 @@ class Simulator:
                 for d in range(spec.window_start_day, spec.window_end_day + 1)
                 if run.planned_per_day[d] < spec.daily_capacity
             )  # ADR-0002: first day with capacity
-            self.send(seasons.functions.producerSetHarvestDay(run.season_id, tree_id, day), "producer")
             run.harvest_day[tree_id] = day
             run.planned_per_day[day] += 1
+            defaults.append(tree_id)
+        # ADR-0011: the producer writes every default day in as few transactions as possible.
+        ids = sorted(defaults)
+        for i in range(0, len(ids), MAX_BATCH):
+            chunk = ids[i : i + MAX_BATCH]
+            days = [run.harvest_day[t] for t in chunk]
+            self.send(seasons.functions.producerSetHarvestDays(run.season_id, chunk, days), "producer")
         self.send(seasons.functions.startHarvest(run.season_id), "admin")
         run.started = True
 

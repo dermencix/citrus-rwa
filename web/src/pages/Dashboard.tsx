@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import { useConnection } from "wagmi";
 
-import { ClaimButton, ListForSale, SellerControls, SellToHal } from "../components/actions";
+import { ClaimAll, ClaimButton, ListForSale, SellerControls, SellToHal } from "../components/actions";
 import {
   Badge,
   Card,
@@ -15,13 +15,15 @@ import {
   TableScroll,
 } from "../components/ui";
 import { devAccountFor } from "../lib/connectors";
-import { usePortfolio } from "../lib/queries";
+import { useLots, usePortfolio } from "../lib/queries";
 import { formatKg, formatSimPerKg } from "../lib/units";
 import { useSimCalendar } from "../lib/time";
 
 export function Dashboard() {
   const { address } = useConnection();
   const portfolio = usePortfolio(address);
+  const lots = useLots();
+  const lotStatus = new Map((lots.data ?? []).map((l) => [l.lot_id, l.status]));
   const { formatDay } = useSimCalendar();
 
   if (!address) {
@@ -62,6 +64,15 @@ export function Dashboard() {
                     Hasat onaylandı ama ürün tokenları henüz basılmadı. Talep ettiğinizde seçtiğiniz adrese
                     gönderilir.
                   </p>
+                  {(() => {
+                    // Only lots still active can be claimed; an expired one would revert the whole batch.
+                    const active = p.claimables.filter((c) => lotStatus.get(c.lot_id) === "Active");
+                    return active.length > 1 ? (
+                      <div className="mb-4">
+                        <ClaimAll lots={active} />
+                      </div>
+                    ) : null;
+                  })()}
                   <div className="grid gap-4 md:grid-cols-2">
                     {p.claimables.map((c) => (
                       <div key={c.lot_id} className="rounded-lg border border-stone-200 p-4">
