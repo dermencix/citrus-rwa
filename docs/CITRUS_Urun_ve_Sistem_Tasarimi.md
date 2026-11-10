@@ -543,6 +543,8 @@ Borsa (M7, [ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md); M7.2'de test edilecek
 
 **Test stratejisi:** Normal akış testleri, yetkisiz işlem testleri, uç durumlar (0 g hasat, hiç gün seçmeyen hak sahibi, ERC-1155 kabul etmeyen alıcı, bayat ilan), Foundry fuzz ve invariant testleri, Playwright E2E.
 
+Planlama dizileri için ayrı bir invariant paketi (`PlanningInvariants.t.sol`: tekil ve toplu planlama, takas, üretici atamaları, rapor, onay, tekil ve toplu claim karışık; kapasite, sayaç tutarlılığı, hak sahipleri, gram korunumu) ve tekil ile toplu yolların eşdeğerlik fuzz testleri (`BatchEquivalence.t.sol`) vardır. Tekil ve toplu işlemlerin gas'ı `snapshots/BatchGas.json`'da takip edilir ([gas ölçümleri](research/gaz-olcumleri.md)).
+
 ---
 
 ## 9. Veritabanı modeli

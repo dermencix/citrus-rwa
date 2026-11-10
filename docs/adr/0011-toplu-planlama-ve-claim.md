@@ -40,5 +40,5 @@ Yerelde gas bedava; asıl kazanç tek imza, ya hep ya hiç davranışı ve takas
 ## Sonuçlar
 
 - Plan ya bütünüyle uygulanır ya hiç uygulanmaz; takas mümkün.
-- Foundry'de 10 ağaç için yürütme gas'ı 603 bin yerine 257 bin; işlem başına 21 bin taban ücret de bir kez ödenir.
-- Kapsam dışı: `_mintBatch`, EIP-5792, simülasyonda claim'leri toplamak, invariant handler'ına planlama eylemleri.
+- Ölçümler (taban ücret ve calldata dahil, 1/5/10/50 öğe) [gas notunda](../research/gaz-olcumleri.md); `snapshots/BatchGas.json` ile takip edilir. Planlamada 10 öğede %66, 50'de %71; claim'de %37 ve %41 daha az gas. Tek öğede toplu çağrı %0,6–3,6 daha pahalı. `MAX_BATCH = 50` ölçümle doğrulandı.
+- Kapsam dışı: `_mintBatch`, EIP-5792, simülasyonda claim'leri toplamak. Planlama eylemleri sonradan ayrı bir invariant paketine (`PlanningInvariants.t.sol`) ve eşdeğerlik testlerine (`BatchEquivalence.t.sol`) eklendi.

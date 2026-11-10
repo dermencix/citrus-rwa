@@ -61,6 +61,7 @@ Komutlar `contracts/` içinde çalıştırılır:
 forge build
 forge test            # tüm testler
 forge test -vvv --match-contract Lifecycle
+forge test --match-contract BatchGas   # tekil/toplu gas -> snapshots/BatchGas.json (commit edilir; FORGE_SNAPSHOT_CHECK=true sapmada düşürür)
 forge fmt
 anvil                 # ayrı terminalde
 forge script script/DeployLocal.s.sol --rpc-url http://127.0.0.1:8545 --broadcast
@@ -81,6 +82,7 @@ Bağımlılıklar `contracts/lib/` altında git submodule olarak sabit sürümde
 - Her yetkili fonksiyon için "yetkisiz çağıran revert eder" testi eklenir.
 - Custom error kullan (`revert Foo()`), string revert değil.
 - Yeni bir invariant eklenirse tasarım dokümanı §8.5'e de yazılır.
+- Tekil bir fonksiyonun toplu karşılığı varsa (`chooseHarvestDay(s)`, `producerSetHarvestDay(s)`, `claim`/`claimBatch`) birinde yapılan davranış değişikliği ötekine de uygulanır; `BatchEquivalence.t.sol` ve `PlanningInvariants.t.sol` bunu yakalar. Gas'ı etkileyen değişiklikte `BatchGas` yeniden koşulup `snapshots/BatchGas.json` commit edilir.
 
 ### Bitti tanımı
 
