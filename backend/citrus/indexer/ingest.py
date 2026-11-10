@@ -1,14 +1,26 @@
-"""Stage 1: copy contract logs into chain_events, idempotently, and detect reorgs."""
+"""Stage 1: copy contract logs into chain_events, idempotently, and detect reorgs.
+
+Reorgs between rounds are found by comparing the stored tip hash with the chain. A reorg during a
+round is caught too: the target block's hash is pinned before the scan and checked again after it,
+together with the hash of every block the logs came from. If anything moved, the round's inserts are
+rolled back (savepoint) and the scan is retried, so events of an orphaned block are never stored
+next to a tip hash of the new chain."""
 
 from dataclasses import dataclass
 
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
-from web3.exceptions import BlockNotFound
+from web3.exceptions import BlockNotFound, TransactionNotFound
 
 from citrus.chain.registry import Registry, hex0x
 from citrus.db.models import ChainEvent, IndexerState
+
+MAX_SCAN_ATTEMPTS = 3
+
+
+class ChainChangedDuringIngest(RuntimeError):
+    """The chain kept changing while blocks were scanned; nothing was stored. Retry later."""
 
 
 @dataclass
@@ -76,23 +88,58 @@ def ingest(
     chain_id = registry.deployment.chain_id
     state = get_state(s, chain_id)
     result = IngestResult()
-
-    ancestor = find_reorg_ancestor(s, registry, state)
-    if ancestor is not None:
-        rollback_to(s, registry, state, ancestor)
-        result.reorg_ancestor = ancestor
-
     w3 = registry.w3
-    target = w3.eth.block_number - confirmations
-    start = (
-        state.last_ingested_block + 1
-        if state.last_ingested_block is not None
-        else registry.deployment.start_block
-    )
-    if target < start:
-        return result
 
-    result.from_block, result.to_block = start, target
+    for _ in range(MAX_SCAN_ATTEMPTS):
+        # Each attempt starts from the stored tip: a reorg during the previous attempt may also have
+        # replaced blocks ingested in earlier rounds.
+        ancestor = find_reorg_ancestor(s, registry, state)
+        if ancestor is not None:
+            rollback_to(s, registry, state, ancestor)
+            previous = result.reorg_ancestor
+            result.reorg_ancestor = ancestor if previous is None else min(previous, ancestor)
+
+        target = w3.eth.block_number - confirmations
+        start = (
+            state.last_ingested_block + 1
+            if state.last_ingested_block is not None
+            else registry.deployment.start_block
+        )
+        if target < start:
+            return result
+        result.from_block, result.to_block = start, target
+
+        tip = (state.last_ingested_block, state.last_ingested_hash)
+        target_hash = _chain_hash(registry, target)
+        savepoint = s.begin_nested()
+        try:
+            inserted, log_blocks = _scan(s, registry, chain_id, start, target, chunk_size)
+        except TransactionNotFound:  # a scanned transaction vanished: its block was replaced
+            savepoint.rollback()
+            continue
+        unchanged = (
+            target_hash is not None
+            and _chain_hash(registry, target) == target_hash
+            and (tip[0] is None or _chain_hash(registry, tip[0]) == tip[1])
+            and all(_chain_hash(registry, number) == block_hash for number, block_hash in log_blocks.items())
+        )
+        if unchanged:
+            savepoint.commit()
+            result.inserted += inserted
+            state.last_ingested_block = target
+            state.last_ingested_hash = target_hash
+            return result
+        savepoint.rollback()  # logs and chain disagree: drop this scan and read the chain again
+    raise ChainChangedDuringIngest(f"the chain kept changing during {MAX_SCAN_ATTEMPTS} scans")
+
+
+def _scan(
+    s: Session, registry: Registry, chain_id: int, start: int, target: int, chunk_size: int
+) -> tuple[int, dict[int, str]]:
+    """Inserts the logs of blocks start..target; returns the new rows and each log block's hash."""
+    w3 = registry.w3
+    inserted = 0
+    log_blocks: dict[int, str] = {}
     tx_from: dict[str, str] = {}
     for lo in range(start, target + 1, chunk_size):
         hi = min(lo + chunk_size - 1, target)
@@ -102,6 +149,7 @@ def ingest(
             decoded = registry.decode(log)
             if decoded is None:
                 continue
+            log_blocks[decoded.block_number] = decoded.block_hash
             if decoded.tx_hash not in tx_from:
                 tx_from[decoded.tx_hash] = str(w3.eth.get_transaction(decoded.tx_hash)["from"]).lower()  # type: ignore[arg-type]
             rows.append(
@@ -126,8 +174,5 @@ def ingest(
                 .on_conflict_do_nothing(constraint="uq_chain_events_log")
                 .returning(ChainEvent.id)
             )
-            result.inserted += len(s.execute(stmt).all())
-
-    state.last_ingested_block = target
-    state.last_ingested_hash = _chain_hash(registry, target)
-    return result
+            inserted += len(s.execute(stmt).all())
+    return inserted, log_blocks

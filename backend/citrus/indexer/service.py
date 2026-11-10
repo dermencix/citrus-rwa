@@ -12,7 +12,7 @@ from sqlalchemy.exc import OperationalError
 from citrus.chain.registry import Deployment, Registry, make_web3
 from citrus.config import Settings
 from citrus.db.session import session_scope
-from citrus.indexer.ingest import IngestResult, ingest
+from citrus.indexer.ingest import ChainChangedDuringIngest, IngestResult, ingest
 from citrus.indexer.projector import project, reset_projections
 
 log = logging.getLogger("citrus.indexer")
@@ -49,7 +49,12 @@ def rebuild(engine: Engine, registry: Registry) -> int:
 
 # Node or database temporarily unreachable (e.g. Anvil restarted). Anything else is a bug and
 # should crash loudly instead of being retried forever.
-TRANSIENT_ERRORS: tuple[type[BaseException], ...] = (RequestException, OperationalError, OSError)
+TRANSIENT_ERRORS: tuple[type[BaseException], ...] = (
+    RequestException,
+    OperationalError,
+    OSError,
+    ChainChangedDuringIngest,
+)
 MAX_BACKOFF_SECONDS = 30.0
 
 

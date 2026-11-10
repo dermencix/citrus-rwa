@@ -17,6 +17,7 @@ from citrus.chain.registry import Registry
 from citrus.config import Settings
 from citrus.db.models import (
     PROJECTION_TABLES,
+    ChainEvent,
     Listing,
     Lot,
     LotBalance,
@@ -289,3 +290,47 @@ def test_reorg_is_rolled_back(chain: tuple[Registry, Settings], engine: Engine) 
         assert verify(s, registry) == []
         assert int(s.get(SimBalance, MEHMET).balance) == 10_000 * SIM  # type: ignore[union-attr]
         assert int(s.get(SimBalance, BUYER).balance) == 9_255 * SIM  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("hook", ["get_logs", "get_transaction"])
+def test_reorg_during_ingest_never_stores_orphaned_events(
+    chain: tuple[Registry, Settings], engine: Engine, monkeypatch: pytest.MonkeyPatch, hook: str
+) -> None:
+    """A block's logs are read, then that block is replaced before the round ends: right after the
+    log query (its transaction then vanishes) or after the sender lookup too (the scan itself looks
+    complete; only the hash check notices). The old events must never be stored next to the new
+    chain's tip hash, which would hide the reorg forever."""
+    registry, settings = chain
+    w3 = registry.w3
+    sim = registry.contract("MockSIM")
+    cs = Web3.to_checksum_address
+    index_once(engine, registry, settings)
+
+    snapshot_id = w3.provider.make_request("evm_snapshot", [])["result"]  # type: ignore[arg-type]
+    orphan = sim.functions.transfer(cs(MEHMET), 7 * SIM).transact({"from": cs(AYSE)})
+
+    real = getattr(w3.eth, hook)
+    calls = {"n": 0}
+
+    def call_then_reorg(*args):  # type: ignore[no-untyped-def]
+        out = real(*args)
+        calls["n"] += 1
+        if calls["n"] == 1:  # the old block's data is in hand; now the chain replaces that block
+            w3.provider.make_request("evm_revert", [snapshot_id])  # type: ignore[arg-type]
+            sim.functions.transfer(cs(BUYER), 3 * SIM).transact({"from": cs(AYSE)})
+        return out
+
+    monkeypatch.setattr(w3.eth, hook, call_then_reorg)
+    index_once(engine, registry, settings)
+    assert calls["n"] >= 2  # the first scan was dropped and repeated
+
+    with session_scope(engine) as s:
+        assert verify(s, registry) == []
+        stored = set(s.scalars(select(ChainEvent.tx_hash)))
+        assert orphan.to_0x_hex() not in stored
+        for account in (AYSE, MEHMET, BUYER):
+            chain_balance = sim.functions.balanceOf(cs(account)).call()
+            assert int(s.get(SimBalance, account).balance) == chain_balance  # type: ignore[union-attr]
+
+    # A later round finds nothing to fix: the stored tip matches the chain.
+    assert not index_once(engine, registry, settings).ingest.reorged
