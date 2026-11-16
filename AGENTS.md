@@ -98,7 +98,7 @@ uv sync
 uv run citrus db-upgrade             # Alembic migration'ları
 uv run citrus seed                   # scenarios/kumluca-2026.yaml
 uv run citrus index [--follow]       # zincir event'lerini al ve projekte et
-uv run citrus verify                 # projeksiyonları zincirle karşılaştır (fark varsa exit 1)
+uv run citrus verify [--json]        # projeksiyonları indexlenen blokta zincirle karşılaştır; gruplu farklar, kayıt + son event (fark varsa exit 1)
 uv run citrus index-rebuild          # projeksiyonları ham event'lerden yeniden üret
 uv run citrus sync-abis              # forge build sonrası ABI'leri kopyala
 uv run citrus simulate --scenario ../scenarios/kumluca-100.yaml [--seed N] [--until GÜN] [--policy naive|optimizer]  # boş yerel zincirde; bitince data/plan/runs/ sonucu
@@ -123,6 +123,7 @@ uv run citrus plan track           # arayüzden kapatılan sezonların "öneri i
 uv run citrus plan value           # ağaç değeri ile ilan / satış fiyatları -> data/plan/valuation.md
 uv run citrus api                    # http://127.0.0.1:8000/docs
 uv run pytest                        # unit + api + integration (anvil 8546'da kendi zincirini kurar)
+uv run citrus stack-check             # M2 kontrolü izole yığında (~15 sn): geçici DB + Anvil, migration + drift, deploy, M1 akışı, index, verify, rebuild; sonunda her şeyi kapatır
 uv run ruff check && uv run ruff format --check && uv run pyright
 ```
 
@@ -157,7 +158,7 @@ Ayarlar `CITRUS_` önekli ortam değişkenleriyle veya `backend/.env` ile deği�
 
 ### Bitti tanımı
 
-`ruff check`, `ruff format --check`, `pyright` temiz; `pytest` yeşil (integration testleri Foundry PATH'te veya `~/.foundry/bin`'de yoksa atlanır).
+`ruff check`, `ruff format --check`, `pyright` temiz; `pytest` yeşil (integration testleri Foundry PATH'te veya `~/.foundry/bin`'de yoksa atlanır). İndexer, projeksiyon, migration veya kontrat event'lerine dokunan değişiklikte `citrus stack-check` geçer.
 
 ## Web (`web/`)
 

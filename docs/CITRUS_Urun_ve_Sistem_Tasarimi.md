@@ -361,7 +361,7 @@ Indexer, backend projesinin içinde `citrus index [--follow]` komutuyla çalış
 - Projeksiyonlar her zaman ham event'lerden sıfırdan yeniden üretilebilir (`citrus index-rebuild`).
 - **Reorg:** Her turda son alınan bloğun hash'i zincirle karşılaştırılır. Uyuşmazlıkta hash'i hâlâ eşleşen son bloğa geri dönülür, sonraki ham event'ler silinir ve projeksiyonlar yeniden üretilir. Anvil'de reorg doğal olarak oluşmaz; testlerde `evm_snapshot` / `evm_revert` ile taklit edilir.
 - Onay derinliği `CITRUS_CONFIRMATIONS` ile ayarlanır (Anvil'de 0).
-- `citrus verify`, projeksiyonları `eth_call` ile zincirdeki gerçek durumla karşılaştırır ve her farkı raporlar.
+- `citrus verify`, projeksiyonları `eth_call` ile zincirdeki gerçek durumla karşılaştırır ve her farkı raporlar. Rapor kontrol edilen bloğu (numara, hash) ve deployment kimliğini verir; farkları gruplar (sahiplik, bakiye, kapasite, yetki, sezon, parti, rapor, ilan, Hal, feed) ve her grupta kontrol ve fark sayısını gösterir. Her fark yalnızca ayrışan alanları, ilgili projeksiyon satırını (tablo, anahtar, API yolu) ve o nesneye dokunan son event'i (blok, log, tx) taşır. `--json` aynı raporu makine okunur verir (2⁵³ üstü sayılar string). Zincir indexlenen bloktan ayrılmışsa ya da event'ler projekte edilmemişse durum `not_comparable`dır. `verify` yalnızca teşhis eder, hiçbir şeyi düzeltmez.
 - **Veri sessizce atlanmaz:** ABI'nin çözemediği bir log'da ham alım durur (`UnknownEvent`, o turun hiçbir satırı yazılmaz). Ne handler'ı ne de gerekçeli `IGNORED_EVENTS` kaydı olan bir event'te projeksiyon durur (`UnhandledEvent`).
 - **Yanıtın zincir durumu (`api/chain_state.py`):** Veritabanı okuyan her API yanıtı, uç noktanın okuduğu snapshot'tan şu başlıkları taşır: `X-Citrus-As-Of-Block` ve `X-Citrus-As-Of-Block-Hash` (okuma modelleri bu bloğa kadar günceldir), `X-Citrus-Sync-Status` (`synced` / `projecting` / `empty`) ve `X-Citrus-Deployment` (`<chain id>:<başlangıç bloğunun hash'i>`; `indexer_state.start_block_hash`). İstek başına RPC yapılmaz; node'un ucu ve gecikme `/indexer/status`'tadır. Arayüz işlem makbuzundaki bloğu `as_of_block` ile karşılaştırıp "işlem gerçekleşmedi" ile "gerçekleşti, indexer henüz yetişmedi"yi ayırır; deployment değişirse (dev-reset, yeni Anvil) eski verileri yenilemeyi önerir.
 - **Liste filtreleri:** Ağaçlar sahip, ürün ve bahçeye; sezonlar duruma, ürüne ve pazarlama yılına; raporlar üreticiye, sezona, onay durumuna ve ağaca; ilanlar varlık türüne, token'a, satıcıya ve duruma göre süzülür. Filtreler SQL'de uygulanır, sayfalar kimliğe göre kararlı sıralıdır. İlanda `active` yalnızca zincirdeki kaydın açık olduğunu söyler; `status` ayrımı açık yapar: `buyable` (şu an alınabilir), `stale` (canlı, ama satıcıda varlık ya da pazar onayı yok veya parti süresi dolmuş), `dead` (süresi geçmiş, epoch'la iptal edilmiş ya da ağaç el değiştirmiş; bir daha alınamaz, ADR-0010), `closed` (dolmuş ya da iptal). Pazar sayfası "yalnızca şu an alınabilir" süzgecini bu alanla uygular.
@@ -787,7 +787,17 @@ Yalnızca Solidity + Foundry. `SimClock`, `MockSIM`, `CitrusTreeNFT`, `CitrusSea
 
 **M2 — Backend ve veri modeli**  
 FastAPI, PostgreSQL, Alembic, indexer worker, SIWE, metadata servisi.  
-*Bitti sayılır:* M1 akışı Anvil'de script ile oynatıldığında veritabanı projeksiyonları zincirle birebir tutarlıdır; indexer yeniden çalıştırıldığında sonuç değişmez; SIWE girişi ve rol kontrolleri testlidir.
+*Bitti sayılır:* M1 akışı Anvil'de script ile oynatıldığında veritabanı projeksiyonları zincirle birebir tutarlıdır; indexer yeniden çalıştırıldığında sonuç değişmez; SIWE girişi ve rol kontrolleri testlidir.  
+*Kontrol:* `citrus stack-check` bu tanımı tek komutta, izole bir yığında sınar. Komut geliştirme Postgres sunucusunda geçici bir veritabanı, boş bir portta da taze bir Anvil açar. Ardından sırayla şunları çalıştırır:
+
+- migration'lar ve model/migration sapma kontrolü (`alembic check`);
+- deploy ve M1 akışı;
+- başlangıç kontrolü;
+- index ve ikinci index (yeni bir şey gelmemeli, projeksiyonlar değişmemeli);
+- `verify`, para arzı ve stok raporları;
+- event'lerden rebuild (projeksiyonlar birebir aynı kalmalı) ve yeniden `verify`.
+
+İlk hatada durur ve hatayı teşhisiyle gösterir. Geliştirme yığınına (8545, `citrus`) dokunmaz. Başarısızlıkta da açtığı her şeyi kapatır ve veritabanını siler.
 
 **M3 — Kullanıcı arayüzü**  
 React + Vite, cüzdan bağlantısı, ağaç ekranları, hasat planlama, claim, pazaryeri, admin paneli.  

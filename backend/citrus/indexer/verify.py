@@ -8,16 +8,25 @@ Two directions are checked:
 
 All chain reads are pinned to one block: the indexer's last ingested block. The comparison is only
 meaningful if that block is still canonical and every stored event up to it has been projected;
-otherwise that is reported instead of mixing different moments of a moving chain.
+otherwise the report says so (`not_comparable`) instead of mixing different moments of a moving chain.
+
+The result is a diagnosis, not a repair: each difference names its group (ownership, balance,
+capacity, authority, ...), only the fields that differ, the projection row it concerns (table, key and
+API path) and the last stored event touching that object, so the next step is one lookup, not a
+search through tables. Nothing is written.
 """
 
-from collections.abc import Iterable
-from typing import Any
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Any, Literal
 
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import ColumnElement, and_, func, or_, select, tuple_, type_coerce
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 from web3 import Web3
 
+from citrus.api.history import lot_filter, tree_filter
 from citrus.chain.registry import CONTRACT_NAMES, Registry
 from citrus.db.models import (
     ChainEvent,
@@ -51,22 +60,194 @@ from citrus.indexer.ingest import _chain_hash
 REPORT_STATUSES = ["None", "Pending", "Approved", "Rejected"]
 TOKEN_CONTRACTS = {"tree": "CitrusTreeNFT", "harvest": "CitrusHarvestToken"}
 
+# Report order. A check belongs to exactly one group; a row whose fields span groups (a tree's owner
+# and its approval) is checked once per group.
+GROUPS = (
+    "clock",  # SimClock day
+    "authority",  # roles, operator and token approvals, seller epochs, oracle wiring
+    "ownership",  # tree owners, season beneficiaries, crop freezes
+    "balance",  # SIM, lot balances and supply, approved/claimed/claimable grams
+    "capacity",  # planned trees per day and per season, harvest days, Hal daily fills
+    "season",  # season state and configuration, counts
+    "lot",  # lot specs, counts
+    "report",  # harvest reports
+    "listing",  # marketplace listings
+    "hal",  # Hal product configuration
+    "feed",  # price feed latest values
+)
+Group = Literal[
+    "clock",
+    "authority",
+    "ownership",
+    "balance",
+    "capacity",
+    "season",
+    "lot",
+    "report",
+    "listing",
+    "hal",
+    "feed",
+]
+Status = Literal["match", "differences", "not_comparable"]
+EventFilter = Callable[[], ColumnElement[bool]]
+
+ARGS = type_coerce(ChainEvent.args, JSONB)
+
+
+@dataclass(frozen=True)
+class Record:
+    """The projection row a difference concerns (absent rows are named by the key they would have)."""
+
+    table: str
+    key: dict[str, Any]
+    api: str | None = None
+
+
+@dataclass(frozen=True)
+class LastEvent:
+    """The newest stored event touching the object, up to the verified block."""
+
+    block_number: int
+    log_index: int
+    tx_hash: str
+    contract: str
+    event: str
+
+
+@dataclass(frozen=True)
+class Difference:
+    group: Group
+    subject: str
+    fields: dict[str, tuple[Any, Any]]  # only the differing fields: name -> (db, chain)
+    record: Record | None
+    last_event: LastEvent | None
+
+    def line(self) -> str:
+        parts = "; ".join(
+            f"{name} db={_shown(db)} chain={_shown(chain)}" for name, (db, chain) in self.fields.items()
+        )
+        return f"[{self.group}] {self.subject}: {parts}"
+
+
+@dataclass
+class GroupCount:
+    checked: int = 0
+    differences: int = 0
+
+
+@dataclass
+class VerifyReport:
+    chain_id: int
+    status: Status
+    reason: str | None = None
+    deployment_id: str | None = None
+    block: int | None = None
+    block_hash: str | None = None
+    contracts: dict[str, str] = field(default_factory=dict)
+    groups: dict[str, GroupCount] = field(default_factory=lambda: {g: GroupCount() for g in GROUPS})
+    differences: list[Difference] = field(default_factory=list)
+
+    @property
+    def checked(self) -> int:
+        return sum(g.checked for g in self.groups.values())
+
+    def lines(self) -> list[str]:
+        """One line per problem; empty means the database matches the chain."""
+        if self.status == "not_comparable":
+            return [self.reason or "not comparable"]
+        return [d.line() for d in self.differences]
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "reason": self.reason,
+            "chain_id": self.chain_id,
+            "deployment_id": self.deployment_id,
+            "block": self.block,
+            "block_hash": self.block_hash,
+            "contracts": self.contracts,
+            "checked": self.checked,
+            "differences_count": len(self.differences),
+            "groups": {
+                name: {"checked": g.checked, "differences": g.differences} for name, g in self.groups.items()
+            },
+            "differences": [
+                {
+                    "group": d.group,
+                    "subject": d.subject,
+                    "fields": {
+                        name: {"db": _plain(db), "chain": _plain(chain)}
+                        for name, (db, chain) in d.fields.items()
+                    },
+                    "record": None
+                    if d.record is None
+                    else {"table": d.record.table, "key": _plain(d.record.key), "api": d.record.api},
+                    "last_event": None if d.last_event is None else vars(d.last_event),
+                }
+                for d in self.differences
+            ],
+        }
+
+
+def _shown(value: Any) -> str:
+    """Text form: whole Decimals (wei columns) as plain integers, everything else as repr."""
+    if isinstance(value, Decimal) and value == value.to_integral_value():
+        value = int(value)
+    return repr(value)
+
+
+def _plain(value: Any) -> Any:
+    """JSON-safe: integers beyond 2^53 (wei, large ids) as decimal strings, like the API."""
+    if isinstance(value, bool) or value is None or isinstance(value, str | float):
+        return value
+    if isinstance(value, int):
+        return value if abs(value) <= 2**53 else str(value)
+    if isinstance(value, Decimal):
+        return _plain(int(value)) if value == value.to_integral_value() else str(value)
+    if isinstance(value, bytes):
+        return "0x" + value.hex()
+    if isinstance(value, dict):
+        return {str(k): _plain(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_plain(v) for v in value]
+    return str(value)
+
+
+def _event(contract: str | Iterable[str], *names: str) -> ColumnElement[bool]:
+    contracts = [contract] if isinstance(contract, str) else list(contract)
+    cond = ChainEvent.contract.in_(contracts)
+    return and_(cond, ChainEvent.event_name.in_(names)) if names else cond
+
+
+def _has(**args: object) -> ColumnElement[bool]:
+    """JSONB containment on the stored args (integers are stored as decimal strings)."""
+    return ARGS.contains({k: str(v) if isinstance(v, int) else v for k, v in args.items()})
+
 
 def verify(s: Session, registry: Registry) -> list[str]:
     """Returns a human-readable line per mismatch; empty means the database matches the chain."""
-    diffs: list[str] = []
+    return verify_report(s, registry).lines()
 
-    def check(label: str, db_value: Any, chain_value: Any) -> None:
-        if db_value != chain_value:
-            diffs.append(f"{label}: db={db_value!r} chain={chain_value!r}")
 
+def verify_report(s: Session, registry: Registry) -> VerifyReport:
     chain_id = registry.deployment.chain_id
+    report = VerifyReport(
+        chain_id=chain_id,
+        status="match",
+        contracts={name: address.lower() for name, address in registry.deployment.addresses.items()},
+    )
     state = s.get(IndexerState, chain_id)
     if state is None or state.last_ingested_block is None:
-        return ["indexer has not ingested any block yet"]
+        report.status, report.reason = "not_comparable", "indexer has not ingested any block yet"
+        return report
     pinned = state.last_ingested_block
+    report.block, report.block_hash = pinned, state.last_ingested_hash
+    if state.start_block_hash:
+        report.deployment_id = f"{chain_id}:{state.start_block_hash}"
     if _chain_hash(registry, pinned) != state.last_ingested_hash:
-        return [f"indexed block {pinned} is no longer on the chain (reorg not processed yet)"]
+        report.status = "not_comparable"
+        report.reason = f"indexed block {pinned} is no longer on the chain (reorg not processed yet)"
+        return report
     behind = s.scalar(
         select(func.count())
         .select_from(ChainEvent)
@@ -78,7 +259,35 @@ def verify(s: Session, registry: Registry) -> list[str]:
         )
     )
     if behind:
-        return [f"{behind} stored event(s) up to block {pinned} are not projected yet"]
+        report.status = "not_comparable"
+        report.reason = f"{behind} stored event(s) up to block {pinned} are not projected yet"
+        return report
+
+    def last_event(where: EventFilter) -> LastEvent | None:
+        row = s.execute(
+            select(ChainEvent)
+            .where(ChainEvent.chain_id == chain_id, ChainEvent.block_number <= pinned, where())
+            .order_by(ChainEvent.block_number.desc(), ChainEvent.log_index.desc())
+            .limit(1)
+        ).scalar_one_or_none()
+        if row is None:
+            return None
+        return LastEvent(row.block_number, row.log_index, row.tx_hash, row.contract, row.event_name)
+
+    def check(
+        group: Group,
+        subject: str,
+        fields: dict[str, tuple[Any, Any]],
+        record: Record | None = None,
+        events: EventFilter | None = None,
+    ) -> None:
+        count = report.groups[group]
+        count.checked += 1
+        differing = {name: pair for name, pair in fields.items() if pair[0] != pair[1]}
+        if differing:
+            count.differences += 1
+            found = last_event(events) if events is not None else None
+            report.differences.append(Difference(group, subject, differing, record, found))
 
     def at(fn: Any) -> Any:
         return fn.call(block_identifier=pinned)
@@ -104,7 +313,13 @@ def verify(s: Session, registry: Registry) -> list[str]:
     cs = Web3.to_checksum_address
 
     clock_state = s.get(SimClockState, 1)
-    check("clock.today", clock_state.today if clock_state else 0, at(clock.functions.today()))
+    check(
+        "clock",
+        "clock",
+        {"today": (clock_state.today if clock_state else 0, at(clock.functions.today()))},
+        Record("sim_clock", {"id": 1}, "/clock"),
+        lambda: _event("SimClock", "DayAdvanced"),
+    )
 
     # ---------------------------------------------------------------- roles
     roles = {(r.contract, r.role, r.account) for r in s.scalars(select(RoleAssignment))}
@@ -114,7 +329,15 @@ def verify(s: Session, registry: Registry) -> list[str]:
             candidates.add((contract, a["role"], a["account"]))
     for contract, role, account in sorted(candidates):
         has = at(registry.contract(contract).functions.hasRole(role, cs(account)))
-        check(f"role {contract} {role} {account}", (contract, role, account) in roles, has)
+        check(
+            "authority",
+            f"role {contract} {role} {account}",
+            {"granted": ((contract, role, account) in roles, has)},
+            Record("role_assignments", {"contract": contract, "role": role, "account": account}),
+            lambda c=contract, r=role, a=account: and_(
+                _event(c, "RoleGranted", "RoleRevoked"), _has(role=r, account=a)
+            ),
+        )
 
     # ---------------------------------------------------------------- SIM
     sim_rows = {r.account: int(r.balance) for r in s.scalars(select(SimBalance))}
@@ -123,8 +346,20 @@ def verify(s: Session, registry: Registry) -> list[str]:
         accounts.update({a["from"], a["to"]})
     accounts.discard(ZERO_ADDRESS)
     for account in sorted(accounts):
-        check(f"SIM balance {account}", sim_rows.get(account, 0), at(sim.functions.balanceOf(cs(account))))
-    check("SIM totalSupply", sum(sim_rows.values()), at(sim.functions.totalSupply()))
+        check(
+            "balance",
+            f"SIM balance {account}",
+            {"balance": (sim_rows.get(account, 0), at(sim.functions.balanceOf(cs(account))))},
+            Record("sim_balances", {"account": account}, f"/accounts/{account}/portfolio"),
+            lambda a=account: and_(_event("MockSIM", "Transfer"), or_(_has(**{"from": a}), _has(to=a))),
+        )
+    check(
+        "balance",
+        "SIM totalSupply",
+        {"total_supply": (sum(sim_rows.values()), at(sim.functions.totalSupply()))},
+        Record("sim_balances", {}, "/sim/supply"),
+        lambda: _event("MockSIM", "Transfer"),
+    )
 
     # ---------------------------------------------------------------- trees
     tree_rows = {r.tree_id: r for r in s.scalars(select(TreeOwnership))}
@@ -134,23 +369,35 @@ def verify(s: Session, registry: Registry) -> list[str]:
     tree_ids.discard(0)
     for tree_id in sorted(tree_ids):
         row = tree_rows.get(tree_id)
+        record = Record("tree_ownership", {"tree_id": tree_id}, f"/trees/{tree_id}")
+        tree_events: EventFilter = lambda t=tree_id: tree_filter(s, t)  # noqa: E731
         try:
             owner = at(trees.functions.ownerOf(tree_id)).lower()
         except Exception:  # burned or never minted: no row expected
-            check(f"tree {tree_id} exists", row is not None, False)
+            check("ownership", f"tree {tree_id}", {"exists": (row is not None, False)}, record, tree_events)
             continue
         if row is None:
-            diffs.append(f"tree {tree_id}: missing ownership row (chain owner {owner})")
+            check("ownership", f"tree {tree_id}", {"owner": (None, owner)}, record, tree_events)
             continue
-        approved = at(trees.functions.getApproved(tree_id)).lower()
         check(
+            "ownership",
             f"tree {tree_id}",
-            (row.owner, row.crop_id, row.transfer_count, row.approved or ZERO_ADDRESS),
-            (
-                owner,
-                at(trees.functions.cropOf(tree_id)),
-                at(trees.functions.transferCount(tree_id)),
-                approved,
+            {
+                "owner": (row.owner, owner),
+                "crop_id": (row.crop_id, at(trees.functions.cropOf(tree_id))),
+                "transfer_count": (row.transfer_count, at(trees.functions.transferCount(tree_id))),
+            },
+            record,
+            tree_events,
+        )
+        check(
+            "authority",
+            f"tree {tree_id} approval",
+            {"approved": (row.approved or ZERO_ADDRESS, at(trees.functions.getApproved(tree_id)).lower())},
+            record,
+            lambda t=tree_id: or_(
+                and_(_event("CitrusTreeNFT", "Approval"), _has(tokenId=t)),
+                and_(_event("CitrusTreeNFT", "Transfer"), _has(tokenId=t)),
             ),
         )
     freezes = {r.crop_id: r for r in s.scalars(select(CropFreeze))}
@@ -158,9 +405,17 @@ def verify(s: Session, registry: Registry) -> list[str]:
     for crop_id in sorted(crops):
         row = freezes.get(crop_id)
         check(
+            "ownership",
             f"crop {crop_id} freeze",
-            (row.frozen, row.snapshot_count) if row else (False, 0),
-            (at(trees.functions.cropFrozen(crop_id)), at(trees.functions.snapshotCount(crop_id))),
+            {
+                "frozen": (row.frozen if row else False, at(trees.functions.cropFrozen(crop_id))),
+                "snapshot_count": (
+                    row.snapshot_count if row else 0,
+                    at(trees.functions.snapshotCount(crop_id)),
+                ),
+            },
+            Record("crop_freezes", {"crop_id": crop_id}),
+            lambda c=crop_id: and_(_event("CitrusTreeNFT", "CropFrozenSet"), _has(cropId=c)),
         )
 
     # ---------------------------------------------------------------- operator approvals
@@ -172,40 +427,55 @@ def verify(s: Session, registry: Registry) -> list[str]:
     for token, owner, operator in sorted(pairs):
         token_contract = registry.contract(TOKEN_CONTRACTS[token])
         chain = at(token_contract.functions.isApprovedForAll(cs(owner), cs(operator)))
-        db_value = approvals.get((token, owner, operator), False)
-        check(f"{token} approval {owner} -> {operator}", db_value, chain)
+        check(
+            "authority",
+            f"{token} approval {owner} -> {operator}",
+            {"approved": (approvals.get((token, owner, operator), False), chain)},
+            Record("operator_approvals", {"token": token, "owner": owner, "operator": operator}),
+            lambda c=TOKEN_CONTRACTS[token], o=owner, op=operator: and_(
+                _event(c, "ApprovalForAll"),
+                _has(operator=op),
+                or_(_has(owner=o), _has(account=o)),
+            ),
+        )
 
     # ---------------------------------------------------------------- lots and balances
     lot_rows = {r.lot_id: r for r in s.scalars(select(Lot))}
     lot_count = at(harvest.functions.lotCount())
-    check("lot count", len(lot_rows), lot_count)
+    check(
+        "lot",
+        "lot count",
+        {"count": (len(lot_rows), lot_count)},
+        Record("lots", {}),
+        lambda: _event("CitrusHarvestToken", "LotCreated"),
+    )
     lot_supply = harvest.get_function_by_signature("totalSupply(uint256)")
     for lot_id in range(1, lot_count + 1):
         lot = lot_rows.get(lot_id)
+        record = Record("lots", {"lot_id": lot_id}, f"/lots/{lot_id}")
+        lot_events: EventFilter = lambda lid=lot_id: lot_filter(s, lid)  # noqa: E731
         if lot is None:
-            diffs.append(f"lot {lot_id}: missing row")
+            check("lot", f"lot {lot_id}", {"row": (None, "exists")}, record, lot_events)
             continue
+        spec = tuple(at(harvest.functions.lotSpec(lot_id)))
+        names = ("crop_id", "grade", "location_id", "harvest_week", "storage_class", "expiry_day")
         check(
+            "lot",
             f"lot {lot_id}",
-            (
-                (
-                    lot.crop_id,
-                    lot.grade,
-                    lot.location_id,
-                    lot.harvest_week,
-                    lot.storage_class,
-                    lot.expiry_day,
-                ),
-                lot.total_supply,
-                lot.approved_grams,
-                lot.claimed_grams,
-            ),
-            (
-                tuple(at(harvest.functions.lotSpec(lot_id))),
-                at(lot_supply(lot_id)),
-                at(seasons.functions.lotApprovedGrams(lot_id)),
-                at(seasons.functions.lotClaimedGrams(lot_id)),
-            ),
+            {name: (getattr(lot, name), chain) for name, chain in zip(names, spec, strict=True)},
+            record,
+            lot_events,
+        )
+        check(
+            "balance",
+            f"lot {lot_id} amounts",
+            {
+                "total_supply": (lot.total_supply, at(lot_supply(lot_id))),
+                "approved_grams": (lot.approved_grams, at(seasons.functions.lotApprovedGrams(lot_id))),
+                "claimed_grams": (lot.claimed_grams, at(seasons.functions.lotClaimedGrams(lot_id))),
+            },
+            record,
+            lot_events,
         )
     balances = {(r.lot_id, r.account): r.balance for r in s.scalars(select(LotBalance))}
     holders = set(balances)
@@ -217,141 +487,266 @@ def verify(s: Session, registry: Registry) -> list[str]:
                     holders.add((int(lot_id), account))
     for lot_id, account in sorted(holders):
         chain = at(harvest.functions.balanceOf(cs(account), lot_id))
-        check(f"lot {lot_id} balance {account}", balances.get((lot_id, account), 0), chain)
+        check(
+            "balance",
+            f"lot {lot_id} balance {account}",
+            {"balance": (balances.get((lot_id, account), 0), chain)},
+            Record("lot_balances", {"lot_id": lot_id, "account": account}, f"/accounts/{account}/portfolio"),
+            lambda lid=lot_id, a=account: and_(
+                or_(
+                    and_(_event("CitrusHarvestToken", "TransferSingle"), _has(id=lid)),
+                    and_(_event("CitrusHarvestToken", "TransferBatch"), ARGS.contains({"ids": [str(lid)]})),
+                ),
+                or_(_has(**{"from": a}), _has(to=a)),
+            ),
+        )
 
     claimables = list(s.scalars(select(Claimable)))
     open_by_lot: dict[int, int] = {}
     for row in claimables:
         chain = at(seasons.functions.claimable(row.lot_id, cs(row.account)))
-        check(f"lot {row.lot_id} claimable {row.account}", row.claimable, chain)
+        check(
+            "balance",
+            f"lot {row.lot_id} claimable {row.account}",
+            {"claimable": (row.claimable, chain)},
+            Record("claimables", {"lot_id": row.lot_id, "account": row.account}, f"/lots/{row.lot_id}"),
+            lambda lid=row.lot_id: and_(
+                _event("CitrusSeasonManager", "ReportApproved", "Claimed"), _has(lotId=lid)
+            ),
+        )
         open_by_lot[row.lot_id] = open_by_lot.get(row.lot_id, 0) + row.claimable
     for lot_id in range(1, lot_count + 1):
         # A missing claimable row shows up here: approved = still claimable + claimed.
         approved_chain = at(seasons.functions.lotApprovedGrams(lot_id))
         open_chain = approved_chain - at(seasons.functions.lotClaimedGrams(lot_id))
-        check(f"lot {lot_id} open claimable total", open_by_lot.get(lot_id, 0), open_chain)
+        check(
+            "balance",
+            f"lot {lot_id} open claimable total",
+            {"open_claimable": (open_by_lot.get(lot_id, 0), open_chain)},
+            Record("claimables", {"lot_id": lot_id}, f"/lots/{lot_id}"),
+            lambda lid=lot_id: and_(
+                _event("CitrusSeasonManager", "ReportApproved", "Claimed"), _has(lotId=lid)
+            ),
+        )
 
     # ---------------------------------------------------------------- seasons
     season_rows = {r.season_id: r for r in s.scalars(select(Season))}
     season_count = at(seasons.functions.seasonCount())
-    check("season count", len(season_rows), season_count)
+    check(
+        "season",
+        "season count",
+        {"count": (len(season_rows), season_count)},
+        Record("seasons", {}),
+        lambda: _event("CitrusSeasonManager", "SeasonOpened"),
+    )
     tree_seasons: dict[int, list[TreeSeason]] = {}
     for ts in s.scalars(select(TreeSeason)):
         tree_seasons.setdefault(ts.season_id, []).append(ts)
     capacity_rows = {(r.season_id, r.day): r.planned for r in s.scalars(select(SeasonDayCapacity))}
+    planning = ("HarvestDayChosen", "HarvestDaySetByProducer")
     for season_id in range(1, season_count + 1):
         season = season_rows.get(season_id)
+        record = Record("seasons", {"season_id": season_id}, f"/seasons/{season_id}")
+        season_events: EventFilter = lambda sid=season_id: and_(  # noqa: E731
+            _event("CitrusSeasonManager"), _has(seasonId=sid)
+        )
         if season is None:
-            diffs.append(f"season {season_id}: missing row")
+            check("season", f"season {season_id}", {"row": (None, "exists")}, record, season_events)
             continue
         (cfg, state_index, tree_count, snapshotted, planned, approved) = at(
             seasons.functions.getSeason(season_id)
         )
-        check(f"season {season_id} state", season.state, SEASON_STATES[state_index])
         agreement = s.get(ProducerAgreement, season_id)
-        check(
-            f"season {season_id} config",
-            (
-                season.crop_id,
-                season.marketing_year,
-                season.location_id,
-                season.producer,
-                season.window_start_day,
-                season.window_end_day,
-                season.plan_deadline_day,
-                season.daily_capacity,
-                season.shelf_life_days,
-                season.storage_class,
-                agreement.beneficiary_share_bps if agreement else None,
-            ),
-            (*cfg[:3], cfg[3].lower(), *cfg[4:10], cfg[10][1]),
+        chain_cfg = (*cfg[:3], cfg[3].lower(), *cfg[4:10])
+        cfg_names = (
+            "crop_id",
+            "marketing_year",
+            "location_id",
+            "producer",
+            "window_start_day",
+            "window_end_day",
+            "plan_deadline_day",
+            "daily_capacity",
+            "shelf_life_days",
+            "storage_class",
         )
         check(
+            "season",
+            f"season {season_id}",
+            {
+                "state": (season.state, SEASON_STATES[state_index]),
+                **{
+                    name: (getattr(season, name), chain)
+                    for name, chain in zip(cfg_names, chain_cfg, strict=True)
+                },
+                "beneficiary_share_bps": (agreement.beneficiary_share_bps if agreement else None, cfg[10][1]),
+            },
+            record,
+            season_events,
+        )
+        check(
+            "capacity",
             f"season {season_id} counters",
-            (season.tree_count, season.snapshotted, season.planned, season.approved),
-            (tree_count, snapshotted, planned, approved),
+            {
+                "tree_count": (season.tree_count, tree_count),
+                "snapshotted": (season.snapshotted, snapshotted),
+                "planned": (season.planned, planned),
+                "approved": (season.approved, approved),
+            },
+            record,
+            season_events,
         )
         rows = tree_seasons.get(season_id, [])
-        check(f"season {season_id} recorded trees", len(rows), snapshotted)
+        check(
+            "ownership",
+            f"season {season_id} recorded trees",
+            {"count": (len(rows), snapshotted)},
+            Record("tree_seasons", {"season_id": season_id}, f"/seasons/{season_id}/trees"),
+            lambda sid=season_id: and_(
+                _event("CitrusSeasonManager", "BeneficiaryRecorded"), _has(seasonId=sid)
+            ),
+        )
         for ts in rows:
             beneficiary, harvest_day, is_planned, latest_report = at(
                 seasons.functions.getTreeSeason(season_id, ts.tree_id)
             )
+            ts_record = Record(
+                "tree_seasons", {"season_id": season_id, "tree_id": ts.tree_id}, f"/trees/{ts.tree_id}"
+            )
             check(
-                f"season {season_id} tree {ts.tree_id}",
-                (ts.beneficiary, ts.harvest_day if ts.planned else 0, ts.planned, ts.latest_report_id or 0),
-                (beneficiary.lower(), harvest_day, is_planned, latest_report),
+                "ownership",
+                f"season {season_id} tree {ts.tree_id} beneficiary",
+                {"beneficiary": (ts.beneficiary, beneficiary.lower())},
+                ts_record,
+                lambda sid=season_id, t=ts.tree_id: and_(
+                    _event("CitrusSeasonManager", "BeneficiaryRecorded"), _has(seasonId=sid, treeId=t)
+                ),
+            )
+            check(
+                "capacity",
+                f"season {season_id} tree {ts.tree_id} harvest day",
+                {
+                    "harvest_day": (ts.harvest_day if ts.planned else 0, harvest_day),
+                    "planned": (ts.planned, is_planned),
+                },
+                ts_record,
+                lambda sid=season_id, t=ts.tree_id: and_(
+                    _event("CitrusSeasonManager", *planning), _has(seasonId=sid, treeId=t)
+                ),
+            )
+            check(
+                "report",
+                f"season {season_id} tree {ts.tree_id} latest report",
+                {"latest_report_id": (ts.latest_report_id or 0, latest_report)},
+                ts_record,
+                lambda sid=season_id, t=ts.tree_id: and_(
+                    _event("CitrusSeasonManager", "ReportSubmitted"), _has(seasonId=sid, treeId=t)
+                ),
             )
         for day in range(cfg[4], cfg[5] + 1):
             chain = at(seasons.functions.plannedOnDay(season_id, day))
-            check(f"season {season_id} day {day} planned", capacity_rows.get((season_id, day), 0), chain)
+            check(
+                "capacity",
+                f"season {season_id} day {day} planned",
+                {"planned": (capacity_rows.get((season_id, day), 0), chain)},
+                Record(
+                    "season_day_capacity",
+                    {"season_id": season_id, "day": day},
+                    f"/seasons/{season_id}/capacity",
+                ),
+                lambda sid=season_id, d=day: and_(
+                    _event("CitrusSeasonManager", *planning),
+                    _has(seasonId=sid),
+                    or_(_has(day=d), _has(previousDay=d)),
+                ),
+            )
 
     # ---------------------------------------------------------------- reports
     report_rows = {r.report_id: r for r in s.scalars(select(HarvestReport))}
     report_count = at(seasons.functions.reportCount())
-    check("report count", len(report_rows), report_count)
+    check(
+        "report",
+        "report count",
+        {"count": (len(report_rows), report_count)},
+        Record("harvest_reports", {}),
+        lambda: _event("CitrusSeasonManager", "ReportSubmitted"),
+    )
     for report_id in range(1, report_count + 1):
-        report = report_rows.get(report_id)
-        if report is None:
-            diffs.append(f"report {report_id}: missing row")
+        row = report_rows.get(report_id)
+        record = Record("harvest_reports", {"report_id": report_id}, f"/reports/{report_id}")
+        report_events: EventFilter = lambda r=report_id: and_(  # noqa: E731
+            _event("CitrusSeasonManager"), _has(reportId=r)
+        )
+        if row is None:
+            check("report", f"report {report_id}", {"row": (None, "exists")}, record, report_events)
             continue
         r = at(seasons.functions.getReport(report_id))
         check(
+            "report",
             f"report {report_id}",
-            (
-                report.season_id,
-                report.tree_id,
-                report.grams,
-                report.grade,
-                report.submitter,
-                (report.auditor or ZERO_ADDRESS),
-                REPORT_STATUSES.index(report.status),
-                report.lot_id or 0,
-            ),
-            (r[0], r[1], r[2], r[3], r[5].lower(), r[6].lower(), r[7], r[8]),
+            {
+                "season_id": (row.season_id, r[0]),
+                "tree_id": (row.tree_id, r[1]),
+                "grams": (row.grams, r[2]),
+                "grade": (row.grade, r[3]),
+                "submitter": (row.submitter, r[5].lower()),
+                "auditor": (row.auditor or ZERO_ADDRESS, r[6].lower()),
+                "status": (row.status, REPORT_STATUSES[r[7]]),
+                "lot_id": (row.lot_id or 0, r[8]),
+            },
+            record,
+            report_events,
         )
 
     # ---------------------------------------------------------------- market
     listing_rows = {r.listing_id: r for r in s.scalars(select(Listing))}
     listing_count = at(market.functions.listingCount())
-    check("listing count", len(listing_rows), listing_count)
+    check(
+        "listing",
+        "listing count",
+        {"count": (len(listing_rows), listing_count)},
+        Record("listings", {}),
+        lambda: _event("CitrusMarketplace", "Listed"),
+    )
     for listing_id in range(1, listing_count + 1):
         listing = listing_rows.get(listing_id)
+        record = Record("listings", {"listing_id": listing_id}, f"/listings/{listing_id}")
+        listing_events: EventFilter = lambda lid=listing_id: and_(  # noqa: E731
+            _event("CitrusMarketplace"), _has(listingId=lid)
+        )
         if listing is None:
-            diffs.append(f"listing {listing_id}: missing row")
+            check("listing", f"listing {listing_id}", {"row": (None, "exists")}, record, listing_events)
             continue
         (seller, asset_type, token_id, remaining, price, active, valid_until, epoch, transfers) = at(
             market.functions.getListing(listing_id)
         )
         check(
+            "listing",
             f"listing {listing_id}",
-            (
-                listing.seller,
-                listing.asset_type,
-                listing.token_id,
-                listing.remaining,
-                int(listing.price_per_unit),
-                listing.active,
-                listing.valid_until_day,
-                listing.epoch,
-                listing.tree_transfers,
-            ),
-            (
-                seller.lower(),
-                ASSET_TYPES[asset_type],
-                token_id,
-                remaining,
-                price,
-                active,
-                valid_until,
-                epoch,
-                transfers,
-            ),
+            {
+                "seller": (listing.seller, seller.lower()),
+                "asset_type": (listing.asset_type, ASSET_TYPES[asset_type]),
+                "token_id": (listing.token_id, token_id),
+                "remaining": (listing.remaining, remaining),
+                "price_per_unit": (int(listing.price_per_unit), price),
+                "active": (listing.active, active),
+                "valid_until_day": (listing.valid_until_day, valid_until),
+                "epoch": (listing.epoch, epoch),
+                "tree_transfers": (listing.tree_transfers, transfers),
+            },
+            record,
+            listing_events,
         )
     epochs = {r.seller: r.epoch for r in s.scalars(select(SellerEpoch))}
     sellers = set(epochs) | {a["seller"] for a in events("CitrusMarketplace", "SellerEpochIncremented")}
     for seller in sorted(sellers):
-        check(f"seller epoch {seller}", epochs.get(seller, 0), at(market.functions.sellerEpoch(cs(seller))))
+        check(
+            "authority",
+            f"seller epoch {seller}",
+            {"epoch": (epochs.get(seller, 0), at(market.functions.sellerEpoch(cs(seller))))},
+            Record("seller_epochs", {"seller": seller}, f"/listings?seller={seller}"),
+            lambda a=seller: and_(_event("CitrusMarketplace", "SellerEpochIncremented"), _has(seller=a)),
+        )
 
     # ---------------------------------------------------------------- Hal and feed
     products = {(r.crop_id, r.grade): r for r in s.scalars(select(HalProduct))}
@@ -359,12 +754,19 @@ def verify(s: Session, registry: Registry) -> list[str]:
     keys = set(products) | {(int(a["cropId"]), int(a["grade"])) for a in product_events}
     for crop_id, grade in sorted(keys):
         product = products.get((crop_id, grade))
+        ref, limit, slope = at(hal.functions.product(crop_id, grade))
         check(
+            "hal",
             f"hal product {crop_id}/{grade}",
-            (int(product.ref_price_per_gram), product.daily_limit_grams, product.slope_bps)
-            if product
-            else None,
-            tuple(at(hal.functions.product(crop_id, grade))),
+            {
+                "ref_price_per_gram": (int(product.ref_price_per_gram) if product else None, ref),
+                "daily_limit_grams": (product.daily_limit_grams if product else None, limit),
+                "slope_bps": (product.slope_bps if product else None, slope),
+            },
+            Record("hal_products", {"crop_id": crop_id, "grade": grade}, "/hal/products"),
+            lambda c=crop_id, g=grade: and_(
+                _event("HalBuyer", "ProductConfigured", "ReferenceSynced"), _has(cropId=c, grade=g)
+            ),
         )
     fills = {(r.day, r.crop_id, r.grade): r.grams for r in s.scalars(select(HalDailyFill))}
     fill_keys = set(fills) | {
@@ -372,22 +774,37 @@ def verify(s: Session, registry: Registry) -> list[str]:
     }
     for day, crop_id, grade in sorted(fill_keys):
         check(
+            "capacity",
             f"hal day {day} {crop_id}/{grade}",
-            fills.get((day, crop_id, grade), 0),
-            at(hal.functions.boughtOn(day, crop_id, grade)),
+            {
+                "bought_grams": (
+                    fills.get((day, crop_id, grade), 0),
+                    at(hal.functions.boughtOn(day, crop_id, grade)),
+                )
+            },
+            Record("hal_daily_fills", {"day": day, "crop_id": crop_id, "grade": grade}, "/hal/purchases"),
+            lambda d=day, c=crop_id, g=grade: and_(
+                _event("HalBuyer", "HalPurchase"), _has(day=d, cropId=c, grade=g)
+            ),
         )
 
     cfg_row = s.get(OracleConfig, 1)
     check(
+        "authority",
         "oracle config",
-        (cfg_row.hal_feed, cfg_row.heartbeat_days, cfg_row.max_deviation_bps)
-        if cfg_row
-        else (None, None, None),
-        (
-            at(hal.functions.priceFeed()).lower(),
-            at(feed.functions.heartbeatDays()),
-            at(feed.functions.maxDeviationBps()),
-        ),
+        {
+            "hal_feed": (cfg_row.hal_feed if cfg_row else None, at(hal.functions.priceFeed()).lower()),
+            "heartbeat_days": (
+                cfg_row.heartbeat_days if cfg_row else None,
+                at(feed.functions.heartbeatDays()),
+            ),
+            "max_deviation_bps": (
+                cfg_row.max_deviation_bps if cfg_row else None,
+                at(feed.functions.maxDeviationBps()),
+            ),
+        },
+        Record("oracle_config", {"id": 1}, "/feed/latest"),
+        lambda: or_(_event("HalBuyer", "PriceFeedSet"), _event("CitrusPriceFeed", "FeedConfigUpdated")),
     )
     latest_rows = {(r.crop_id, r.grade): r for r in s.scalars(select(PriceFeedLatest))}
     feed_keys = set(latest_rows) | {
@@ -397,9 +814,55 @@ def verify(s: Session, registry: Registry) -> list[str]:
         row = latest_rows.get((crop_id, grade))
         price, day, source_hash = at(feed.functions.latest(crop_id, grade))
         check(
+            "feed",
             f"feed {crop_id}/{grade}",
-            (int(row.price_per_gram), row.day, row.source_hash) if row else None,
-            (price, day, "0x" + bytes(source_hash).hex()),
+            {
+                "price_per_gram": (int(row.price_per_gram) if row else None, price),
+                "day": (row.day if row else None, day),
+                "source_hash": (row.source_hash if row else None, "0x" + bytes(source_hash).hex()),
+            },
+            Record("price_feed_latest", {"crop_id": crop_id, "grade": grade}, "/feed/latest"),
+            lambda c=crop_id, g=grade: and_(
+                _event("CitrusPriceFeed", "PriceReported"), _has(cropId=c, grade=g)
+            ),
         )
 
-    return diffs
+    if report.differences:
+        report.status = "differences"
+    return report
+
+
+def format_text(report: VerifyReport) -> list[str]:
+    """Terminal form of a report: where it was checked, each difference with its row and last
+    event, then checks and differences per group. ASCII only: Windows consoles
+    may use a legacy code page."""
+    head = f"chain {report.chain_id}"
+    if report.deployment_id:
+        head += f" | deployment {report.deployment_id}"
+    if report.block is not None:
+        head += f" | block {report.block} ({report.block_hash})"
+    out = [head]
+    if report.status == "not_comparable":
+        return [*out, f"not comparable: {report.reason}"]
+    for d in report.differences:
+        out.append(d.line())
+        if d.record is not None:
+            key = ", ".join(f"{k}={v}" for k, v in d.record.key.items())
+            out.append(
+                f"    row: {d.record.table}({key})" + (f" | api {d.record.api}" if d.record.api else "")
+            )
+        if d.last_event is not None:
+            e = d.last_event
+            out.append(
+                f"    last event: block {e.block_number} log {e.log_index} "
+                f"{e.contract}.{e.event} tx {e.tx_hash}"
+            )
+        elif d.record is not None:
+            out.append("    last event: none stored")
+    width = max(len(g) for g in report.groups)
+    for name, g in report.groups.items():
+        if g.checked:
+            mark = "DIFF" if g.differences else "ok  "
+            out.append(f"{mark} {name:<{width}} {g.checked:>6} checked {g.differences:>4} different")
+    out.append(f"{report.checked} checks, {len(report.differences)} difference(s)")
+    return out

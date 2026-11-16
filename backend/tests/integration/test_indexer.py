@@ -4,14 +4,14 @@ This is M2's definition of done: projections match the chain, re-indexing change
 reorg is rolled back cleanly.
 """
 
+import json
 import threading
 import time
 from collections.abc import Iterator
-from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, delete, func, inspect, select
+from sqlalchemy import Engine, delete, func, select
 from sqlalchemy.orm import Session
 from web3 import Web3
 from web3.exceptions import ContractCustomError
@@ -22,7 +22,6 @@ from citrus.api.deps import get_db, get_deployment, request_session
 from citrus.chain.registry import Registry
 from citrus.config import Settings, get_settings
 from citrus.db.models import (
-    PROJECTION_TABLES,
     ChainEvent,
     Claimable,
     HarvestReport,
@@ -41,11 +40,12 @@ from citrus.db.models import (
     TreeSeason,
 )
 from citrus.db.session import make_sessionmaker, session_scope
+from citrus.devtools.stack_check import projection_snapshot
 from citrus.domain import reports
 from citrus.indexer import service
 from citrus.indexer.projector import project, reset_projections
 from citrus.indexer.service import index_once, indexer_lock, rebuild
-from citrus.indexer.verify import verify
+from citrus.indexer.verify import format_text, verify, verify_report
 from citrus.metadata import store as metadata_store
 from tests.conftest import truncate_all
 from tests.integration.anvil import local_chain
@@ -70,17 +70,6 @@ def chain(engine: Engine, settings: Settings) -> Iterator[tuple[Registry, Settin
         lc.forge_script("script/PlayLifecycle.s.sol")
         truncate_all(engine)
         yield lc.registry, lc.settings
-
-
-def projection_snapshot(engine: Engine) -> dict[str, list[tuple[Any, ...]]]:
-    """Every projection row, sorted, for equality checks."""
-    snapshot = {}
-    with session_scope(engine) as s:
-        for model in PROJECTION_TABLES:
-            columns = [c.key for c in inspect(model).columns]
-            rows = s.execute(select(*[getattr(model, c) for c in columns])).all()
-            snapshot[model.__tablename__] = sorted(tuple(r) for r in rows)
-    return snapshot
 
 
 def test_projections_match_chain_after_lifecycle(chain: tuple[Registry, Settings], engine: Engine) -> None:
@@ -546,14 +535,17 @@ def _add_planned(s: Session) -> None:
 
 
 CORRUPTIONS = {
-    "tree ownership row deleted": lambda s: s.delete(s.scalars(select(TreeOwnership)).first()),
-    "three lot balance rows deleted": _drop_balances,
-    "every role assignment deleted": lambda s: s.execute(delete(RoleAssignment)),
-    "operator approvals deleted": lambda s: s.execute(delete(OperatorApproval)),
-    "a day's planned trees +9": _add_planned,
-    "a listing row deleted": lambda s: s.delete(s.scalars(select(Listing)).first()),
-    "a report row deleted": lambda s: s.delete(s.scalars(select(HarvestReport)).first()),
-    "a claimable row lowered": lambda s: setattr(s.scalars(select(Claimable)).first(), "claimable", 1),
+    "tree ownership row deleted": (lambda s: s.delete(s.scalars(select(TreeOwnership)).first()), "ownership"),
+    "three lot balance rows deleted": (_drop_balances, "balance"),
+    "every role assignment deleted": (lambda s: s.execute(delete(RoleAssignment)), "authority"),
+    "operator approvals deleted": (lambda s: s.execute(delete(OperatorApproval)), "authority"),
+    "a day's planned trees +9": (_add_planned, "capacity"),
+    "a listing row deleted": (lambda s: s.delete(s.scalars(select(Listing)).first()), "listing"),
+    "a report row deleted": (lambda s: s.delete(s.scalars(select(HarvestReport)).first()), "report"),
+    "a claimable row lowered": (
+        lambda s: setattr(s.scalars(select(Claimable)).first(), "claimable", 1),
+        "balance",
+    ),
 }
 
 
@@ -561,15 +553,93 @@ CORRUPTIONS = {
 def test_verify_finds_missing_and_wrong_rows(
     chain: tuple[Registry, Settings], engine: Engine, name: str
 ) -> None:
-    """verify must notice rows that should exist but do not, not only rows that differ."""
+    """verify must notice rows that should exist but do not, not only rows that differ, and file the
+    difference under the right group."""
     registry, settings = chain
     index_once(engine, registry, settings)
     session = make_sessionmaker(engine)()
     try:
         assert verify(session, registry) == []
-        CORRUPTIONS[name](session)
+        corrupt, group = CORRUPTIONS[name]
+        corrupt(session)
         session.flush()
-        assert verify(session, registry) != [], name
+        report = verify_report(session, registry)
+        assert report.status == "differences", name
+        assert group in {d.group for d in report.differences}, (name, report.lines())
+        assert report.groups[group].differences > 0
+        assert sum(g.differences for g in report.groups.values()) == len(report.differences)
+    finally:
+        session.rollback()
+        session.close()
+
+
+def test_verify_report_points_at_the_row_and_its_last_event(
+    chain: tuple[Registry, Settings], engine: Engine
+) -> None:
+    """A difference names only the differing fields, the projection row (table, key, API path) and the
+    newest stored event of that object, so diagnosing needs no table search. JSON and text agree."""
+    registry, settings = chain
+    index_once(engine, registry, settings)
+    session = make_sessionmaker(engine)()
+    try:
+        clean = verify_report(session, registry)
+        assert clean.status == "match" and clean.differences == []
+        state = session.get(IndexerState, registry.deployment.chain_id)
+        assert state is not None
+        assert clean.block == state.last_ingested_block and clean.block_hash == state.last_ingested_hash
+        assert clean.deployment_id == f"{registry.deployment.chain_id}:{state.start_block_hash}"
+        assert clean.checked > 50 and all(
+            clean.groups[g].checked for g in ("ownership", "capacity", "authority")
+        )
+
+        tree = session.scalars(select(TreeOwnership).order_by(TreeOwnership.tree_id)).first()
+        assert tree is not None
+        chain_owner = tree.owner
+        tree.owner = BUYER
+        day = session.scalars(select(SeasonDayCapacity).where(SeasonDayCapacity.planned > 0)).first()
+        assert day is not None
+        day.planned += 9
+        session.flush()
+        report = verify_report(session, registry)
+        by_subject = {d.subject: d for d in report.differences}
+
+        owner = by_subject[f"tree {tree.tree_id}"]
+        assert owner.group == "ownership"
+        assert owner.fields == {"owner": (BUYER, chain_owner)}  # crop and transfer count match
+        assert owner.record is not None
+        assert (owner.record.table, owner.record.key, owner.record.api) == (
+            "tree_ownership",
+            {"tree_id": tree.tree_id},
+            f"/trees/{tree.tree_id}",
+        )
+        assert owner.last_event is not None
+        assert owner.last_event.contract in ("CitrusTreeNFT", "CitrusSeasonManager", "CitrusMarketplace")
+        assert owner.last_event.block_number <= (report.block or 0)
+
+        planned = by_subject[f"season {day.season_id} day {day.day} planned"]
+        assert planned.group == "capacity"
+        assert planned.fields == {"planned": (day.planned, day.planned - 9)}
+        assert planned.record is not None and planned.record.table == "season_day_capacity"
+        assert planned.last_event is not None
+        assert planned.last_event.event in ("HarvestDayChosen", "HarvestDaySetByProducer")
+        assert planned.last_event.tx_hash.startswith("0x")
+
+        data = json.loads(json.dumps(report.to_json()))
+        assert data["status"] == "differences"
+        assert data["differences_count"] == len(report.differences)
+        assert data["checked"] == report.checked == clean.checked
+        assert data["groups"]["ownership"]["differences"] >= 1
+        entry = next(d for d in data["differences"] if d["subject"] == f"tree {tree.tree_id}")
+        assert entry["fields"] == {"owner": {"db": BUYER, "chain": chain_owner}}
+        assert entry["last_event"]["tx_hash"] == owner.last_event.tx_hash
+
+        text = format_text(report)
+        assert text[0].startswith(f"chain {registry.deployment.chain_id} | deployment ")
+        assert owner.line() in text
+        assert f"    row: tree_ownership(tree_id={tree.tree_id}) | api /trees/{tree.tree_id}" in text
+        assert any(line.startswith("DIFF ownership") for line in text)
+        assert text[-1] == f"{report.checked} checks, {len(report.differences)} difference(s)"
+        assert all(line.isascii() for line in text)
     finally:
         session.rollback()
         session.close()
@@ -596,6 +666,9 @@ def test_verify_reads_the_indexed_block_and_waits_for_projection(
         session.flush()
         diffs = verify(session, registry)
         assert len(diffs) == 1 and "not projected yet" in diffs[0]
+        report = verify_report(session, registry)
+        assert report.status == "not_comparable" and report.checked == 0
+        assert format_text(report)[-1] == f"not comparable: {diffs[0]}"
     finally:
         session.rollback()
         session.close()

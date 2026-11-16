@@ -1,5 +1,6 @@
 """`citrus` command line: database, seed, indexer and API."""
 
+import time
 from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -97,20 +98,49 @@ def index_rebuild() -> None:
 
 
 @app.command()
-def verify() -> None:
-    """Compare projections with live contract state; exit 1 on any difference."""
+def verify(
+    as_json: bool = typer.Option(False, "--json", help="Print the report as JSON instead of text."),
+) -> None:
+    """Compare projections with contract state at the indexed block; exit 1 on any difference.
+
+    Differences are grouped (ownership, balance, capacity, authority, ...) and name the projection
+    row and the last stored event of the object. Nothing is repaired.
+    """
+    import json
+
     from citrus.db.session import session_scope
-    from citrus.indexer.verify import verify as verify_db
+    from citrus.indexer.verify import format_text, verify_report
 
     registry = _checked_registry(get_settings())
     with session_scope() as s:
-        diffs = verify_db(s, registry)
-    for line in diffs:
-        typer.echo(line)
-    if diffs:
-        typer.echo(f"{len(diffs)} difference(s)")
+        report = verify_report(s, registry)
+    if as_json:
+        typer.echo(json.dumps(report.to_json(), indent=2, ensure_ascii=False))
+    else:
+        for line in format_text(report):
+            typer.echo(line)
+        if report.status == "match":
+            typer.echo("Projections match the chain")
+    if report.status != "match":
         raise typer.Exit(1)
-    typer.echo("Projections match the chain")
+
+
+@app.command("stack-check")
+def stack_check(
+    keep_db: bool = typer.Option(False, "--keep-db", help="Keep the temporary database for inspection."),
+) -> None:
+    """M2 check on a throwaway stack: temporary DB + Anvil, migrate, deploy, M1 lifecycle, index,
+    verify, rebuild, verify. Stops and drops everything it started; exit 1 on the first failure."""
+    from citrus.devtools.stack_check import run_stack_check
+
+    started = time.monotonic()
+    steps = run_stack_check(get_settings(), keep_db=keep_db, log=typer.echo)
+    failed = [s for s in steps if not s.ok]
+    total = time.monotonic() - started
+    if failed:
+        typer.echo(f"stack check failed at '{failed[0].name}' ({total:.0f}s)")
+        raise typer.Exit(1)
+    typer.echo(f"stack check passed: {len(steps)} steps ({total:.0f}s)")
 
 
 @app.command()
