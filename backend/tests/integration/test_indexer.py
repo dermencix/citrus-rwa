@@ -4,11 +4,14 @@ This is M2's definition of done: projections match the chain, re-indexing change
 reorg is rolled back cleanly.
 """
 
+import threading
+import time
 from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, inspect, select
+from sqlalchemy import Engine, delete, func, inspect, select
+from sqlalchemy.orm import Session
 from web3 import Web3
 from web3.exceptions import ContractCustomError
 
@@ -18,19 +21,27 @@ from citrus.config import Settings
 from citrus.db.models import (
     PROJECTION_TABLES,
     ChainEvent,
+    Claimable,
+    HarvestReport,
+    IndexerState,
     Listing,
     Lot,
     LotBalance,
+    OperatorApproval,
     ProducerAgreement,
+    RoleAssignment,
     Season,
+    SeasonDayCapacity,
     SimBalance,
     SimClockState,
     TreeOwnership,
     TreeSeason,
 )
-from citrus.db.session import session_scope
+from citrus.db.session import make_sessionmaker, session_scope
 from citrus.domain import reports
-from citrus.indexer.service import index_once, rebuild
+from citrus.indexer import service
+from citrus.indexer.projector import project, reset_projections
+from citrus.indexer.service import index_once, indexer_lock, rebuild
 from citrus.indexer.verify import verify
 from tests.conftest import truncate_all
 from tests.integration.anvil import local_chain
@@ -334,3 +345,172 @@ def test_reorg_during_ingest_never_stores_orphaned_events(
 
     # A later round finds nothing to fix: the stored tip matches the chain.
     assert not index_once(engine, registry, settings).ingest.reorged
+
+
+def test_overlapping_projectors_apply_each_event_once(
+    chain: tuple[Registry, Settings], engine: Engine
+) -> None:
+    """Two projector sessions start from the same old cursor. The second must wait for the first and
+    then apply nothing: before the row lock it applied every event again (7 wei became 14)."""
+    registry, settings = chain
+    chain_id = registry.deployment.chain_id
+    index_once(engine, registry, settings)
+    single = projection_snapshot(engine)
+    with session_scope(engine) as s:
+        reset_projections(s, chain_id)
+
+    first = make_sessionmaker(engine)()
+    try:
+        assert project(first, chain_id) > 0  # holds the indexer row until it commits
+        applied: list[int] = []
+
+        def second() -> None:
+            with session_scope(engine) as s:
+                applied.append(project(s, chain_id))
+
+        worker = threading.Thread(target=second)
+        worker.start()
+        worker.join(timeout=1.0)
+        assert worker.is_alive(), "the second projector must wait for the first"
+        first.commit()
+    finally:
+        first.close()
+    worker.join(timeout=30)
+    assert applied == [0]
+    assert projection_snapshot(engine) == single
+
+
+def test_index_and_rebuild_take_turns(chain: tuple[Registry, Settings], engine: Engine) -> None:
+    """An `index --follow` round, a one-off `index` and an `index-rebuild` running at the same time
+    end exactly where a single worker would: same balances, counters and cursor."""
+    registry, settings = chain
+    chain_id = registry.deployment.chain_id
+    index_once(engine, registry, settings)
+    single = projection_snapshot(engine)
+    with session_scope(engine) as s:
+        reset_projections(s, chain_id)
+
+    with indexer_lock(engine, chain_id):
+        workers = [
+            threading.Thread(target=index_once, args=(engine, registry, settings)),
+            threading.Thread(target=index_once, args=(engine, registry, settings)),
+            threading.Thread(target=rebuild, args=(engine, registry)),
+        ]
+        for w in workers:
+            w.start()
+        time.sleep(0.5)
+        assert all(w.is_alive() for w in workers), "everyone waits while the lock is held"
+    for w in workers:
+        w.join(timeout=60)
+        assert not w.is_alive()
+    assert projection_snapshot(engine) == single
+    with session_scope(engine) as s:
+        assert verify(s, registry) == []
+
+
+def test_failed_reorg_replay_leaves_the_old_projections_visible(
+    chain: tuple[Registry, Settings], engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reorg round whose replay fails must not leave (or ever show) empty projections: the rollback,
+    reset and replay commit together, so a failure keeps the last consistent state and the next
+    round finds the reorg again and finishes it."""
+    registry, settings = chain
+    w3 = registry.w3
+    sim = registry.contract("MockSIM")
+    cs = Web3.to_checksum_address
+    snapshot_id = w3.provider.make_request("evm_snapshot", [])["result"]  # type: ignore[arg-type]
+    sim.functions.transfer(cs(MEHMET), 11 * SIM).transact({"from": cs(AYSE)})
+    index_once(engine, registry, settings)
+    before = projection_snapshot(engine)
+    with session_scope(engine) as s:
+        raw_before = s.scalar(select(func.count()).select_from(ChainEvent))
+    w3.provider.make_request("evm_revert", [snapshot_id])  # type: ignore[arg-type]
+    sim.functions.transfer(cs(BUYER), 2 * SIM).transact({"from": cs(AYSE)})
+
+    def broken(*_args: object) -> int:
+        raise RuntimeError("replay failed")
+
+    monkeypatch.setattr(service, "project", broken)
+    with pytest.raises(RuntimeError, match="replay failed"):
+        index_once(engine, registry, settings)
+    # Another session still sees the last consistent state, and nothing of the round was kept.
+    assert projection_snapshot(engine) == before
+    assert before["sim_balances"]
+    with session_scope(engine) as s:
+        assert s.scalar(select(func.count()).select_from(ChainEvent)) == raw_before
+
+    monkeypatch.undo()
+    run = index_once(engine, registry, settings)
+    assert run.ingest.reorged  # found again, because the stale tip hash was not overwritten
+    with session_scope(engine) as s:
+        assert verify(s, registry) == []
+
+
+def _drop_balances(s: Session) -> None:
+    for row in s.scalars(select(LotBalance)).all()[:3]:
+        s.delete(row)
+
+
+def _add_planned(s: Session) -> None:
+    row = s.scalars(select(SeasonDayCapacity)).first()
+    assert row is not None
+    row.planned += 9
+
+
+CORRUPTIONS = {
+    "tree ownership row deleted": lambda s: s.delete(s.scalars(select(TreeOwnership)).first()),
+    "three lot balance rows deleted": _drop_balances,
+    "every role assignment deleted": lambda s: s.execute(delete(RoleAssignment)),
+    "operator approvals deleted": lambda s: s.execute(delete(OperatorApproval)),
+    "a day's planned trees +9": _add_planned,
+    "a listing row deleted": lambda s: s.delete(s.scalars(select(Listing)).first()),
+    "a report row deleted": lambda s: s.delete(s.scalars(select(HarvestReport)).first()),
+    "a claimable row lowered": lambda s: setattr(s.scalars(select(Claimable)).first(), "claimable", 1),
+}
+
+
+@pytest.mark.parametrize("name", list(CORRUPTIONS))
+def test_verify_finds_missing_and_wrong_rows(
+    chain: tuple[Registry, Settings], engine: Engine, name: str
+) -> None:
+    """verify must notice rows that should exist but do not, not only rows that differ."""
+    registry, settings = chain
+    index_once(engine, registry, settings)
+    session = make_sessionmaker(engine)()
+    try:
+        assert verify(session, registry) == []
+        CORRUPTIONS[name](session)
+        session.flush()
+        assert verify(session, registry) != [], name
+    finally:
+        session.rollback()
+        session.close()
+
+
+def test_verify_reads_the_indexed_block_and_waits_for_projection(
+    chain: tuple[Registry, Settings], engine: Engine
+) -> None:
+    """Chain reads are pinned to the last ingested block: a newer, not yet indexed transaction is not
+    a mismatch. Stored events that are not projected yet are reported instead of compared."""
+    registry, settings = chain
+    sim = registry.contract("MockSIM")
+    cs = Web3.to_checksum_address
+    index_once(engine, registry, settings)
+    sim.functions.transfer(cs(MEHMET), 1 * SIM).transact({"from": cs(AYSE)})  # not indexed yet
+    with session_scope(engine) as s:
+        assert verify(s, registry) == []
+
+    session = make_sessionmaker(engine)()
+    try:
+        state = session.get(IndexerState, registry.deployment.chain_id)
+        assert state is not None
+        state.projected_block -= 1  # pretend the last block's events are still waiting
+        session.flush()
+        diffs = verify(session, registry)
+        assert len(diffs) == 1 and "not projected yet" in diffs[0]
+    finally:
+        session.rollback()
+        session.close()
+    index_once(engine, registry, settings)
+    with session_scope(engine) as s:
+        assert verify(s, registry) == []

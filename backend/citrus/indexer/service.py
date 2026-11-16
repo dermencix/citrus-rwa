@@ -2,11 +2,12 @@
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from requests.exceptions import RequestException
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
 from sqlalchemy.exc import OperationalError
 
 from citrus.chain.registry import Deployment, Registry, make_web3
@@ -28,13 +29,49 @@ def make_registry(settings: Settings) -> Registry:
     return Registry(make_web3(settings.rpc_url), Deployment.from_file(settings.deployments_file))
 
 
+# pg_advisory_lock key space: one lock per chain, shared by every indexer process on the database.
+LOCK_NAMESPACE = 0x43_49_54_52  # "CITR"
+
+
+@contextmanager
+def indexer_lock(engine: Engine, chain_id: int) -> Iterator[None]:
+    """Serializes ingest, reorg handling and projection (and rebuilds) of one chain across processes:
+    an `index --follow` and a one-off `index` or `index-rebuild` take turns instead of applying the
+    same events twice. A PostgreSQL session-level advisory lock, held on its own connection for the
+    whole run (it spans several transactions) and released explicitly; it also goes away if the
+    process dies, because the connection closes. Other databases (none used today) are not locked."""
+    if engine.dialect.name != "postgresql":
+        yield
+        return
+    key = {"ns": LOCK_NAMESPACE, "key": chain_id}
+    with engine.connect() as conn:
+        conn.execute(text("SELECT pg_advisory_lock(:ns, :key)"), key)
+        conn.commit()
+        try:
+            yield
+        finally:
+            conn.execute(text("SELECT pg_advisory_unlock(:ns, :key)"), key)
+            conn.commit()
+
+
 def index_once(engine: Engine, registry: Registry, settings: Settings) -> IndexRun:
     chain_id = registry.deployment.chain_id
+    with indexer_lock(engine, chain_id):
+        return _index_once(engine, registry, settings, chain_id)
+
+
+def _index_once(engine: Engine, registry: Registry, settings: Settings, chain_id: int) -> IndexRun:
+    """One round. Normally two transactions: new raw events are kept even if a handler fails, and
+    projection then catches up. After a reorg the raw rollback, the projection reset, the replay and
+    both cursors move in ONE transaction: readers never see empty projections, and if the replay
+    fails everything rolls back, the stored tip hash stays stale and the next round finds the reorg
+    again (no "rebuild pending" state to forget)."""
     with session_scope(engine) as s:
         result = ingest(s, registry, confirmations=settings.confirmations, chunk_size=settings.log_chunk_size)
         if result.reorged:
             # Projections are not reversible; rebuild them from the surviving raw events.
             reset_projections(s, chain_id)
+            return IndexRun(ingest=result, projected=project(s, chain_id))
     with session_scope(engine) as s:
         projected = project(s, chain_id)
     return IndexRun(ingest=result, projected=projected)
@@ -42,7 +79,7 @@ def index_once(engine: Engine, registry: Registry, settings: Settings) -> IndexR
 
 def rebuild(engine: Engine, registry: Registry) -> int:
     chain_id = registry.deployment.chain_id
-    with session_scope(engine) as s:
+    with indexer_lock(engine, chain_id), session_scope(engine) as s:
         reset_projections(s, chain_id)
         return project(s, chain_id)
 

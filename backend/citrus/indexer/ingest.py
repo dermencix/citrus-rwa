@@ -36,7 +36,9 @@ class IngestResult:
 
 
 def get_state(s: Session, chain_id: int) -> IndexerState:
-    state = s.get(IndexerState, chain_id)
+    """The chain's indexer row, locked until the transaction ends (SELECT ... FOR UPDATE): a second
+    writer that bypasses `indexer_lock` still waits here and then reads the moved cursor."""
+    state = s.get(IndexerState, chain_id, with_for_update=True)
     if state is None:
         state = IndexerState(chain_id=chain_id, projected_block=-1, projected_log_index=-1)
         s.add(state)
