@@ -8,7 +8,7 @@ import { Address, Card, Empty, Kg, QueryView, Sim, treeLabel, TableScroll } from
 import { ValueToPrice } from "../components/valuation";
 import type { S } from "../lib/api";
 import { useContracts } from "../lib/config";
-import { useListings, useTrades, useTreeValues } from "../lib/queries";
+import { ALIVE, useListings, useTrades, useTreeValues } from "../lib/queries";
 import { formatSim, formatSimPerKg, parseSim, simPerKgToWeiPerGram } from "../lib/units";
 import { txStep } from "../lib/useTx";
 
@@ -92,6 +92,11 @@ function ListingTable({ rows, kind }: { rows: S["ListingOut"][]; kind: "Tree" | 
                     {kind === "Tree" ? treeLabel(l.token_id) : `Parti #${l.token_id}`}
                   </Link>
                   <div className="text-xs text-stone-400">İlan #{l.listing_id}</div>
+                  {l.status === "stale" && (
+                    <div className="text-xs text-amber-700" title="Satıcıda varlık ya da pazar onayı yok">
+                      Şu an alınamaz
+                    </div>
+                  )}
                 </td>
                 <td>
                   <Address value={l.seller} you={address} />
@@ -124,7 +129,8 @@ function ListingTable({ rows, kind }: { rows: S["ListingOut"][]; kind: "Tree" | 
 }
 
 export function Market() {
-  const listings = useListings(true);
+  const [buyableOnly, setBuyableOnly] = useState(false);
+  const listings = useListings({ status: buyableOnly ? ["buyable"] : ALIVE });
   const trades = useTrades();
   const { address } = useConnection();
   return (
@@ -134,6 +140,10 @@ export function Market() {
         Sabit fiyatlı, emanetsiz ilanlar: varlık satışa kadar satıcının cüzdanında kalır, ödeme ve teslim aynı
         işlemde olur. Ürünlerde kısmi alım yapılabilir.
       </p>
+      <label className="flex items-center gap-2 text-sm text-stone-700">
+        <input type="checkbox" checked={buyableOnly} onChange={(e) => setBuyableOnly(e.target.checked)} />
+        Yalnızca şu an alınabilir ilanlar
+      </label>
       <QueryView query={listings}>
         {(rows) => (
           <>

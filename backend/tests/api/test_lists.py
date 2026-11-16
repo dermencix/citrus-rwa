@@ -145,9 +145,19 @@ def count_queries(engine: Engine) -> Iterator[list[str]]:
         event.remove(engine, "before_cursor_execute", record)
 
 
+# The filters run in SQL too: a fixed number of queries, whatever matches.
+FILTERED = [
+    f"/trees?owner={SELLERS[1]}&crop=1&orchard=1",
+    "/seasons?state=Open&crop=1&marketing_year=2026",
+    "/reports?producer=0x0000000000000000000000000000000000000001&status=Pending&season=1",
+    f"/listings?status=buyable&asset_type=Harvest&seller={SELLERS[2]}",
+    "/listings?status=stale",
+]
+
+
 def queries_per_list(client: TestClient, engine: Engine) -> dict[str, int]:
     out = {}
-    for path in LISTS:
+    for path in LISTS + FILTERED:
         with count_queries(engine) as statements:
             assert client.get(path).status_code == 200
         out[path] = len(statements)

@@ -297,8 +297,61 @@
           "trees"
         ],
         "summary": "List Trees",
+        "description": "`owner` is the on-chain owner; `crop` comes from the chain when the tree is minted, else\nfrom the registry. Ordered by tree id.",
         "operationId": "list_trees_trees_get",
         "parameters": [
+          {
+            "name": "owner",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Owner"
+            }
+          },
+          {
+            "name": "crop",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Crop"
+            }
+          },
+          {
+            "name": "orchard",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Orchard"
+            }
+          },
           {
             "name": "limit",
             "in": "query",
@@ -604,6 +657,65 @@
         "operationId": "list_seasons_seasons_get",
         "parameters": [
           {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "Open",
+                    "Snapshotting",
+                    "Locked",
+                    "Harvesting",
+                    "Finalized"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "name": "crop",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Crop"
+            }
+          },
+          {
+            "name": "marketing_year",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Marketing Year"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -837,6 +949,7 @@
           "seasons"
         ],
         "summary": "List Reports",
+        "description": "`producer` is the season's producer. Ordered by report id.",
         "operationId": "list_reports_reports_get",
         "parameters": [
           {
@@ -846,7 +959,9 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "integer",
+                  "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+                  "minimum": 0
                 },
                 {
                   "type": "null"
@@ -874,6 +989,40 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "name": "producer",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Producer"
+            }
+          },
+          {
+            "name": "tree",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tree"
             }
           },
           {
@@ -1231,6 +1380,7 @@
           "market"
         ],
         "summary": "List Listings",
+        "description": "`active` is the on-chain record (not filled or cancelled); `status=buyable` is what a buyer\ncan take right now (see `ListingOut.status`). Ordered by listing id.",
         "operationId": "list_listings_listings_get",
         "parameters": [
           {
@@ -1247,6 +1397,85 @@
                 }
               ],
               "title": "Active"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "buyable",
+                      "stale",
+                      "dead",
+                      "closed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "asset_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "Tree",
+                    "Harvest"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Asset Type"
+            }
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          },
+          {
+            "name": "seller",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Seller"
             }
           },
           {
@@ -3531,6 +3760,16 @@
             "type": "boolean",
             "title": "Alive"
           },
+          "status": {
+            "type": "string",
+            "enum": [
+              "buyable",
+              "stale",
+              "dead",
+              "closed"
+            ],
+            "title": "Status"
+          },
           "valid_until_day": {
             "anyOf": [
               {
@@ -3567,6 +3806,7 @@
           "price_per_unit",
           "active",
           "alive",
+          "status",
           "valid_until_day",
           "fillable_amount"
         ],

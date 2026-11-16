@@ -2,7 +2,7 @@
  *  after a transaction refreshes all read models. */
 import { useQuery } from "@tanstack/react-query";
 
-import { allPages, api, PAGE_SIZE, unwrap } from "./api";
+import { allPages, api, PAGE_SIZE, type S, unwrap } from "./api";
 
 const KEY = "api";
 
@@ -106,15 +106,27 @@ export const usePortfolio = (address: string | undefined) =>
 
 /** `active`: open listings only; dead ones (expired, epoch-cancelled, tree moved; ADR-0010) can
  * never be bought, so they are left out too. The seller still sees them in the dashboard. */
-export const useListings = (active?: boolean) =>
+export type ListingStatus = S["ListingOut"]["status"];
+
+/** Every listing that can still be bought: now (`buyable`) or once the seller holds the token and
+ *  approval again (`stale`). Dead and closed listings never come back. */
+export const ALIVE: ListingStatus[] = ["buyable", "stale"];
+
+export type ListingFilter = {
+  status?: ListingStatus[];
+  asset_type?: "Tree" | "Harvest";
+  token?: number;
+  seller?: string;
+};
+
+/** Filtered by the API (SQL), not in the browser: a tree page loads only that tree's listings. */
+export const useListings = (filter: ListingFilter = { status: ALIVE }) =>
   useQuery({
-    queryKey: [KEY, "listings", active],
-    queryFn: async () => {
-      const rows = await allPages((after) =>
-        api.GET("/listings", { params: { query: { active, limit: PAGE_SIZE, after } } }),
-      );
-      return active ? rows.filter((l) => l.alive) : rows;
-    },
+    queryKey: [KEY, "listings", filter],
+    queryFn: () =>
+      allPages((after) =>
+        api.GET("/listings", { params: { query: { ...filter, limit: PAGE_SIZE, after } } }),
+      ),
   });
 
 export const useTrades = () =>

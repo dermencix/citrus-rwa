@@ -344,6 +344,10 @@ class ListingOut(BaseModel):
     price_per_unit: Wei
     active: bool
     alive: bool  # false once expired, epoch-cancelled or (tree) moved: never buyable again
+    # buyable: a purchase would go through now; stale: alive but not buyable now (seller lacks the
+    # token or approval, lot expired); dead: active on chain, never buyable again; closed: filled
+    # or cancelled. `active` alone says only the on-chain record is open.
+    status: Literal["buyable", "stale", "dead", "closed"]
     valid_until_day: int | None  # last day it can be bought; None = no expiry
     fillable_amount: int
     rights: ListingRightsOut | None = None  # trees only

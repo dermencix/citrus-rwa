@@ -188,7 +188,11 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List Trees */
+    /**
+     * List Trees
+     * @description `owner` is the on-chain owner; `crop` comes from the chain when the tree is minted, else
+     *     from the registry. Ordered by tree id.
+     */
     get: operations["list_trees_trees_get"];
     put?: never;
     post?: never;
@@ -332,7 +336,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List Reports */
+    /**
+     * List Reports
+     * @description `producer` is the season's producer. Ordered by report id.
+     */
     get: operations["list_reports_reports_get"];
     put?: never;
     post?: never;
@@ -438,7 +445,11 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List Listings */
+    /**
+     * List Listings
+     * @description `active` is the on-chain record (not filled or cancelled); `status=buyable` is what a buyer
+     *     can take right now (see `ListingOut.status`). Ordered by listing id.
+     */
     get: operations["list_listings_listings_get"];
     put?: never;
     post?: never;
@@ -1269,6 +1280,11 @@ export interface components {
       active: boolean;
       /** Alive */
       alive: boolean;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "buyable" | "stale" | "dead" | "closed";
       /** Valid Until Day */
       valid_until_day: number | null;
       /** Fillable Amount */
@@ -2255,6 +2271,9 @@ export interface operations {
   list_trees_trees_get: {
     parameters: {
       query?: {
+        owner?: string | null;
+        crop?: number | null;
+        orchard?: number | null;
         limit?: number;
         after?: string | null;
       };
@@ -2420,6 +2439,9 @@ export interface operations {
   list_seasons_seasons_get: {
     parameters: {
       query?: {
+        state?: ("Open" | "Snapshotting" | "Locked" | "Harvesting" | "Finalized") | null;
+        crop?: number | null;
+        marketing_year?: number | null;
         limit?: number;
         after?: string | null;
       };
@@ -2550,6 +2572,8 @@ export interface operations {
       query?: {
         season?: number | null;
         status?: ("Pending" | "Approved" | "Rejected") | null;
+        producer?: string | null;
+        tree?: number | null;
         limit?: number;
         after?: string | null;
       };
@@ -2746,6 +2770,10 @@ export interface operations {
     parameters: {
       query?: {
         active?: boolean | null;
+        status?: ("buyable" | "stale" | "dead" | "closed")[] | null;
+        asset_type?: ("Tree" | "Harvest") | null;
+        token?: number | null;
+        seller?: string | null;
         limit?: number;
         after?: string | null;
       };

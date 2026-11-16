@@ -2,14 +2,14 @@ from collections import defaultdict
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select, union
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func, select, union
 
 from citrus.api import schemas
 from citrus.api.deps import Db, IdPath, SettingsDep, require_role
 from citrus.api.history import history, tree_filter
 from citrus.api.paging import PageDep
-from citrus.api.views import tree_label, tree_season_out, wei
+from citrus.api.views import normalize_address, tree_label, tree_season_out, wei
 from citrus.db.models import Crop, CropFreeze, FarmOperation, Tree, TreeOwnership, TreeSeason
 
 router = APIRouter(prefix="/trees", tags=["trees"])
@@ -62,10 +62,28 @@ def _trees_out(db: Db, tree_ids: list[int]) -> list[schemas.TreeOut]:
 
 
 @router.get("")
-def list_trees(db: Db, page: PageDep) -> list[schemas.TreeOut]:
+def list_trees(
+    db: Db,
+    page: PageDep,
+    owner: str | None = None,
+    crop: Annotated[int | None, Query(ge=0, le=65_535)] = None,
+    orchard: Annotated[int | None, Query(ge=0, le=2**31 - 1)] = None,
+) -> list[schemas.TreeOut]:
+    """`owner` is the on-chain owner; `crop` comes from the chain when the tree is minted, else
+    from the registry. Ordered by tree id."""
     # A tree is known from the off-chain registry, the chain, or both.
     known = union(select(Tree.tree_id.label("tree_id")), select(TreeOwnership.tree_id)).subquery()
-    query = select(known.c.tree_id)
+    query = (
+        select(known.c.tree_id)
+        .outerjoin(Tree, Tree.tree_id == known.c.tree_id)
+        .outerjoin(TreeOwnership, TreeOwnership.tree_id == known.c.tree_id)
+    )
+    if owner is not None:
+        query = query.where(TreeOwnership.owner == normalize_address(owner))
+    if crop is not None:
+        query = query.where(func.coalesce(TreeOwnership.crop_id, Tree.crop_id) == crop)
+    if orchard is not None:
+        query = query.where(Tree.orchard_id == orchard)
     if (after := page.after_id()) is not None:
         query = query.where(known.c.tree_id > after)
     ids = page.take(db.scalars(query.order_by(known.c.tree_id).limit(page.fetch)).all(), str)

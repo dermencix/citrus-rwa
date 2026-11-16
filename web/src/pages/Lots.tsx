@@ -15,7 +15,7 @@ import {
   TableScroll,
 } from "../components/ui";
 import type { S } from "../lib/api";
-import { useListings, useLot, useLots } from "../lib/queries";
+import { ALIVE, useListings, useLot, useLots } from "../lib/queries";
 import { useSimCalendar } from "../lib/time";
 import { formatSimPerKg } from "../lib/units";
 import { useCropName } from "./Seasons";
@@ -89,7 +89,7 @@ export function Lots() {
 export function LotDetail() {
   const lotId = Number(useParams().id);
   const lot = useLot(lotId);
-  const listings = useListings(true);
+  const listings = useListings({ status: ALIVE, asset_type: "Harvest", token: lotId });
   const { address } = useConnection();
   const cropName = useCropName();
   const { formatDay } = useSimCalendar();
@@ -98,9 +98,7 @@ export function LotDetail() {
     <QueryView query={lot}>
       {(l) => {
         const mine = l.holders.find((h) => address && h.account === address.toLowerCase());
-        const lotListings = (listings.data ?? []).filter(
-          (x) => x.asset_type === "Harvest" && x.token_id === l.lot_id,
-        );
+        const lotListings = listings.data ?? [];
         return (
           <>
             <div className="flex flex-wrap items-center gap-3">

@@ -9,7 +9,7 @@ import { Address, Badge, Card, Empty, QueryView, Row, Sim, TableScroll } from ".
 import { TreeValuation, TreeValueCell } from "../components/valuation";
 import type { S } from "../lib/api";
 import { devAccountByKey } from "../lib/connectors";
-import { useFarmOperations, useListings, useTree, useTreeValues, useTrees } from "../lib/queries";
+import { ALIVE, useFarmOperations, useListings, useTree, useTreeValues, useTrees } from "../lib/queries";
 import { formatSim } from "../lib/units";
 import { useSimCalendar } from "../lib/time";
 
@@ -78,7 +78,7 @@ function OrchardGrid({ trees, address }: { trees: S["TreeOut"][]; address?: stri
 
 export function Trees() {
   const trees = useTrees();
-  const listings = useListings(true);
+  const listings = useListings({ status: ALIVE, asset_type: "Tree" });
   const values = useTreeValues();
   const { address } = useConnection();
   const valueOf = new Map((values.data?.trees ?? []).map((v) => [v.tree_id, v]));
@@ -106,9 +106,7 @@ export function Trees() {
                   </thead>
                   <tbody>
                     {rows.map((t) => {
-                      const forSale = listings.data?.find(
-                        (l) => l.asset_type === "Tree" && l.token_id === t.tree_id,
-                      );
+                      const forSale = listings.data?.find((l) => l.token_id === t.tree_id);
                       return (
                         <tr key={t.tree_id}>
                           <td>
@@ -147,7 +145,7 @@ export function TreeDetail() {
   const treeId = Number(useParams().id);
   const tree = useTree(treeId);
   const ops = useFarmOperations(treeId);
-  const listings = useListings(true);
+  const listings = useListings({ status: ALIVE, asset_type: "Tree", token: treeId });
   const { address } = useConnection();
   const { formatDay } = useSimCalendar();
 
@@ -155,9 +153,7 @@ export function TreeDetail() {
     <QueryView query={tree}>
       {(t) => {
         const isOwner = Boolean(address && t.owner && t.owner === address.toLowerCase());
-        const treeListings = (listings.data ?? []).filter(
-          (l) => l.asset_type === "Tree" && l.token_id === t.tree_id,
-        );
+        const treeListings = listings.data ?? [];
         return (
           <>
             <div className="flex flex-wrap items-center gap-3">

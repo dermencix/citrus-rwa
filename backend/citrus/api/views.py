@@ -3,9 +3,10 @@
 import re
 from collections.abc import Sequence
 from decimal import Decimal
+from typing import Literal
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, and_, exists, func, not_, or_, select
 from sqlalchemy.orm import Session
 
 from citrus.api import schemas
@@ -159,6 +160,8 @@ class ListingView:
         )
 
     def out(self, listing: Listing) -> schemas.ListingOut:
+        alive = listing.active and self.alive(listing)
+        fillable = self.fillable_amount(listing)
         return schemas.ListingOut(
             listing_id=listing.listing_id,
             seller=listing.seller,
@@ -167,11 +170,81 @@ class ListingView:
             remaining=listing.remaining,
             price_per_unit=wei(listing.price_per_unit),
             active=listing.active,
-            alive=listing.active and self.alive(listing),
+            alive=alive,
+            status=listing_status(listing, alive, fillable),
             valid_until_day=None if listing.valid_until_day == NO_EXPIRY else listing.valid_until_day,
-            fillable_amount=self.fillable_amount(listing),
+            fillable_amount=fillable,
             rights=self.rights(listing),
         )
+
+
+ListingStatus = Literal["buyable", "stale", "dead", "closed"]
+SeasonState = Literal["Open", "Snapshotting", "Locked", "Harvesting", "Finalized"]
+
+
+def listing_status(listing: Listing, alive: bool, fillable: int) -> ListingStatus:
+    """closed: filled or cancelled on chain. dead: still active on chain but can never be bought
+    again (expired, epoch-cancelled, tree moved; ADR-0010). stale: alive, but not buyable right now
+    (seller lacks the token or the approval, lot expired). buyable: a purchase would go through."""
+    if not listing.active:
+        return "closed"
+    if not alive:
+        return "dead"
+    return "buyable" if fillable > 0 else "stale"
+
+
+def _approved_for_all(token: str, marketplace: str) -> ColumnElement[bool]:
+    return exists().where(
+        OperatorApproval.token == token,
+        OperatorApproval.owner == Listing.seller,
+        OperatorApproval.operator == marketplace,
+        OperatorApproval.approved,
+    )
+
+
+def listing_status_filter(status: ListingStatus, marketplace: str, today: int) -> ColumnElement[bool]:
+    """The same classification as `ListingView` (alive, fillable_amount, listing_status) as SQL, so a
+    status filter pages with a stable keyset instead of filtering a page after the fact.
+    `tests/api/test_list_filters.py` checks that both agree on every combination of states."""
+    epoch = select(SellerEpoch.epoch).where(SellerEpoch.seller == Listing.seller).scalar_subquery()
+    tree_unmoved = exists().where(
+        TreeOwnership.tree_id == Listing.token_id, TreeOwnership.transfer_count == Listing.tree_transfers
+    )
+    alive = and_(
+        Listing.active,
+        Listing.valid_until_day >= today,
+        func.coalesce(epoch, 0) == Listing.epoch,
+        or_(Listing.asset_type != "Tree", tree_unmoved),
+    )
+    tree_fillable = and_(
+        Listing.asset_type == "Tree",
+        exists().where(
+            TreeOwnership.tree_id == Listing.token_id,
+            TreeOwnership.owner == Listing.seller,
+            or_(TreeOwnership.approved == marketplace, _approved_for_all("tree", marketplace)),
+        ),
+    )
+    lot_fillable = and_(
+        Listing.asset_type != "Tree",
+        Listing.remaining > 0,
+        exists().where(Lot.lot_id == Listing.token_id, Lot.expiry_day >= today),
+        _approved_for_all("harvest", marketplace),
+        exists().where(
+            LotBalance.lot_id == Listing.token_id,
+            LotBalance.account == Listing.seller,
+            LotBalance.balance > 0,
+        ),
+    )
+    buyable = and_(alive, or_(tree_fillable, lot_fillable))
+    match status:
+        case "closed":
+            return not_(Listing.active)
+        case "dead":
+            return and_(Listing.active, not_(alive))
+        case "stale":
+            return and_(alive, not_(buyable))
+        case "buyable":
+            return buyable
 
 
 def listings_out(

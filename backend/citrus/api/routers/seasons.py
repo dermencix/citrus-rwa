@@ -5,8 +5,8 @@ from sqlalchemy import select
 
 from citrus.api import schemas
 from citrus.api.deps import Db, IdPath, require_role
-from citrus.api.paging import PageDep
-from citrus.api.views import season_label, tree_season_out, wei
+from citrus.api.paging import UINT256_MAX, PageDep
+from citrus.api.views import SeasonState, normalize_address, season_label, tree_season_out, wei
 from citrus.db.models import (
     HarvestReport,
     ProducerAgreement,
@@ -57,8 +57,20 @@ def _get_season(db: Db, season_id: int) -> Season:
 
 
 @router.get("/seasons")
-def list_seasons(db: Db, page: PageDep) -> list[schemas.SeasonOut]:
+def list_seasons(
+    db: Db,
+    page: PageDep,
+    state: SeasonState | None = None,
+    crop: Annotated[int | None, Query(ge=0, le=65_535)] = None,
+    marketing_year: Annotated[int | None, Query(ge=0, le=65_535)] = None,
+) -> list[schemas.SeasonOut]:
     query = select(Season)
+    if state is not None:
+        query = query.where(Season.state == state)
+    if crop is not None:
+        query = query.where(Season.crop_id == crop)
+    if marketing_year is not None:
+        query = query.where(Season.marketing_year == marketing_year)
     if (after := page.after_id()) is not None:
         query = query.where(Season.season_id > after)
     seasons = page.take(
@@ -124,10 +136,21 @@ def _report_out(r: HarvestReport, evidence: ReportEvidence | None) -> schemas.Re
 def list_reports(
     db: Db,
     page: PageDep,
-    season: int | None = None,
+    season: Annotated[int | None, Query(ge=0, le=UINT256_MAX)] = None,
     report_status: Annotated[Literal["Pending", "Approved", "Rejected"] | None, Query(alias="status")] = None,
+    producer: str | None = None,
+    tree: Annotated[int | None, Query(ge=0, le=UINT256_MAX)] = None,
 ) -> list[schemas.ReportOut]:
+    """`producer` is the season's producer. Ordered by report id."""
     query = select(HarvestReport)
+    if producer is not None:
+        query = query.where(
+            HarvestReport.season_id.in_(
+                select(Season.season_id).where(Season.producer == normalize_address(producer))
+            )
+        )
+    if tree is not None:
+        query = query.where(HarvestReport.tree_id == tree)
     if season is not None:
         query = query.where(HarvestReport.season_id == season)
     if report_status is not None:
