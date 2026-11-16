@@ -12,6 +12,18 @@ export class WrongNetworkError extends Error {
   }
 }
 
+/** The wallet mined another transaction with this one's nonce ("cancel" or "replace"). */
+export class TxReplacedError extends Error {
+  override name = "TxReplacedError";
+  constructor(readonly reason: "cancelled" | "replaced") {
+    super(
+      reason === "cancelled"
+        ? "İşlem cüzdanda iptal edildi: aynı sıra numarasıyla bir iptal işlemi onaylandı, asıl çağrı çalışmadı"
+        : "İşlem cüzdanda başka bir işlemle değiştirildi: onaylanan işlem asıl çağrı değil, başarılı sayılmadı",
+    );
+  }
+}
+
 export function wrongNetworkMessage(
   walletChainId: number | undefined,
   expectedChainId: number | undefined,
@@ -141,7 +153,8 @@ const MESSAGES: Record<string, string> = {
 export type DecodedError = { message: string; errorName?: string };
 
 export function explainError(error: unknown): DecodedError {
-  if (error instanceof WrongNetworkError) return { message: error.message };
+  if (error instanceof WrongNetworkError || error instanceof TxReplacedError)
+    return { message: error.message };
   if (error instanceof BaseError) {
     // viem's last-moment check inside writeContract (chainId given, wallet elsewhere).
     const mismatch = error.walk((e) => e instanceof ChainMismatchError);

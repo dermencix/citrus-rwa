@@ -21,7 +21,7 @@ import {
 } from "../generated/contracts";
 import { api } from "./api";
 import { useAppConfig } from "./config";
-import { WrongNetworkError, explainError } from "./errors";
+import { TxReplacedError, WrongNetworkError, explainError } from "./errors";
 
 /** Errors of every Citrus contract. A revert can bubble up from a contract the call did not target
  *  (claim -> harvest token -> ERC1155InvalidReceiver), so decoding needs all of them. */
@@ -101,16 +101,24 @@ async function waitForIndexer(block: bigint): Promise<{ indexed: boolean; asOfBl
   return { indexed: false, asOfBlock };
 }
 
+/** A wallet "speed up" (repriced) is the same call; "cancel" and "replace" are other transactions. */
+export type ReplacementReason = "cancelled" | "replaced" | "repriced";
+
+export type TxReceipt = {
+  status: "success" | "reverted";
+  blockNumber: bigint;
+  transactionHash: Hash;
+  replacement?: ReplacementReason;
+};
+
 /** Everything the runner touches outside itself; `useTx` wires wagmi, tests pass fakes. */
 export type TxIo = {
   /** The chain the wallet is on right now (asked from the wallet, not a cached value). */
   walletChainId: () => Promise<number | undefined>;
   simulate: (params: AnyWrite, account: Address, chainId: number) => Promise<unknown>;
   write: (request: unknown, chainId: number) => Promise<Hash>;
-  waitForReceipt: (
-    hash: Hash,
-    chainId: number,
-  ) => Promise<{ status: "success" | "reverted"; blockNumber: bigint }>;
+  /** Receipt of the transaction that took the nonce: `replacement` is set when it is not `hash`. */
+  waitForReceipt: (hash: Hash, chainId: number) => Promise<TxReceipt>;
   waitForIndexer: (block: bigint) => Promise<{ indexed: boolean; asOfBlock: bigint | null }>;
   invalidate: () => Promise<void>;
 };
@@ -155,14 +163,32 @@ export async function runTxSteps(
       // The wallet may have switched chains while simulating (or between steps).
       await assertNetwork();
       set({ ...base, phase: "signing" });
-      const hash = await io.write(request, chainId);
-      set({ ...base, phase: "pending", hash });
-      const receipt = await io.waitForReceipt(hash, chainId);
+      const sent = await io.write(request, chainId);
+      set({ ...base, phase: "pending", hash: sent });
+      const receipt = await io.waitForReceipt(sent, chainId);
+      // From here on everything follows the transaction that was mined, which after a speed-up,
+      // cancel or replace in the wallet is not the one we sent.
+      const hash = receipt.transactionHash;
+      if (receipt.replacement === "cancelled" || receipt.replacement === "replaced") {
+        // The mined transaction is something else, which may still have changed state: refresh
+        // the read models up to it, but never count it as this step's success.
+        const { asOfBlock } = await io.waitForIndexer(receipt.blockNumber);
+        set({
+          ...base,
+          phase: "error",
+          hash,
+          error: explainError(new TxReplacedError(receipt.replacement)).message,
+          minedBlock: receipt.blockNumber,
+          asOfBlock,
+        });
+        await io.invalidate();
+        return false;
+      }
       if (receipt.status !== "success") throw new Error("İşlem zincirde geri alındı (revert)");
       lastBlock = receipt.blockNumber;
       set({ ...base, phase: "indexing", hash });
     } catch (error) {
-      set({ ...base, phase: "error", error: explainError(error).message });
+      set({ ...base, phase: "error", hash: last.hash, error: explainError(error).message });
       await io.invalidate();
       return false;
     }
@@ -191,7 +217,17 @@ export function useTx() {
           (await simulateContract(config, { ...params, account, chainId } as never)).request,
         // chainId makes viem check the wallet's chain once more as part of sending.
         write: (request, chainId) => writeContract(config, { ...(request as object), chainId } as never),
-        waitForReceipt: (hash, chainId) => waitForTransactionReceipt(config, { hash, chainId } as never),
+        waitForReceipt: async (hash, chainId) => {
+          let replacement: ReplacementReason | undefined;
+          const receipt = await waitForTransactionReceipt(config, {
+            hash,
+            chainId,
+            onReplaced: ({ reason }: { reason: ReplacementReason }) => {
+              replacement = reason;
+            },
+          } as never);
+          return { ...receipt, replacement };
+        },
         waitForIndexer,
         invalidate: () => queryClient.invalidateQueries(),
       };
