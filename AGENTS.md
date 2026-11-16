@@ -147,6 +147,7 @@ Ayarlar `CITRUS_` önekli ortam değişkenleriyle veya `backend/.env` ile deği�
 - `ml_evaluations` ve `price_forecasts` yalnızca `citrus ml run` ile yazılır; API okur. Simülasyonun önceden planladığı gelecek günlerin fiyatları API'de gösterilmez (`/analytics/prices` bugünde kesilir).
 - API okumaları istek başına tek snapshot görür (`REPEATABLE READ`); birden çok SELECT yapan uçlar indexer commit'inin ortasına düşmez.
 - API'de SIM-wei değerleri decimal **string**, gramlar `int`, adresler küçük harfli hex.
+- Kontrat → DB tip eşlemesi (Postgres tamsayıları işaretlidir; geçerli bir event projeksiyonu asla durdurmamalı): uint8 → `SmallInteger`, uint16 → `Integer`, uint32 (günler, sayaçlar) → `Uint32` (BIGINT), uint64/uint256 kimlik ve gram → `UintId` / `Grams` (NUMERIC(78,0), Python'da `int`), SIM-wei → `Uint256` (Decimal), serbest metin → `Text`. Wei değerleri Python'da `Decimal` ile toplanmaz (28 basamakta yuvarlar); `int` ile hesaplanır. API girdileri aynı aralıklarla sınırlanır (`deps.IdPath`, `Field(le=...)`): aralık dışı değer 422'dir, 500 değil. 2⁵³ üstü kimlik ve gramları API tam sayı olarak verir; tarayıcı bunları tam tutamaz (yalnızca yöneticinin basabileceği değerler).
 
 ### Bitti tanımı
 

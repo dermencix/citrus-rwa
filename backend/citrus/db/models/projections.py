@@ -6,10 +6,10 @@ PROJECTION_TABLES is wiped and replayed on rebuild or reorg.
 
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, Boolean, Integer, SmallInteger, String
+from sqlalchemy import BigInteger, Boolean, Integer, SmallInteger, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from citrus.db.base import Base, Grams, Uint256
+from citrus.db.base import Base, Grams, Uint32, Uint256, UintId
 
 NO_EXPIRY = 2**32 - 1  # CitrusMarketplace.NO_EXPIRY
 
@@ -27,7 +27,7 @@ class SimClockState(Base):
     __tablename__ = "sim_clock"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
-    today: Mapped[int] = mapped_column(Integer, default=0)
+    today: Mapped[int] = mapped_column(Uint32, default=0)
 
 
 class SimBalance(Base):
@@ -44,14 +44,14 @@ class SimSupplyEvent(Base):
     log_index: Mapped[int] = mapped_column(Integer, primary_key=True)
     to: Mapped[str] = mapped_column(String(42))
     amount: Mapped[Decimal] = mapped_column(Uint256)
-    reason: Mapped[str] = mapped_column(String(200))
+    reason: Mapped[str] = mapped_column(Text)
 
 
 class TreeOwnership(Base):
     __tablename__ = "tree_ownership"
 
-    tree_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    crop_id: Mapped[int] = mapped_column(SmallInteger)
+    tree_id: Mapped[int] = mapped_column(UintId, primary_key=True, autoincrement=False)
+    crop_id: Mapped[int] = mapped_column(Integer)
     owner: Mapped[str] = mapped_column(String(42), index=True)
     approved: Mapped[str | None] = mapped_column(String(42))
     updated_block: Mapped[int] = mapped_column(BigInteger)
@@ -62,10 +62,10 @@ class TreeOwnership(Base):
 class CropFreeze(Base):
     __tablename__ = "crop_freezes"
 
-    crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    crop_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     frozen: Mapped[bool] = mapped_column(Boolean)
     # CitrusTreeNFT.snapshotCount: snapshots started for the crop; a tree buyer passes it to `buy`.
-    snapshot_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    snapshot_count: Mapped[int] = mapped_column(Uint32, default=0, server_default="0")
 
 
 class OperatorApproval(Base):
@@ -82,28 +82,28 @@ class OperatorApproval(Base):
 class Season(Base):
     __tablename__ = "seasons"
 
-    season_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    crop_id: Mapped[int] = mapped_column(SmallInteger)
-    marketing_year: Mapped[int] = mapped_column(SmallInteger)
-    location_id: Mapped[int] = mapped_column(Integer)
+    season_id: Mapped[int] = mapped_column(UintId, primary_key=True, autoincrement=False)
+    crop_id: Mapped[int] = mapped_column(Integer)
+    marketing_year: Mapped[int] = mapped_column(Integer)
+    location_id: Mapped[int] = mapped_column(Uint32)
     producer: Mapped[str] = mapped_column(String(42))
-    window_start_day: Mapped[int] = mapped_column(Integer)
-    window_end_day: Mapped[int] = mapped_column(Integer)
-    plan_deadline_day: Mapped[int] = mapped_column(Integer)
+    window_start_day: Mapped[int] = mapped_column(Uint32)
+    window_end_day: Mapped[int] = mapped_column(Uint32)
+    plan_deadline_day: Mapped[int] = mapped_column(Uint32)
     daily_capacity: Mapped[int] = mapped_column(Integer)
-    shelf_life_days: Mapped[int] = mapped_column(Integer)
+    shelf_life_days: Mapped[int] = mapped_column(Uint32)
     storage_class: Mapped[int] = mapped_column(SmallInteger)
     state: Mapped[str] = mapped_column(String(20))
-    tree_count: Mapped[int] = mapped_column(Integer, default=0)
-    snapshotted: Mapped[int] = mapped_column(Integer, default=0)
-    planned: Mapped[int] = mapped_column(Integer, default=0)
-    approved: Mapped[int] = mapped_column(Integer, default=0)
+    tree_count: Mapped[int] = mapped_column(Uint32, default=0)
+    snapshotted: Mapped[int] = mapped_column(Uint32, default=0)
+    planned: Mapped[int] = mapped_column(Uint32, default=0)
+    approved: Mapped[int] = mapped_column(Uint32, default=0)
 
 
 class ProducerAgreement(Base):
     __tablename__ = "producer_agreements"
 
-    season_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    season_id: Mapped[int] = mapped_column(UintId, primary_key=True, autoincrement=False)
     kind: Mapped[str] = mapped_column(String(20))
     beneficiary_share_bps: Mapped[int] = mapped_column(Integer)
     fixed_fee_wei: Mapped[Decimal] = mapped_column(Uint256)
@@ -112,35 +112,35 @@ class ProducerAgreement(Base):
 class TreeSeason(Base):
     __tablename__ = "tree_seasons"
 
-    season_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    tree_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    season_id: Mapped[int] = mapped_column(UintId, primary_key=True, autoincrement=False)
+    tree_id: Mapped[int] = mapped_column(UintId, primary_key=True, autoincrement=False)
     beneficiary: Mapped[str] = mapped_column(String(42), index=True)
     planned: Mapped[bool] = mapped_column(Boolean, default=False)
-    harvest_day: Mapped[int | None] = mapped_column(Integer)
-    latest_report_id: Mapped[int | None] = mapped_column(Integer)
+    harvest_day: Mapped[int | None] = mapped_column(Uint32)
+    latest_report_id: Mapped[int | None] = mapped_column(UintId)
 
 
 class SeasonDayCapacity(Base):
     __tablename__ = "season_day_capacity"
 
-    season_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    day: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    planned: Mapped[int] = mapped_column(Integer, default=0)
+    season_id: Mapped[int] = mapped_column(UintId, primary_key=True, autoincrement=False)
+    day: Mapped[int] = mapped_column(Uint32, primary_key=True, autoincrement=False)
+    planned: Mapped[int] = mapped_column(Uint32, default=0)
 
 
 class HarvestReport(Base):
     __tablename__ = "harvest_reports"
 
-    report_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    season_id: Mapped[int] = mapped_column(Integer, index=True)
-    tree_id: Mapped[int] = mapped_column(Integer)
+    report_id: Mapped[int] = mapped_column(UintId, primary_key=True, autoincrement=False)
+    season_id: Mapped[int] = mapped_column(UintId, index=True)
+    tree_id: Mapped[int] = mapped_column(UintId)
     grams: Mapped[int] = mapped_column(Grams)
     grade: Mapped[int] = mapped_column(SmallInteger)
     report_hash: Mapped[str] = mapped_column(String(66), index=True)
     submitter: Mapped[str] = mapped_column(String(42))
     status: Mapped[str] = mapped_column(String(20))
     auditor: Mapped[str | None] = mapped_column(String(42))
-    lot_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    lot_id: Mapped[int | None] = mapped_column(UintId, index=True)
     beneficiary_grams: Mapped[int | None] = mapped_column(Grams)
     producer_grams: Mapped[int | None] = mapped_column(Grams)
     reject_reason_hash: Mapped[str | None] = mapped_column(String(66))
@@ -149,14 +149,14 @@ class HarvestReport(Base):
 class Lot(Base):
     __tablename__ = "lots"
 
-    lot_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    lot_id: Mapped[int] = mapped_column(UintId, primary_key=True, autoincrement=False)
     lot_key: Mapped[str] = mapped_column(String(66), unique=True)
-    crop_id: Mapped[int] = mapped_column(SmallInteger)
+    crop_id: Mapped[int] = mapped_column(Integer)
     grade: Mapped[int] = mapped_column(SmallInteger)
-    location_id: Mapped[int] = mapped_column(Integer)
-    harvest_week: Mapped[int] = mapped_column(Integer)
+    location_id: Mapped[int] = mapped_column(Uint32)
+    harvest_week: Mapped[int] = mapped_column(Uint32)
     storage_class: Mapped[int] = mapped_column(SmallInteger)
-    expiry_day: Mapped[int] = mapped_column(Integer)
+    expiry_day: Mapped[int] = mapped_column(Uint32)
     total_supply: Mapped[int] = mapped_column(Grams, default=0)
     approved_grams: Mapped[int] = mapped_column(Grams, default=0)
     claimed_grams: Mapped[int] = mapped_column(Grams, default=0)
@@ -168,7 +168,7 @@ class Lot(Base):
 class LotBalance(Base):
     __tablename__ = "lot_balances"
 
-    lot_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    lot_id: Mapped[int] = mapped_column(UintId, primary_key=True, autoincrement=False)
     account: Mapped[str] = mapped_column(String(42), primary_key=True)
     balance: Mapped[int] = mapped_column(Grams, default=0)
 
@@ -176,7 +176,7 @@ class LotBalance(Base):
 class Claimable(Base):
     __tablename__ = "claimables"
 
-    lot_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    lot_id: Mapped[int] = mapped_column(UintId, primary_key=True, autoincrement=False)
     account: Mapped[str] = mapped_column(String(42), primary_key=True)
     claimable: Mapped[int] = mapped_column(Grams, default=0)
     claimed: Mapped[int] = mapped_column(Grams, default=0)
@@ -185,10 +185,10 @@ class Claimable(Base):
 class Listing(Base):
     __tablename__ = "listings"
 
-    listing_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    listing_id: Mapped[int] = mapped_column(UintId, primary_key=True, autoincrement=False)
     seller: Mapped[str] = mapped_column(String(42), index=True)
     asset_type: Mapped[str] = mapped_column(String(10))
-    token_id: Mapped[int] = mapped_column(Integer)
+    token_id: Mapped[int] = mapped_column(UintId)
     remaining: Mapped[int] = mapped_column(Grams)
     price_per_unit: Mapped[Decimal] = mapped_column(Uint256)
     active: Mapped[bool] = mapped_column(Boolean)
@@ -214,7 +214,7 @@ class Trade(Base):
     block_number: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     log_index: Mapped[int] = mapped_column(Integer, primary_key=True)
     tx_hash: Mapped[str] = mapped_column(String(66))
-    listing_id: Mapped[int] = mapped_column(Integer, index=True)
+    listing_id: Mapped[int] = mapped_column(UintId, index=True)
     buyer: Mapped[str] = mapped_column(String(42))
     seller: Mapped[str] = mapped_column(String(42))
     amount: Mapped[int] = mapped_column(Grams)
@@ -225,21 +225,21 @@ class Trade(Base):
 class HalProduct(Base):
     __tablename__ = "hal_products"
 
-    crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    crop_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     grade: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
     ref_price_per_gram: Mapped[Decimal] = mapped_column(Uint256)
     daily_limit_grams: Mapped[int] = mapped_column(Grams)
     slope_bps: Mapped[int] = mapped_column(Integer)
     # Set when the reference came from the price feed (ReferenceSynced); cleared by configureProduct.
-    ref_source_day: Mapped[int | None] = mapped_column(Integer)
+    ref_source_day: Mapped[int | None] = mapped_column(Uint32)
     ref_source_hash: Mapped[str | None] = mapped_column(String(66))
 
 
 class HalDailyFill(Base):
     __tablename__ = "hal_daily_fills"
 
-    day: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    day: Mapped[int] = mapped_column(Uint32, primary_key=True, autoincrement=False)
+    crop_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     grade: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
     grams: Mapped[int] = mapped_column(Grams, default=0)
 
@@ -250,10 +250,10 @@ class HalPurchase(Base):
     block_number: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     log_index: Mapped[int] = mapped_column(Integer, primary_key=True)
     seller: Mapped[str] = mapped_column(String(42), index=True)
-    lot_id: Mapped[int] = mapped_column(Integer, index=True)
-    crop_id: Mapped[int] = mapped_column(SmallInteger)
+    lot_id: Mapped[int] = mapped_column(UintId, index=True)
+    crop_id: Mapped[int] = mapped_column(Integer)
     grade: Mapped[int] = mapped_column(SmallInteger)
-    day: Mapped[int] = mapped_column(Integer)
+    day: Mapped[int] = mapped_column(Uint32)
     grams: Mapped[int] = mapped_column(Grams)
     total_price: Mapped[Decimal] = mapped_column(Uint256)
 
@@ -265,9 +265,9 @@ class PriceFeedReport(Base):
 
     block_number: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     log_index: Mapped[int] = mapped_column(Integer, primary_key=True)
-    crop_id: Mapped[int] = mapped_column(SmallInteger, index=True)
+    crop_id: Mapped[int] = mapped_column(Integer, index=True)
     grade: Mapped[int] = mapped_column(SmallInteger)
-    day: Mapped[int] = mapped_column(Integer)
+    day: Mapped[int] = mapped_column(Uint32)
     price_per_gram: Mapped[Decimal] = mapped_column(Uint256)
     source_hash: Mapped[str] = mapped_column(String(66))
     signer: Mapped[str] = mapped_column(String(42))
@@ -277,10 +277,10 @@ class PriceFeedReport(Base):
 class PriceFeedLatest(Base):
     __tablename__ = "price_feed_latest"
 
-    crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    crop_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     grade: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
     price_per_gram: Mapped[Decimal] = mapped_column(Uint256)
-    day: Mapped[int] = mapped_column(Integer)
+    day: Mapped[int] = mapped_column(Uint32)
     source_hash: Mapped[str] = mapped_column(String(66))
 
 
@@ -291,7 +291,7 @@ class OracleConfig(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
     hal_feed: Mapped[str | None] = mapped_column(String(42))
-    heartbeat_days: Mapped[int | None] = mapped_column(Integer)
+    heartbeat_days: Mapped[int | None] = mapped_column(Uint32)
     max_deviation_bps: Mapped[int | None] = mapped_column(Integer)
 
 

@@ -309,6 +309,8 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+              "minimum": 0,
               "title": "Tree Id"
             }
           }
@@ -349,6 +351,8 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+              "minimum": 0,
               "title": "Tree Id"
             }
           }
@@ -391,6 +395,8 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+              "minimum": 0,
               "title": "Tree Id"
             }
           },
@@ -480,6 +486,8 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+              "minimum": 0,
               "title": "Season Id"
             }
           }
@@ -520,6 +528,8 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+              "minimum": 0,
               "title": "Season Id"
             }
           }
@@ -565,6 +575,8 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+              "minimum": 0,
               "title": "Season Id"
             }
           }
@@ -677,6 +689,8 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+              "minimum": 0,
               "title": "Report Id"
             }
           }
@@ -797,6 +811,8 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+              "minimum": 0,
               "title": "Lot Id"
             }
           }
@@ -888,6 +904,8 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+              "minimum": 0,
               "title": "Listing Id"
             }
           }
@@ -1248,6 +1266,8 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 65535,
+              "minimum": 0,
               "title": "Crop Id"
             }
           },
@@ -1258,7 +1278,9 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "integer",
+                  "maximum": 4294967295,
+                  "minimum": 0
                 },
                 {
                   "type": "null"
@@ -1304,6 +1326,8 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+              "minimum": 0,
               "title": "Season Id"
             }
           }
@@ -1385,6 +1409,8 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+              "minimum": 0,
               "title": "Season Id"
             }
           },
@@ -1460,6 +1486,8 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+              "minimum": 0,
               "title": "Tree Id"
             }
           }
@@ -1894,14 +1922,19 @@
         "properties": {
           "season_id": {
             "type": "integer",
+            "maximum": 1.157920892373162e77,
+            "minimum": 0.0,
             "title": "Season Id"
           },
           "tree_id": {
             "type": "integer",
+            "maximum": 1.157920892373162e77,
+            "minimum": 0.0,
             "title": "Tree Id"
           },
           "grams": {
             "type": "integer",
+            "maximum": 1.8446744073709552e19,
             "minimum": 0.0,
             "title": "Grams"
           },
@@ -1936,6 +1969,7 @@
         "properties": {
           "day": {
             "type": "integer",
+            "maximum": 4294967295.0,
             "minimum": 0.0,
             "title": "Day"
           },

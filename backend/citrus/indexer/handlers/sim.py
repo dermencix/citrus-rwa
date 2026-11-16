@@ -6,13 +6,20 @@ from citrus.db.models import ChainEvent, SimBalance, SimSupplyEvent
 from citrus.indexer.handlers import ZERO_ADDRESS, get_or_create, on
 
 
+def _add(s: Session, account: str, delta: int) -> None:
+    # Integer arithmetic: Decimal arithmetic rounds to 28 significant digits by default, and SIM-wei
+    # balances can be any uint256 (Decimal(int) itself is exact).
+    row = get_or_create(s, SimBalance, {"balance": Decimal(0)}, account=account)
+    row.balance = Decimal(int(row.balance) + delta)
+
+
 @on("MockSIM", "Transfer")
 def transfer(s: Session, e: ChainEvent) -> None:
-    value = Decimal(e.args["value"])
+    value = int(e.args["value"])
     if e.args["from"] != ZERO_ADDRESS:
-        get_or_create(s, SimBalance, {"balance": Decimal(0)}, account=e.args["from"]).balance -= value
+        _add(s, e.args["from"], -value)
     if e.args["to"] != ZERO_ADDRESS:
-        get_or_create(s, SimBalance, {"balance": Decimal(0)}, account=e.args["to"]).balance += value
+        _add(s, e.args["to"], value)
 
 
 @on("MockSIM", "SimMinted")

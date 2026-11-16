@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException
 from sqlalchemy import select
 
 from citrus.api import schemas
-from citrus.api.deps import Db, today
+from citrus.api.deps import Db, IdPath, today
 from citrus.db.models import HarvestRecommendation, HarvestRecommendationDay, Season, TreeSeason
 
 router = APIRouter(tags=["plan"])
@@ -23,7 +23,7 @@ def _mean(values: list[float]) -> float | None:
 
 
 @router.get("/seasons/{season_id}/plan")
-def season_plan(season_id: int, db: Db, account: str | None = None) -> schemas.SeasonPlanOut:
+def season_plan(season_id: IdPath, db: Db, account: str | None = None) -> schemas.SeasonPlanOut:
     season = db.get(Season, season_id)
     if season is None:
         raise HTTPException(404, "unknown season")

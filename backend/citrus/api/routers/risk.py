@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException
 from sqlalchemy import select
 
 from citrus.api import schemas
-from citrus.api.deps import Db, today
+from citrus.api.deps import Db, IdPath, today
 from citrus.db.models import HarvestRiskDay, PriceObservation, Season, WeatherDaily
 from citrus.risk.calendar import FIRST_REFERENCE_YEAR, weekly_calendar
 
@@ -21,7 +21,7 @@ LABEL = "unvalidated_rule_model"
 
 
 @router.get("/seasons/{season_id}/risk")
-def season_risk(season_id: int, db: Db) -> schemas.SeasonRiskOut:
+def season_risk(season_id: IdPath, db: Db) -> schemas.SeasonRiskOut:
     season = db.get(Season, season_id)
     if season is None:
         raise HTTPException(404, "unknown season")

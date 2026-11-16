@@ -549,6 +549,8 @@ Planlama dizileri için ayrı bir invariant paketi (`PlanningInvariants.t.sol`: 
 
 ## 9. Veritabanı modeli
 
+**Tip eşlemesi:** Kolonlar kontratın tip aralığını tam karşılar: uint8 → SMALLINT, uint16 → INTEGER, uint32 (günler, sayaçlar) → BIGINT, uint64/uint256 (kimlikler, gramlar, SIM-wei) → NUMERIC(78,0), serbest metin → TEXT. Zincirde geçerli olan bir değer projeksiyonu durduramaz. API girdileri de aynı aralıklarla sınırlanır.
+
 Her tablo için doğruluk kaynağı belirtilir:
 
 - **P (projeksiyon):** Zincirden indexer ile türetilir; elle yazılmaz.

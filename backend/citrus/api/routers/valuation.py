@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException
 from sqlalchemy import select
 
 from citrus.api import schemas
-from citrus.api.deps import Db, today
+from citrus.api.deps import Db, IdPath, today
 from citrus.api.views import wei
 from citrus.db.models import Listing, Season, Trade, TreeValuation, ValuationBasis
 from citrus.plan import valuation
@@ -123,7 +123,7 @@ def tree_values(db: Db) -> schemas.TreeValuesOut:
 
 
 @router.get("/valuation/trees/{tree_id}")
-def tree_value(tree_id: int, db: Db) -> schemas.TreeValueDetailOut:
+def tree_value(tree_id: IdPath, db: Db) -> schemas.TreeValueDetailOut:
     view = _View(db)
     out = schemas.TreeValueDetailOut(enabled=False, label=LABEL, today=view.today)
     row = next(

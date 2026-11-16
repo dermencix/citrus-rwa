@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 
 from citrus.api import schemas
-from citrus.api.deps import Db, require_role
+from citrus.api.deps import Db, IdPath, require_role
 from citrus.api.views import season_label, tree_season_out, wei
 from citrus.db.models import (
     HarvestReport,
@@ -62,12 +62,12 @@ def list_seasons(db: Db) -> list[schemas.SeasonOut]:
 
 
 @router.get("/seasons/{season_id}")
-def get_season(season_id: int, db: Db) -> schemas.SeasonOut:
+def get_season(season_id: IdPath, db: Db) -> schemas.SeasonOut:
     return _season_out(db, _get_season(db, season_id))
 
 
 @router.get("/seasons/{season_id}/trees")
-def season_trees(season_id: int, db: Db) -> list[schemas.TreeSeasonOut]:
+def season_trees(season_id: IdPath, db: Db) -> list[schemas.TreeSeasonOut]:
     _get_season(db, season_id)
     rows = db.scalars(
         select(TreeSeason).where(TreeSeason.season_id == season_id).order_by(TreeSeason.tree_id)
@@ -76,7 +76,7 @@ def season_trees(season_id: int, db: Db) -> list[schemas.TreeSeasonOut]:
 
 
 @router.get("/seasons/{season_id}/capacity")
-def season_capacity(season_id: int, db: Db) -> list[schemas.CapacityDayOut]:
+def season_capacity(season_id: IdPath, db: Db) -> list[schemas.CapacityDayOut]:
     """Every day of the harvest window with how many trees are planned on it."""
     season = _get_season(db, season_id)
     planned = {
@@ -124,7 +124,7 @@ def list_reports(
 
 
 @router.get("/reports/{report_id}")
-def get_report(report_id: int, db: Db) -> schemas.ReportOut:
+def get_report(report_id: IdPath, db: Db) -> schemas.ReportOut:
     report = db.get(HarvestReport, report_id)
     if report is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "report not found")

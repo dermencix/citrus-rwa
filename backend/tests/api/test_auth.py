@@ -116,3 +116,21 @@ def test_report_evidence_returns_stable_hash(client: TestClient, db: Session) ->
     second = client.post("/report-evidence", json=body)
     assert first.status_code == second.status_code == 201
     assert first.json() == second.json()
+
+
+def test_out_of_range_inputs_are_rejected_not_crashed(client: TestClient, db: Session) -> None:
+    """Values outside the contract's integer ranges are a 422, never a database error (500)."""
+    seed_tree_and_role(db)
+    assert sign_in(client, account=PRODUCER).status_code == 200
+    body = {"day": 2**32, "operation_type": "irrigation"}  # SimClock days are uint32
+    assert client.post("/trees/1/farm-operations", json=body).status_code == 422
+    body["day"] = 2**31  # fits uint32: accepted although it is past a signed 32-bit integer
+    assert client.post("/trees/1/farm-operations", json=body).status_code == 201
+    assert client.get("/trees/1/farm-operations").json()[0]["day"] == 2**31
+
+    for path in ("/trees/{}", "/lots/{}", "/seasons/{}", "/reports/{}", "/listings/{}"):
+        assert client.get(path.format(2**256)).status_code == 422, path
+        assert client.get(path.format(2**255)).status_code == 404, path  # in range, just unknown
+    assert client.get("/analytics/forecast", params={"crop_id": 2**16}).status_code == 422
+    evidence = {"season_id": 1, "tree_id": 1, "grams": 2**64, "grade": 1, "document": {}}
+    assert client.post("/report-evidence", json=evidence).status_code == 422

@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select
 
 from citrus.api import schemas
-from citrus.api.deps import Db, DeploymentDep, today
+from citrus.api.deps import Db, DeploymentDep, IdPath, today
 from citrus.api.views import listing_out, wei
 from citrus.db.models import Listing, Trade
 
@@ -20,7 +20,7 @@ def list_listings(db: Db, deployment: DeploymentDep, active: bool | None = None)
 
 
 @router.get("/listings/{listing_id}")
-def get_listing(listing_id: int, db: Db, deployment: DeploymentDep) -> schemas.ListingOut:
+def get_listing(listing_id: IdPath, db: Db, deployment: DeploymentDep) -> schemas.ListingOut:
     listing = db.get(Listing, listing_id)
     if listing is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "listing not found")

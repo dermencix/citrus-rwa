@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 
 from citrus.api import schemas
-from citrus.api.deps import Db, require_role
+from citrus.api.deps import Db, IdPath, require_role
 from citrus.api.views import tree_label, tree_season_out, wei
 from citrus.db.models import Crop, CropFreeze, FarmOperation, Tree, TreeOwnership, TreeSeason
 
@@ -45,7 +45,7 @@ def list_trees(db: Db) -> list[schemas.TreeOut]:
 
 
 @router.get("/{tree_id}")
-def get_tree(tree_id: int, db: Db) -> schemas.TreeOut:
+def get_tree(tree_id: IdPath, db: Db) -> schemas.TreeOut:
     out = _tree_out(db, tree_id)
     if out is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "tree not found")
@@ -68,7 +68,7 @@ def _operation_out(op: FarmOperation) -> schemas.FarmOperationOut:
 
 
 @router.get("/{tree_id}/farm-operations")
-def list_operations(tree_id: int, db: Db) -> list[schemas.FarmOperationOut]:
+def list_operations(tree_id: IdPath, db: Db) -> list[schemas.FarmOperationOut]:
     ops = db.scalars(
         select(FarmOperation)
         .where(FarmOperation.tree_id == tree_id)
@@ -79,7 +79,7 @@ def list_operations(tree_id: int, db: Db) -> list[schemas.FarmOperationOut]:
 
 @router.post("/{tree_id}/farm-operations", status_code=status.HTTP_201_CREATED)
 def add_operation(
-    tree_id: int,
+    tree_id: IdPath,
     body: schemas.FarmOperationIn,
     db: Db,
     producer: Annotated[str, Depends(require_role("PRODUCER_ROLE"))],

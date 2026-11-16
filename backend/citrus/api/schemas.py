@@ -6,6 +6,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+UINT32_MAX = 2**32 - 1
+UINT64_MAX = 2**64 - 1
+UINT256_MAX = 2**256 - 1
+
 Wei = str
 
 
@@ -167,7 +171,7 @@ OperationType = Literal["irrigation", "fertilization", "spraying", "pruning", "i
 
 
 class FarmOperationIn(BaseModel):
-    day: int = Field(ge=0)
+    day: int = Field(ge=0, le=UINT32_MAX)  # SimClock day (uint32)
     operation_type: OperationType
     quantity: str | None = Field(default=None, max_length=80)
     cost_wei: Wei = Field(default="0", pattern=r"^\d{1,78}$")
@@ -239,9 +243,9 @@ class ReportOut(BaseModel):
 
 
 class EvidenceIn(BaseModel):
-    season_id: int
-    tree_id: int
-    grams: int = Field(ge=0)
+    season_id: int = Field(ge=0, le=UINT256_MAX)
+    tree_id: int = Field(ge=0, le=UINT256_MAX)
+    grams: int = Field(ge=0, le=UINT64_MAX)  # report grams are uint64
     grade: int = Field(ge=1, le=255)
     document: dict[str, Any]
 

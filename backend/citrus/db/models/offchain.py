@@ -8,7 +8,7 @@ from sqlalchemy import JSON, DateTime, ForeignKey, Integer, Numeric, SmallIntege
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from citrus.db.base import Base, Uint256
+from citrus.db.base import Base, Uint32, Uint256, UintId
 
 JsonB = JSON().with_variant(JSONB(), "postgresql")
 
@@ -43,8 +43,8 @@ class HarvestRiskDay(Base):
 
     __tablename__ = "harvest_risk_days"
 
-    crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
-    marketing_year: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    crop_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    marketing_year: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     day: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     profile: Mapped[str] = mapped_column(String(20))
     survival: Mapped[Decimal] = mapped_column(Numeric(8, 6))  # expected share of the fruit left
@@ -65,8 +65,8 @@ class HarvestRecommendation(Base):
 
     __tablename__ = "harvest_recommendations"
 
-    crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
-    marketing_year: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    crop_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    marketing_year: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     as_of_day: Mapped[int] = mapped_column(Integer)  # SimClock day of the decision
     as_of_date: Mapped[date | None]  # the real date it stands for
     window_start_day: Mapped[int] = mapped_column(Integer)
@@ -89,8 +89,8 @@ class HarvestRecommendationDay(Base):
 
     __tablename__ = "harvest_recommendation_days"
 
-    crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
-    marketing_year: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    crop_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    marketing_year: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     day: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     mean: Mapped[Decimal] = mapped_column(Numeric(12, 6))  # E[R], SIM per expected kg
     tail90: Mapped[Decimal] = mapped_column(Numeric(12, 6))  # mean of the worst 10%
@@ -109,10 +109,10 @@ class ValuationBasis(Base):
 
     __tablename__ = "valuation_bases"
 
-    crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    crop_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     as_of_day: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     as_of_date: Mapped[date | None]  # the real date it stands for
-    marketing_year: Mapped[int] = mapped_column(SmallInteger)  # season the scenarios were built for
+    marketing_year: Mapped[int] = mapped_column(Integer)  # season the scenarios were built for
     model_version: Mapped[str] = mapped_column(String(20))
     input_hash: Mapped[str] = mapped_column(String(66))
     scenarios: Mapped[int] = mapped_column(Integer)
@@ -131,9 +131,9 @@ class TreeValuation(Base):
 
     __tablename__ = "tree_valuations"
 
-    tree_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    tree_id: Mapped[int] = mapped_column(UintId, primary_key=True, autoincrement=False)
     as_of_day: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    crop_id: Mapped[int] = mapped_column(SmallInteger, index=True)
+    crop_id: Mapped[int] = mapped_column(Integer, index=True)
     flows: Mapped[list[list[Any]]] = mapped_column(JsonB)
 
 
@@ -143,7 +143,7 @@ class PriceObservation(Base):
 
     __tablename__ = "price_observations"
 
-    crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    crop_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     grade: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
     day: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     price_per_gram_wei: Mapped[Decimal] = mapped_column(Uint256)
@@ -158,7 +158,7 @@ class PriceObservation(Base):
 class Crop(Base):
     __tablename__ = "crops"
 
-    crop_id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    crop_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     code: Mapped[str] = mapped_column(String(40), unique=True)
     name: Mapped[str] = mapped_column(String(80))
     variety: Mapped[str] = mapped_column(String(80))
@@ -179,7 +179,7 @@ class Tree(Base):
 
     __tablename__ = "trees"
 
-    tree_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    tree_id: Mapped[int] = mapped_column(UintId, primary_key=True, autoincrement=False)
     orchard_id: Mapped[int] = mapped_column(ForeignKey("orchards.orchard_id"))
     crop_id: Mapped[int] = mapped_column(ForeignKey("crops.crop_id"))
     planting_year: Mapped[int] = mapped_column(SmallInteger)
@@ -192,7 +192,7 @@ class FarmOperation(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tree_id: Mapped[int] = mapped_column(ForeignKey("trees.tree_id"), index=True)
-    day: Mapped[int] = mapped_column(Integer)
+    day: Mapped[int] = mapped_column(Uint32)
     operation_type: Mapped[str] = mapped_column(String(40))
     quantity: Mapped[str | None] = mapped_column(String(80))
     cost_wei: Mapped[Decimal] = mapped_column(Uint256, default=0)

@@ -8,12 +8,13 @@ so the page never knows more than a participant could on that day.
 import math
 from datetime import date, timedelta
 from decimal import Decimal
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import select
 
 from citrus.api import schemas
-from citrus.api.deps import Db, today
+from citrus.api.deps import UINT16_MAX, UINT32_MAX, Db, today
 from citrus.api.views import wei
 from citrus.db.models import Crop, MlEvaluation, PriceForecast, PriceObservation
 
@@ -53,7 +54,11 @@ def _scaled(price_wei: int, log_ratio: Decimal) -> str:
 
 
 @router.get("/analytics/forecast")
-def forecast(db: Db, crop_id: int, day: int | None = None) -> schemas.ForecastOut:
+def forecast(
+    db: Db,
+    crop_id: Annotated[int, Query(ge=0, le=UINT16_MAX)],
+    day: Annotated[int | None, Query(ge=0, le=UINT32_MAX)] = None,
+) -> schemas.ForecastOut:
     now = today(db)
     if day is not None and day > now:
         # The answer would include the planned (future) price of the origin week.

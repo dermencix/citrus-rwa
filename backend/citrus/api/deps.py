@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import Cookie, Depends, HTTPException, status
+from fastapi import Path as PathParam
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -81,3 +82,11 @@ def require_role(role_name: str, contract: str = "CitrusSeasonManager") -> Calla
         return user
 
     return dependency
+
+
+# Contract integer ranges (M2 review): out-of-range input is a 422, never a database error (500).
+UINT16_MAX = 2**16 - 1
+UINT32_MAX = 2**32 - 1
+UINT64_MAX = 2**64 - 1
+UINT256_MAX = 2**256 - 1
+IdPath = Annotated[int, PathParam(ge=0, le=UINT256_MAX)]  # tree, lot, season, report, listing ids (uint256)

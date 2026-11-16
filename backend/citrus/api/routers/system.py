@@ -75,7 +75,7 @@ def indexer_status(db: Db, settings: SettingsDep) -> schemas.IndexerStatusOut:
 
 @router.get("/sim/supply")
 def sim_supply(db: Db) -> schemas.SimSupplyOut:
-    total = sum((row.balance for row in db.scalars(select(SimBalance))), start=0)
+    total = sum(int(row.balance) for row in db.scalars(select(SimBalance)))  # exact, not Decimal
     mints = db.scalars(select(SimSupplyEvent).order_by(SimSupplyEvent.block_number, SimSupplyEvent.log_index))
     return schemas.SimSupplyOut(
         total_supply=wei(total),

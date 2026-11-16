@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select
 
 from citrus.api import schemas
-from citrus.api.deps import Db, today
+from citrus.api.deps import Db, IdPath, today
 from citrus.api.views import lot_out
 from citrus.db.models import HarvestReport, Lot, LotBalance
 
@@ -16,7 +16,7 @@ def list_lots(db: Db) -> list[schemas.LotOut]:
 
 
 @router.get("/{lot_id}")
-def get_lot(lot_id: int, db: Db) -> schemas.LotDetailOut:
+def get_lot(lot_id: IdPath, db: Db) -> schemas.LotDetailOut:
     lot = db.get(Lot, lot_id)
     if lot is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "lot not found")
