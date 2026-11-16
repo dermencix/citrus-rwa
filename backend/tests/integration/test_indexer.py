@@ -43,6 +43,7 @@ from citrus.indexer import service
 from citrus.indexer.projector import project, reset_projections
 from citrus.indexer.service import index_once, indexer_lock, rebuild
 from citrus.indexer.verify import verify
+from citrus.metadata import store as metadata_store
 from tests.conftest import truncate_all
 from tests.integration.anvil import local_chain
 
@@ -99,6 +100,11 @@ def test_projections_match_chain_after_lifecycle(chain: tuple[Registry, Settings
         season = s.scalars(select(Season)).one()
         assert (season.state, season.tree_count, season.approved) == ("Finalized", 1, 1)
         assert s.scalars(select(TreeSeason)).one().beneficiary == AYSE
+
+        # The indexer published the lot's metadata document (trees are published by seed).
+        doc = metadata_store.document(s, metadata_store.LOT, lot.lot_id)
+        assert doc is not None and doc.version == 1
+        assert doc.document["properties"]["expiry_day"] == lot.expiry_day
 
 
 def test_reindexing_and_rebuild_change_nothing(chain: tuple[Registry, Settings], engine: Engine) -> None:

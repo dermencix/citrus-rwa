@@ -8,9 +8,10 @@ import typer
 from alembic import command
 from alembic.config import Config
 
-from citrus.config import BACKEND_ROOT, REPO_ROOT, get_settings
+from citrus.config import BACKEND_ROOT, REPO_ROOT, Settings, get_settings
 
 if TYPE_CHECKING:
+    from citrus.chain.registry import Registry
     from citrus.data.datasets import CropSeries
     from citrus.simulation.scenario import ScenarioV2
 
@@ -36,10 +37,31 @@ def seed(scenario: Path | None = None) -> None:
     from citrus.scenario.seed import load_scenario
     from citrus.scenario.seed import seed as seed_scenario
 
-    spec = load_scenario(scenario or get_settings().scenario_file)
+    settings = get_settings()
+    spec = load_scenario(scenario or settings.scenario_file)
     with session_scope() as s:
-        seed_scenario(s, spec)
+        seed_scenario(s, spec, settings.public_base_url)
     typer.echo(f"Seeded scenario {spec.name}: {len(spec.trees)} tree(s)")
+
+
+def _checked_registry(settings: Settings) -> Registry:
+    """Registry after the startup check: deployments file, ABIs, handlers, node. Fatal problems
+    stop the command instead of indexing into silently wrong or missing data."""
+    from citrus.chain.registry import DeploymentError
+    from citrus.indexer.checks import startup_problems
+    from citrus.indexer.service import make_registry
+
+    try:
+        registry = make_registry(settings)
+    except DeploymentError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    problems = startup_problems(registry, settings)
+    for p in problems:
+        typer.echo(f"{'error' if p.fatal else 'warning'}: {p.message}", err=True)
+    if any(p.fatal for p in problems):
+        raise typer.Exit(1)
+    return registry
 
 
 @app.command()
@@ -47,10 +69,10 @@ def index(follow: bool = typer.Option(False, help="Keep polling for new blocks."
     """Ingest new chain events and update projections."""
     from citrus.db.session import get_engine
     from citrus.indexer.service import follow as follow_chain
-    from citrus.indexer.service import index_once, make_registry
+    from citrus.indexer.service import index_once
 
     settings = get_settings()
-    registry = make_registry(settings)
+    registry = _checked_registry(settings)
     if follow:
         import logging
 
@@ -68,9 +90,9 @@ def index(follow: bool = typer.Option(False, help="Keep polling for new blocks."
 def index_rebuild() -> None:
     """Wipe projections and replay every stored chain event."""
     from citrus.db.session import get_engine
-    from citrus.indexer.service import make_registry, rebuild
+    from citrus.indexer.service import rebuild
 
-    projected = rebuild(get_engine(), make_registry(get_settings()))
+    projected = rebuild(get_engine(), _checked_registry(get_settings()))
     typer.echo(f"Rebuilt projections from {projected} event(s)")
 
 
@@ -78,11 +100,11 @@ def index_rebuild() -> None:
 def verify() -> None:
     """Compare projections with live contract state; exit 1 on any difference."""
     from citrus.db.session import session_scope
-    from citrus.indexer.service import make_registry
     from citrus.indexer.verify import verify as verify_db
 
+    registry = _checked_registry(get_settings())
     with session_scope() as s:
-        diffs = verify_db(s, make_registry(get_settings()))
+        diffs = verify_db(s, registry)
     for line in diffs:
         typer.echo(line)
     if diffs:

@@ -3,9 +3,13 @@ import secrets
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from citrus.db.models import AuthNonce, AuthSession, User
+
+SERIALIZATION_FAILURE = "40001"  # SQLSTATE
 
 
 def utcnow() -> datetime:
@@ -26,19 +30,23 @@ def issue_nonce(s: Session, ttl_seconds: int) -> AuthNonce:
 
 
 def consume_nonce(s: Session, nonce: str) -> bool:
-    """Single use: the nonce is deleted whether or not it is still valid."""
-    row = s.get(AuthNonce, nonce)
-    if row is None:
-        return False
-    s.delete(row)
-    s.flush()
-    return row.expires_at > utcnow()
+    """Single use: the nonce is deleted whether or not it is still valid. One atomic statement; a
+    concurrent consumer of the same nonce under REPEATABLE READ gets a serialization failure
+    (`is_serialization_failure`) instead of a second success."""
+    expires_at = s.execute(
+        delete(AuthNonce).where(AuthNonce.nonce == nonce).returning(AuthNonce.expires_at)
+    ).scalar_one_or_none()
+    return expires_at is not None and expires_at > utcnow()
+
+
+def is_serialization_failure(exc: DBAPIError) -> bool:
+    return getattr(exc.orig, "sqlstate", None) == SERIALIZATION_FAILURE
 
 
 def create_session(s: Session, address: str, ttl_seconds: int) -> str:
-    if s.get(User, address) is None:
-        s.add(User(address=address))
-        s.flush()
+    # Two first sign-ins of one address may race: no primary-key error (under REPEATABLE READ the
+    # loser gets a serialization failure, which the caller retries).
+    s.execute(insert(User).values(address=address).on_conflict_do_nothing(index_elements=[User.address]))
     token = secrets.token_urlsafe(32)
     s.add(
         AuthSession(

@@ -16,6 +16,26 @@ export class ApiError extends Error {
   }
 }
 
+/** Largest page the API serves (`paging.PAGE_MAX`). */
+export const PAGE_SIZE = 1000;
+const NEXT_CURSOR = "X-Next-Cursor";
+
+/** Fetches every page of a keyset-paginated list: the API sets `X-Next-Cursor` while more rows
+ *  follow, and the next request passes it as `after`. */
+export async function allPages<T>(
+  fetchPage: (after: string | undefined) => Promise<{ data?: T[]; error?: unknown; response: Response }>,
+): Promise<T[]> {
+  const rows: T[] = [];
+  let after: string | undefined;
+  for (;;) {
+    const result = await fetchPage(after);
+    rows.push(...(await unwrap(Promise.resolve(result))));
+    const next = result.response.headers.get(NEXT_CURSOR);
+    if (!next) return rows;
+    after = next;
+  }
+}
+
 /** Unwraps an openapi-fetch result, throwing on non-2xx so TanStack Query sees an error. */
 export async function unwrap<T>(
   promise: Promise<{ data?: T; error?: unknown; response: Response }>,

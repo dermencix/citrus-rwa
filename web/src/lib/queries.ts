@@ -2,7 +2,7 @@
  *  after a transaction refreshes all read models. */
 import { useQuery } from "@tanstack/react-query";
 
-import { api, unwrap } from "./api";
+import { allPages, api, PAGE_SIZE, unwrap } from "./api";
 
 const KEY = "api";
 
@@ -27,7 +27,10 @@ export const useMe = () =>
   });
 
 export const useTrees = () =>
-  useQuery({ queryKey: [KEY, "trees"], queryFn: () => unwrap(api.GET("/trees")) });
+  useQuery({
+    queryKey: [KEY, "trees"],
+    queryFn: () => allPages((after) => api.GET("/trees", { params: { query: { limit: PAGE_SIZE, after } } })),
+  });
 
 export const useTree = (treeId: number) =>
   useQuery({
@@ -43,7 +46,11 @@ export const useFarmOperations = (treeId: number) =>
   });
 
 export const useSeasons = () =>
-  useQuery({ queryKey: [KEY, "seasons"], queryFn: () => unwrap(api.GET("/seasons")) });
+  useQuery({
+    queryKey: [KEY, "seasons"],
+    queryFn: () =>
+      allPages((after) => api.GET("/seasons", { params: { query: { limit: PAGE_SIZE, after } } })),
+  });
 
 export const useSeason = (seasonId: number) =>
   useQuery({
@@ -55,7 +62,11 @@ export const useSeasonTrees = (seasonId: number) =>
   useQuery({
     queryKey: [KEY, "seasons", seasonId, "trees"],
     queryFn: () =>
-      unwrap(api.GET("/seasons/{season_id}/trees", { params: { path: { season_id: seasonId } } })),
+      allPages((after) =>
+        api.GET("/seasons/{season_id}/trees", {
+          params: { path: { season_id: seasonId }, query: { limit: PAGE_SIZE, after } },
+        }),
+      ),
   });
 
 export const useSeasonCapacity = (seasonId: number) =>
@@ -68,10 +79,15 @@ export const useSeasonCapacity = (seasonId: number) =>
 export const useReports = (query: { season?: number; status?: "Pending" | "Approved" | "Rejected" } = {}) =>
   useQuery({
     queryKey: [KEY, "reports", query],
-    queryFn: () => unwrap(api.GET("/reports", { params: { query } })),
+    queryFn: () =>
+      allPages((after) => api.GET("/reports", { params: { query: { ...query, limit: PAGE_SIZE, after } } })),
   });
 
-export const useLots = () => useQuery({ queryKey: [KEY, "lots"], queryFn: () => unwrap(api.GET("/lots")) });
+export const useLots = () =>
+  useQuery({
+    queryKey: [KEY, "lots"],
+    queryFn: () => allPages((after) => api.GET("/lots", { params: { query: { limit: PAGE_SIZE, after } } })),
+  });
 
 export const useLot = (lotId: number, enabled = true) =>
   useQuery({
@@ -94,13 +110,19 @@ export const useListings = (active?: boolean) =>
   useQuery({
     queryKey: [KEY, "listings", active],
     queryFn: async () => {
-      const rows = await unwrap(api.GET("/listings", { params: { query: { active } } }));
+      const rows = await allPages((after) =>
+        api.GET("/listings", { params: { query: { active, limit: PAGE_SIZE, after } } }),
+      );
       return active ? rows.filter((l) => l.alive) : rows;
     },
   });
 
 export const useTrades = () =>
-  useQuery({ queryKey: [KEY, "trades"], queryFn: () => unwrap(api.GET("/trades")) });
+  useQuery({
+    queryKey: [KEY, "trades"],
+    queryFn: () =>
+      allPages((after) => api.GET("/trades", { params: { query: { limit: PAGE_SIZE, after } } })),
+  });
 
 export const useCrops = () =>
   useQuery({ queryKey: [KEY, "crops"], queryFn: () => unwrap(api.GET("/crops")) });

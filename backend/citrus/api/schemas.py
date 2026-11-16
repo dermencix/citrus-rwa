@@ -13,6 +13,16 @@ UINT256_MAX = 2**256 - 1
 Wei = str
 
 
+class ProblemOut(BaseModel):
+    message: str
+    fatal: bool
+
+
+class HealthOut(BaseModel):
+    status: Literal["ok", "degraded"]
+    problems: list[ProblemOut] = []
+
+
 class ClockOut(BaseModel):
     day: int
     date: date | None

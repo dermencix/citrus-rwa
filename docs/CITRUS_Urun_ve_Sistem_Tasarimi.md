@@ -362,6 +362,8 @@ Indexer, backend projesinin içinde `citrus index [--follow]` komutuyla çalış
 - **Reorg:** Her turda son alınan bloğun hash'i zincirle karşılaştırılır. Uyuşmazlıkta hash'i hâlâ eşleşen son bloğa geri dönülür, sonraki ham event'ler silinir ve projeksiyonlar yeniden üretilir. Anvil'de reorg doğal olarak oluşmaz; testlerde `evm_snapshot` / `evm_revert` ile taklit edilir.
 - Onay derinliği `CITRUS_CONFIRMATIONS` ile ayarlanır (Anvil'de 0).
 - `citrus verify`, projeksiyonları `eth_call` ile zincirdeki gerçek durumla karşılaştırır ve her farkı raporlar.
+- **Veri sessizce atlanmaz:** ABI'nin çözemediği bir log'da ham alım durur (`UnknownEvent`, o turun hiçbir satırı yazılmaz). Ne handler'ı ne de gerekçeli `IGNORED_EVENTS` kaydı olan bir event'te projeksiyon durur (`UnhandledEvent`).
+- **Başlangıç kontrolü (`indexer/checks.py`):** deploy dosyası (varlığı, alanları, chain id'nin `CITRUS_CHAIN_ID` ile uyumu), node'un chain id'si, her adreste kontrat kodu; ABI'lerin `contracts/out` ile ve handler'larla uyumu. `citrus index`, `index-rebuild` ve `verify` ölümcül sorunda exit 1 ile durur. API açılışta sorunları loglar, `/health`'te `degraded` + sorun listesi döner ve okumaya devam eder. API deploy dosyasını değişiklik zamanına göre yeniden okur (dev-reset sonrası eski adreslerde kalmaz).
 
 ### 7.4. Kimlik doğrulama (SIWE)
 
@@ -376,8 +378,12 @@ Cüzdan bağlamak, backend'e kimlik kanıtlamak anlamına gelmez. Giriş **Sign-
 ### 7.5. NFT metadata
 
 - `tokenURI(id) = baseURI + id + ".json"`.
-- Değişmeyen temel özellikler (kimlik, tür, çeşit, dikim yılı, bahçe) **sürümlenmiş statik JSON** dosyalarında tutulur (`/metadata/v1/trees/42.json`).
-- Değişken bilgiler (bakım, sağlık, hasat geçmişi) API'den gelir ve metadata içinde bağlantı olarak verilir.
+- Değişmeyen temel özellikler (kimlik, tür, çeşit, dikim yılı, bahçe; partide zincirdeki spesifikasyon) **sürümlenmiş statik JSON** belgelerinde tutulur (`metadata_documents` tablosu).
+  - Her sürüm değişmez. İçerik değişirse yeni sürüm yazılır, eski sürüm silinmez ve düzenlenmez.
+  - `/metadata/v1/trees/42.json` (tokenURI) en son sürümü verir; `/metadata/v1/trees/42/v3.json` her zaman aynı belgeyi verir.
+  - Yoldaki `v1` belge şemasının sürümüdür. İçeriği `properties.metadata_version` ve `properties.content_hash` (kanonik JSON'un SHA-256'sı) adlandırır.
+  - Belgeleri ağaçlar için `citrus seed` / `citrus simulate`, partiler için indexer yayınlar; API yalnızca okur.
+- Değişken bilgiler (sahip, bakım, sağlık, hasat geçmişi, partinin süresi dolmuş olup olmadığı) belgeye alan olarak girmez; API'den gelir ve `properties.live` altında bağlantı olarak verilir.
 
 ---
 
@@ -563,7 +569,8 @@ Tablolar `backend/citrus/db/models/` altındadır; şema Alembic migration'ları
 | `scenario` | `name`, `start_date` (SimClock gün 0) | O |
 | `crops` | `crop_id`, `code`, `name`, `variety` | O |
 | `orchards` | `orchard_id`, `name`, `location_id`, `region`, `producer_address` | O |
-| `trees` | `tree_id` (= token id), `orchard_id`, `crop_id`, `planting_year`, `expected_yield_kg`, `metadata_version` | O |
+| `trees` | `tree_id` (= token id), `orchard_id`, `crop_id`, `planting_year`, `expected_yield_kg`, `metadata_version` (son yayımlanan sürüm) | O |
+| `metadata_documents` | (`kind`, `token_id`, `version`), `content_hash`, `document`; değişmez sürümler (§7.5) | O |
 | `farm_operations` | `tree_id`, `day`, `operation_type`, `quantity`, `cost_wei`, `evidence_ref`, `created_by` | O |
 | `report_evidence` | `report_hash` (zincire yazılan hash), `payload` (tam belge) | O |
 | `users`, `auth_nonces`, `sessions` | adres, SIWE nonce, oturum token özeti | O |

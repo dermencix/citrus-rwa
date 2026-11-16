@@ -15,6 +15,7 @@ from citrus.config import Settings
 from citrus.db.session import session_scope
 from citrus.indexer.ingest import ChainChangedDuringIngest, IngestResult, ingest
 from citrus.indexer.projector import project, reset_projections
+from citrus.metadata.store import publish_lots
 
 log = logging.getLogger("citrus.indexer")
 
@@ -57,7 +58,13 @@ def indexer_lock(engine: Engine, chain_id: int) -> Iterator[None]:
 def index_once(engine: Engine, registry: Registry, settings: Settings) -> IndexRun:
     chain_id = registry.deployment.chain_id
     with indexer_lock(engine, chain_id):
-        return _index_once(engine, registry, settings, chain_id)
+        run = _index_once(engine, registry, settings, chain_id)
+        if run.projected:
+            # Lots come from the chain, so their metadata documents are published here. Not part of
+            # the projection: its own transaction, and rebuilds never touch it (ADR-0001).
+            with session_scope(engine) as s:
+                publish_lots(s, settings.public_base_url)
+        return run
 
 
 def _index_once(engine: Engine, registry: Registry, settings: Settings, chain_id: int) -> IndexRun:

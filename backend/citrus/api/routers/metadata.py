@@ -1,84 +1,81 @@
-"""NFT metadata (design doc §7.5): versioned static traits from the database, plus links to the API
-for data that changes (owner, seasons, farm operations)."""
+"""NFT metadata (design doc §7.5). Read-only: documents are published as immutable versions by
+`citrus seed` / `citrus simulate` (trees) and the indexer (lots).
+
+- `/metadata/v1/trees/42.json` (the contract's tokenURI): the latest version of a token that exists.
+- `/metadata/v1/trees/42/v3.json`: exactly version 3, the same bytes forever.
+
+`v1` in the path is the document schema; `properties.metadata_version` and `content_hash` name the
+content. Data that changes (owner, seasons, lot status) is linked under `properties.live`.
+"""
 
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
 
-from citrus.api.deps import Db, SettingsDep, today
-from citrus.api.views import tree_label
-from citrus.db.models import Crop, Lot, Orchard, Tree
-from citrus.domain.lots import lot_status
+from citrus.api.deps import Db
+from citrus.api.paging import UINT256_MAX
+from citrus.db.models import Lot, MetadataDocument, Tree
+from citrus.metadata.store import LOT, TREE, document
 
 router = APIRouter(prefix="/metadata/v1", tags=["metadata"])
 
-GRADES = {1: "A", 2: "B", 3: "C"}
-STORAGE_CLASSES = {1: "Soğuk depo", 2: "Ortam sıcaklığı"}
+
+def _not_found() -> HTTPException:
+    return HTTPException(status.HTTP_404_NOT_FOUND, "unknown token")
 
 
 def _token_id(raw: str, *, allow_hex: bool) -> int:
-    """`42.json`, or for ERC-1155 the spec's 64-char hex `{id}` (`000...02a.json`)."""
-    value = raw.removesuffix(".json")
+    """`42`, or for ERC-1155 the spec's 64-char hex `{id}` (`000...02a`)."""
     try:
-        if allow_hex and len(value) == 64:
-            return int(value, 16)
-        return int(value)
+        value = int(raw, 16) if allow_hex and len(raw) == 64 else int(raw)
     except ValueError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown token") from exc
+        raise _not_found() from exc
+    if not 0 <= value <= UINT256_MAX:
+        raise _not_found()
+    return value
+
+
+def _version(raw: str) -> int:
+    """`v3.json` -> 3."""
+    value = raw.removesuffix(".json")
+    if not value.startswith("v") or not value[1:].isdigit() or not 1 <= int(value[1:]) <= 2**31 - 1:
+        raise _not_found()
+    return int(value[1:])
+
+
+def _out(row: MetadataDocument | None) -> dict[str, Any]:
+    if row is None:
+        raise _not_found()
+    out = dict(row.document)
+    out["properties"] = {
+        **out.get("properties", {}),
+        "metadata_version": row.version,
+        "content_hash": row.content_hash,
+    }
+    return out
 
 
 @router.get("/trees/{token}")
-def tree_metadata(token: str, db: Db, settings: SettingsDep) -> dict[str, Any]:
-    tree_id = _token_id(token, allow_hex=False)
-    tree = db.get(Tree, tree_id)
-    if tree is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "tree not found")
-    crop = db.get(Crop, tree.crop_id)
-    orchard = db.get(Orchard, tree.orchard_id)
-    base = settings.public_base_url
-    return {
-        "name": tree_label(tree_id),
-        "description": "Citrus simülasyon ağacı. Gerçek mülkiyet veya gelir hakkı vermez.",
-        "external_url": f"{base}/trees/{tree_id}",
-        "attributes": [
-            {"trait_type": "Ürün", "value": crop.name if crop else None},
-            {"trait_type": "Çeşit", "value": crop.variety if crop else None},
-            {"trait_type": "Bahçe", "value": orchard.name if orchard else None},
-            {"trait_type": "Bölge", "value": orchard.region if orchard else None},
-            {"trait_type": "Dikim yılı", "value": tree.planting_year, "display_type": "number"},
-            {"trait_type": "Tahmini verim (kg)", "value": tree.expected_yield_kg, "display_type": "number"},
-        ],
-        "properties": {
-            "metadata_version": tree.metadata_version,
-            "live": {
-                "tree": f"{base}/trees/{tree_id}",
-                "farm_operations": f"{base}/trees/{tree_id}/farm-operations",
-            },
-        },
-    }
+def tree_metadata(token: str, db: Db) -> dict[str, Any]:
+    tree_id = _token_id(token.removesuffix(".json"), allow_hex=False)
+    if db.get(Tree, tree_id) is None:
+        raise _not_found()
+    return _out(document(db, TREE, tree_id))
+
+
+@router.get("/trees/{token}/{version}")
+def tree_metadata_version(token: str, version: str, db: Db) -> dict[str, Any]:
+    return _out(document(db, TREE, _token_id(token, allow_hex=False), _version(version)))
 
 
 @router.get("/lots/{token}")
-def lot_metadata(token: str, db: Db, settings: SettingsDep) -> dict[str, Any]:
-    lot_id = _token_id(token, allow_hex=True)
-    lot = db.get(Lot, lot_id)
-    if lot is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "lot not found")
-    crop = db.get(Crop, lot.crop_id)
-    crop_name = f"{crop.name} ({crop.variety})" if crop else f"Ürün {lot.crop_id}"
-    return {
-        "name": f"{crop_name} · {GRADES.get(lot.grade, lot.grade)} · hafta {lot.harvest_week}",
-        "description": "Citrus standart ürün partisi. 1 birim = 1 gram. Simülasyon ürünüdür.",
-        "decimals": 0,
-        "external_url": f"{settings.public_base_url}/lots/{lot_id}",
-        "properties": {
-            "crop_id": lot.crop_id,
-            "grade": GRADES.get(lot.grade, str(lot.grade)),
-            "location_id": lot.location_id,
-            "harvest_week": lot.harvest_week,
-            "storage": STORAGE_CLASSES.get(lot.storage_class, str(lot.storage_class)),
-            "expiry_day": lot.expiry_day,
-            "status": lot_status(today(db), lot.expiry_day, lot.total_supply),
-            "unit": "g",
-        },
-    }
+def lot_metadata(token: str, db: Db) -> dict[str, Any]:
+    lot_id = _token_id(token.removesuffix(".json"), allow_hex=True)
+    if db.get(Lot, lot_id) is None:
+        raise _not_found()
+    return _out(document(db, LOT, lot_id))
+
+
+@router.get("/lots/{token}/{version}")
+def lot_metadata_version(token: str, version: str, db: Db) -> dict[str, Any]:
+    return _out(document(db, LOT, _token_id(token, allow_hex=True), _version(version)))

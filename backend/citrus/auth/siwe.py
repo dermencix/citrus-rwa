@@ -14,6 +14,7 @@ from eth_account.messages import encode_defunct
 HEADER_SUFFIX = " wants you to sign in with your Ethereum account:"
 ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
 NONCE_RE = re.compile(r"^[A-Za-z0-9]{8,}$")
+CHAIN_ID_RE = re.compile(r"^[1-9][0-9]{0,19}$")  # decimal, no sign, spaces or leading zeros
 CLOCK_SKEW = timedelta(minutes=5)
 
 
@@ -73,47 +74,80 @@ def _parse_time(value: str) -> datetime:
     return parsed
 
 
+REQUIRED_FIELDS = ("URI", "Version", "Chain ID", "Nonce", "Issued At")
+OPTIONAL_FIELDS = ("Expiration Time", "Not Before", "Request ID")
+
+
+class _Lines:
+    def __init__(self, text: str):
+        self.lines = text.split("\n")
+        self.i = 0
+
+    def peek(self) -> str | None:
+        return self.lines[self.i] if self.i < len(self.lines) else None
+
+    def take(self, what: str) -> str:
+        line = self.peek()
+        if line is None:
+            raise SiweError(f"missing {what}")
+        self.i += 1
+        return line
+
+    def blank(self, after: str) -> None:
+        if self.take(f"blank line after {after}") != "":
+            raise SiweError(f"expected a blank line after {after}")
+
+
 def parse_message(text: str) -> SiweMessage:
-    lines = text.split("\n")
-    if len(lines) < 7 or not lines[0].endswith(HEADER_SUFFIX):
+    """Strict EIP-4361: the exact line layout `to_text` writes. Every field appears once, in the
+    specified order; no extra, repeated or reordered lines and no extra blank lines. A lenient
+    parser would let the signed text and the checked values differ (e.g. two `Chain ID` lines)."""
+    lines = _Lines(text)
+    header = lines.take("header")
+    domain = header.removesuffix(HEADER_SUFFIX)
+    if domain == header or not domain:
         raise SiweError("not a SIWE message")
-    domain = lines[0].removesuffix(HEADER_SUFFIX)
-    address = lines[1]
+    address = lines.take("address")
     if not ADDRESS_RE.match(address):
         raise SiweError("invalid address")
+    lines.blank("address")
 
-    try:
-        uri_index = next(i for i, line in enumerate(lines) if line.startswith("URI: "))
-    except StopIteration as exc:
-        raise SiweError("missing URI") from exc
-    statement_lines = [line for line in lines[2:uri_index] if line]
-    statement = "\n".join(statement_lines) or None
+    statement = None
+    if not (lines.peek() or "").startswith("URI: "):
+        statement = lines.take("statement")
+        if not statement:
+            raise SiweError("unexpected blank line")
+        lines.blank("statement")
 
     fields: dict[str, str] = {}
-    resources: list[str] = []
-    in_resources = False
-    for line in lines[uri_index:]:
-        if in_resources:
-            if not line.startswith("- "):
-                raise SiweError("invalid resource line")
-            resources.append(line[2:])
-        elif line == "Resources:":
-            in_resources = True
-        else:
-            key, sep, value = line.partition(": ")
-            if not sep:
-                raise SiweError(f"invalid line: {line!r}")
-            fields[key] = value
+    for key in REQUIRED_FIELDS:
+        line = lines.take(key)
+        if not line.startswith(f"{key}: "):
+            raise SiweError(f"expected {key}, got {line!r}")
+        fields[key] = line.removeprefix(f"{key}: ")
+    for key in OPTIONAL_FIELDS:
+        line = lines.peek()
+        if line is not None and line.startswith(f"{key}: "):
+            fields[key] = line.removeprefix(f"{key}: ")
+            lines.i += 1
 
-    for required in ("URI", "Version", "Chain ID", "Nonce", "Issued At"):
-        if required not in fields:
-            raise SiweError(f"missing {required}")
+    resources: list[str] = []
+    if lines.peek() == "Resources:":
+        lines.i += 1
+        while (line := lines.peek()) is not None and line.startswith("- "):
+            resources.append(line.removeprefix("- "))
+            lines.i += 1
+        if not resources:
+            raise SiweError("empty resources")
+    if (line := lines.peek()) is not None:
+        raise SiweError(f"unexpected line: {line!r}")
+
+    if fields["Version"] != "1":
+        raise SiweError("unsupported version")
     if not NONCE_RE.match(fields["Nonce"]):
         raise SiweError("invalid nonce")
-    try:
-        chain_id = int(fields["Chain ID"])
-    except ValueError as exc:
-        raise SiweError("invalid chain id") from exc
+    if not CHAIN_ID_RE.match(fields["Chain ID"]):
+        raise SiweError("invalid chain id")
 
     return SiweMessage(
         domain=domain,
@@ -121,7 +155,7 @@ def parse_message(text: str) -> SiweMessage:
         statement=statement,
         uri=fields["URI"],
         version=fields["Version"],
-        chain_id=chain_id,
+        chain_id=int(fields["Chain ID"]),
         nonce=fields["Nonce"],
         issued_at=_parse_time(fields["Issued At"]),
         expiration_time=_parse_time(fields["Expiration Time"]) if "Expiration Time" in fields else None,

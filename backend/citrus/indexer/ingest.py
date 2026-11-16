@@ -23,6 +23,10 @@ class ChainChangedDuringIngest(RuntimeError):
     """The chain kept changing while blocks were scanned; nothing was stored. Retry later."""
 
 
+class UnknownEvent(RuntimeError):
+    """A log of one of our contracts that the ABIs cannot decode; nothing of the scan is stored."""
+
+
 @dataclass
 class IngestResult:
     from_block: int | None = None
@@ -150,7 +154,14 @@ def _scan(
         for log in logs:
             decoded = registry.decode(log)
             if decoded is None:
-                continue
+                # Only our contracts' logs are requested, so this is an event missing from the ABI
+                # (stale `citrus sync-abis`, or a deployment that doesn't match the ABIs). Skipping
+                # it would lose it for good once the cursor moves on.
+                raise UnknownEvent(
+                    f"unknown event from {log['address']} at block {log['blockNumber']} "
+                    f"(topic {hex0x(log['topics'][0]) if log['topics'] else 'none'}); "
+                    "run `forge build` and `citrus sync-abis`, or check the deployments file"
+                )
             log_blocks[decoded.block_number] = decoded.block_hash
             if decoded.tx_hash not in tx_from:
                 tx_from[decoded.tx_hash] = str(w3.eth.get_transaction(decoded.tx_hash)["from"]).lower()  # type: ignore[arg-type]

@@ -3,6 +3,7 @@ from sqlalchemy import select
 
 from citrus.api import schemas
 from citrus.api.deps import Db, IdPath, today
+from citrus.api.paging import PageDep
 from citrus.api.views import lot_out
 from citrus.db.models import HarvestReport, Lot, LotBalance
 
@@ -10,9 +11,14 @@ router = APIRouter(prefix="/lots", tags=["lots"])
 
 
 @router.get("")
-def list_lots(db: Db) -> list[schemas.LotOut]:
+def list_lots(db: Db, page: PageDep) -> list[schemas.LotOut]:
     day = today(db)
-    return [lot_out(lot, day) for lot in db.scalars(select(Lot).order_by(Lot.lot_id))]
+    query = select(Lot)
+    if (after := page.after_id()) is not None:
+        query = query.where(Lot.lot_id > after)
+    rows = db.scalars(query.order_by(Lot.lot_id).limit(page.fetch)).all()
+    lots = page.take(rows, lambda lot: str(lot.lot_id))
+    return [lot_out(lot, day) for lot in lots]
 
 
 @router.get("/{lot_id}")

@@ -55,12 +55,24 @@ class Deployment:
 
     @classmethod
     def from_file(cls, path: Path) -> Deployment:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return cls(
-            chain_id=int(data["chainId"]),
-            start_block=int(data.get("startBlock", 0)),
-            addresses={name: Web3.to_checksum_address(data[name]) for name in CONTRACT_NAMES},
-        )
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            missing = [name for name in CONTRACT_NAMES if name not in data]
+            if missing or "chainId" not in data:
+                raise DeploymentError(f"{path} lacks {', '.join(missing or ['chainId'])}; redeploy")
+            return cls(
+                chain_id=int(data["chainId"]),
+                start_block=int(data.get("startBlock", 0)),
+                addresses={name: Web3.to_checksum_address(data[name]) for name in CONTRACT_NAMES},
+            )
+        except FileNotFoundError as exc:
+            raise DeploymentError(f"no deployments file at {path}; deploy first (dev-reset)") from exc
+        except (ValueError, TypeError) as exc:
+            raise DeploymentError(f"invalid deployments file {path}: {exc}") from exc
+
+
+class DeploymentError(RuntimeError):
+    """The deployments file is missing, incomplete or malformed."""
 
 
 @dataclass(frozen=True)
@@ -141,5 +153,5 @@ class Registry:
         )
 
 
-def make_web3(rpc_url: str) -> Web3:
-    return Web3(Web3.HTTPProvider(rpc_url, request_kwargs={"timeout": 30}))
+def make_web3(rpc_url: str, timeout: float = 30) -> Web3:
+    return Web3(Web3.HTTPProvider(rpc_url, request_kwargs={"timeout": timeout}))

@@ -7,13 +7,20 @@ from citrus.api.views import wei
 from citrus.chain.registry import make_web3
 from citrus.db.models import Actor, ChainEvent, Crop, IndexerState, SimBalance, SimSupplyEvent
 from citrus.domain.calendar import day_to_date
+from citrus.indexer.checks import service_problems
 
 router = APIRouter(tags=["system"])
 
 
 @router.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+def health(settings: SettingsDep) -> schemas.HealthOut:
+    """Always 200 while the API runs; `degraded` lists what the startup check finds now (wrong
+    deployments file, stale ABIs, unhandled events, node offline)."""
+    problems = service_problems(settings)
+    return schemas.HealthOut(
+        status="degraded" if problems else "ok",
+        problems=[schemas.ProblemOut(message=p.message, fatal=p.fatal) for p in problems],
+    )
 
 
 @router.get("/clock")

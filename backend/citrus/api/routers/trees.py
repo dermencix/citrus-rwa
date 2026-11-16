@@ -1,55 +1,82 @@
+from collections import defaultdict
 from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, union
 
 from citrus.api import schemas
 from citrus.api.deps import Db, IdPath, require_role
+from citrus.api.paging import PageDep
 from citrus.api.views import tree_label, tree_season_out, wei
 from citrus.db.models import Crop, CropFreeze, FarmOperation, Tree, TreeOwnership, TreeSeason
 
 router = APIRouter(prefix="/trees", tags=["trees"])
 
 
-def _tree_out(db: Db, tree_id: int) -> schemas.TreeOut | None:
-    tree = db.get(Tree, tree_id)
-    ownership = db.get(TreeOwnership, tree_id)
-    if tree is None and ownership is None:
-        return None
-    crop_id = tree.crop_id if tree else ownership.crop_id if ownership else None
-    crop = db.get(Crop, crop_id) if crop_id else None
-    freeze = db.get(CropFreeze, crop_id) if crop_id else None
-    seasons = db.scalars(
-        select(TreeSeason).where(TreeSeason.tree_id == tree_id).order_by(TreeSeason.season_id)
-    )
-    return schemas.TreeOut(
-        tree_id=tree_id,
-        label=tree_label(tree_id),
-        crop=schemas.CropOut(crop_id=crop.crop_id, code=crop.code, name=crop.name, variety=crop.variety)
-        if crop
-        else None,
-        orchard_id=tree.orchard_id if tree else None,
-        planting_year=tree.planting_year if tree else None,
-        expected_yield_kg=tree.expected_yield_kg if tree else None,
-        owner=ownership.owner if ownership else None,
-        transfers_frozen=bool(freeze and freeze.frozen),
-        seasons=[tree_season_out(ts) for ts in seasons],
-    )
+def _crop_out(crop: Crop) -> schemas.CropOut:
+    return schemas.CropOut(crop_id=crop.crop_id, code=crop.code, name=crop.name, variety=crop.variety)
+
+
+def _trees_out(db: Db, tree_ids: list[int]) -> list[schemas.TreeOut]:
+    """A fixed number of queries for any number of trees (was five per tree)."""
+    if not tree_ids:
+        return []
+    trees = {t.tree_id: t for t in db.scalars(select(Tree).where(Tree.tree_id.in_(tree_ids)))}
+    owners = {
+        o.tree_id: o for o in db.scalars(select(TreeOwnership).where(TreeOwnership.tree_id.in_(tree_ids)))
+    }
+    crops = {c.crop_id: c for c in db.scalars(select(Crop))}
+    freezes = {f.crop_id: f for f in db.scalars(select(CropFreeze))}
+    seasons: dict[int, list[TreeSeason]] = defaultdict(list)
+    for ts in db.scalars(
+        select(TreeSeason)
+        .where(TreeSeason.tree_id.in_(tree_ids))
+        .order_by(TreeSeason.tree_id, TreeSeason.season_id)
+    ):
+        seasons[ts.tree_id].append(ts)
+
+    out = []
+    for tree_id in tree_ids:
+        tree, ownership = trees.get(tree_id), owners.get(tree_id)
+        if tree is None and ownership is None:
+            continue
+        crop_id = tree.crop_id if tree else ownership.crop_id if ownership else None
+        crop = crops.get(crop_id) if crop_id else None
+        freeze = freezes.get(crop_id) if crop_id else None
+        out.append(
+            schemas.TreeOut(
+                tree_id=tree_id,
+                label=tree_label(tree_id),
+                crop=_crop_out(crop) if crop else None,
+                orchard_id=tree.orchard_id if tree else None,
+                planting_year=tree.planting_year if tree else None,
+                expected_yield_kg=tree.expected_yield_kg if tree else None,
+                owner=ownership.owner if ownership else None,
+                transfers_frozen=bool(freeze and freeze.frozen),
+                seasons=[tree_season_out(ts) for ts in seasons[tree_id]],
+            )
+        )
+    return out
 
 
 @router.get("")
-def list_trees(db: Db) -> list[schemas.TreeOut]:
-    ids = set(db.scalars(select(Tree.tree_id))) | set(db.scalars(select(TreeOwnership.tree_id)))
-    return [out for tree_id in sorted(ids) if (out := _tree_out(db, tree_id)) is not None]
+def list_trees(db: Db, page: PageDep) -> list[schemas.TreeOut]:
+    # A tree is known from the off-chain registry, the chain, or both.
+    known = union(select(Tree.tree_id.label("tree_id")), select(TreeOwnership.tree_id)).subquery()
+    query = select(known.c.tree_id)
+    if (after := page.after_id()) is not None:
+        query = query.where(known.c.tree_id > after)
+    ids = page.take(db.scalars(query.order_by(known.c.tree_id).limit(page.fetch)).all(), str)
+    return _trees_out(db, list(ids))
 
 
 @router.get("/{tree_id}")
 def get_tree(tree_id: IdPath, db: Db) -> schemas.TreeOut:
-    out = _tree_out(db, tree_id)
-    if out is None:
+    out = _trees_out(db, [tree_id])
+    if not out:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "tree not found")
-    return out
+    return out[0]
 
 
 def _operation_out(op: FarmOperation) -> schemas.FarmOperationOut:

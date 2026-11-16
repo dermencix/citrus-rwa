@@ -10,6 +10,7 @@ from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from citrus.db.models import Actor, Crop, Orchard, Scenario, Tree
+from citrus.metadata.store import publish_all
 
 
 class CropSpec(BaseModel):
@@ -65,7 +66,7 @@ def seed_actors(s: Session, actors: list[ActorSpec]) -> None:
     s.flush()
 
 
-def seed(s: Session, spec: ScenarioSpec) -> None:
+def seed(s: Session, spec: ScenarioSpec, base_url: str) -> None:
     s.merge(Scenario(id=1, name=spec.name, start_date=spec.start_date))
     seed_actors(s, spec.actors)
     for c in spec.crops:
@@ -89,6 +90,8 @@ def seed(s: Session, spec: ScenarioSpec) -> None:
                 crop_id=t.crop,
                 planting_year=t.planting_year,
                 expected_yield_kg=t.expected_yield_kg,
-                metadata_version=1,
             )
         )
+    s.flush()
+    # A changed trait (or crop/orchard name) becomes a new metadata version, never an edit.
+    publish_all(s, base_url)

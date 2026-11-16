@@ -3,7 +3,7 @@ from sqlalchemy import select
 
 from citrus.api import schemas
 from citrus.api.deps import Db, DeploymentDep, today
-from citrus.api.views import listing_out, normalize_address, tree_season_out, wei
+from citrus.api.views import listings_out, normalize_address, tree_season_out, wei
 from citrus.db.models import Claimable, Listing, Lot, LotBalance, SimBalance, TreeOwnership, TreeSeason
 from citrus.domain.lots import lot_status
 
@@ -56,10 +56,12 @@ def portfolio(address: str, db: Db, deployment: DeploymentDep) -> schemas.Portfo
                 .order_by(TreeSeason.season_id, TreeSeason.tree_id)
             )
         ],
-        listings=[
-            listing_out(db, listing, marketplace, day)
-            for listing in db.scalars(
+        listings=listings_out(
+            db,
+            db.scalars(
                 select(Listing).where(Listing.seller == account, Listing.active).order_by(Listing.listing_id)
-            )
-        ],
+            ).all(),
+            marketplace,
+            day,
+        ),
     )

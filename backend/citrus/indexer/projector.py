@@ -4,7 +4,7 @@ from sqlalchemy import delete, select, tuple_
 from sqlalchemy.orm import Session
 
 from citrus.db.models import PROJECTION_TABLES, ChainEvent
-from citrus.indexer.handlers import handler_for
+from citrus.indexer.handlers import IGNORED_EVENTS, UnhandledEvent, handler_for
 from citrus.indexer.ingest import get_state
 
 
@@ -31,6 +31,11 @@ def project(s: Session, chain_id: int, *, batch_size: int = 1_000) -> int:
             if handler is not None:
                 handler(s, event)
                 s.flush()
+            elif (event.contract, event.event_name) not in IGNORED_EVENTS:
+                raise UnhandledEvent(
+                    f"{event.contract}.{event.event_name} at block {event.block_number} has no handler; "
+                    "add one (and its verify coverage) or list it in IGNORED_EVENTS"
+                )
             state.projected_block = event.block_number
             state.projected_log_index = event.log_index
             applied += 1

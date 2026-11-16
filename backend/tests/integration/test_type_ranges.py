@@ -7,15 +7,16 @@ from collections.abc import Iterator
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select
+from sqlalchemy.orm import Session
 from web3 import Web3
 from web3.types import TxParams
 
 from citrus.api.app import create_app
-from citrus.api.deps import get_db, get_deployment
+from citrus.api.deps import get_db, get_deployment, request_session
 from citrus.chain.registry import Registry
 from citrus.config import Settings
 from citrus.db.models import Lot, LotBalance, SimClockState, SimSupplyEvent, TreeOwnership
-from citrus.db.session import make_sessionmaker, session_scope
+from citrus.db.session import session_scope
 from citrus.indexer.service import index_once
 from citrus.indexer.verify import verify
 from tests.conftest import truncate_all
@@ -77,11 +78,9 @@ def test_extreme_but_valid_values_project_and_verify(
 
     # The API returns them as exact integers (JSON has no size limit; browsers lose precision past 2**53).
     app = create_app()
-    session_factory = make_sessionmaker(engine)
 
-    def db() -> Iterator[object]:
-        with session_factory() as session:
-            yield session
+    def db() -> Iterator[Session]:
+        yield from request_session(engine)
 
     app.dependency_overrides[get_db] = db
     app.dependency_overrides[get_deployment] = lambda: registry.deployment

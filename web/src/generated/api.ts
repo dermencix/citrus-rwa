@@ -11,7 +11,11 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Health */
+    /**
+     * Health
+     * @description Always 200 while the API runs; `degraded` lists what the startup check finds now (wrong
+     *     deployments file, stale ABIs, unhandled events, node offline).
+     */
     get: operations["health_health_get"];
     put?: never;
     post?: never;
@@ -426,7 +430,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List Trades */
+    /**
+     * List Trades
+     * @description Chain order; the cursor is `block-logIndex` of the last trade.
+     */
     get: operations["list_trades_trades_get"];
     put?: never;
     post?: never;
@@ -712,6 +719,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/metadata/v1/trees/{token}/{version}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Tree Metadata Version */
+    get: operations["tree_metadata_version_metadata_v1_trees__token___version__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/metadata/v1/lots/{token}": {
     parameters: {
       query?: never;
@@ -721,6 +745,23 @@ export interface paths {
     };
     /** Lot Metadata */
     get: operations["lot_metadata_metadata_v1_lots__token__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/metadata/v1/lots/{token}/{version}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Lot Metadata Version */
+    get: operations["lot_metadata_version_metadata_v1_lots__token___version__get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -1081,6 +1122,19 @@ export interface components {
       /** Block Number */
       block_number: number;
     };
+    /** HealthOut */
+    HealthOut: {
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "ok" | "degraded";
+      /**
+       * Problems
+       * @default []
+       */
+      problems: components["schemas"]["ProblemOut"][];
+    };
     /** HolderOut */
     HolderOut: {
       /** Account */
@@ -1431,6 +1485,13 @@ export interface components {
       series: components["schemas"]["PriceSeriesOut"][];
       /** Hal Daily */
       hal_daily: components["schemas"]["HalDayOut"][];
+    };
+    /** ProblemOut */
+    ProblemOut: {
+      /** Message */
+      message: string;
+      /** Fatal */
+      fatal: boolean;
     };
     /** ProvenanceOut */
     ProvenanceOut: {
@@ -1881,9 +1942,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": {
-            [key: string]: string;
-          };
+          "application/json": components["schemas"]["HealthOut"];
         };
       };
     };
@@ -2103,7 +2162,10 @@ export interface operations {
   };
   list_trees_trees_get: {
     parameters: {
-      query?: never;
+      query?: {
+        limit?: number;
+        after?: string | null;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -2117,6 +2179,15 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["TreeOut"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -2222,7 +2293,10 @@ export interface operations {
   };
   list_seasons_seasons_get: {
     parameters: {
-      query?: never;
+      query?: {
+        limit?: number;
+        after?: string | null;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -2236,6 +2310,15 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["SeasonOut"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -2273,7 +2356,10 @@ export interface operations {
   };
   season_trees_seasons__season_id__trees_get: {
     parameters: {
-      query?: never;
+      query?: {
+        limit?: number;
+        after?: string | null;
+      };
       header?: never;
       path: {
         season_id: number;
@@ -2338,6 +2424,8 @@ export interface operations {
       query?: {
         season?: number | null;
         status?: ("Pending" | "Approved" | "Rejected") | null;
+        limit?: number;
+        after?: string | null;
       };
       header?: never;
       path?: never;
@@ -2433,7 +2521,10 @@ export interface operations {
   };
   list_lots_lots_get: {
     parameters: {
-      query?: never;
+      query?: {
+        limit?: number;
+        after?: string | null;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -2447,6 +2538,15 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["LotOut"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -2486,6 +2586,8 @@ export interface operations {
     parameters: {
       query?: {
         active?: boolean | null;
+        limit?: number;
+        after?: string | null;
       };
       header?: never;
       path?: never;
@@ -2548,6 +2650,8 @@ export interface operations {
     parameters: {
       query?: {
         listing?: number | null;
+        limit?: number;
+        after?: string | null;
       };
       header?: never;
       path?: never;
@@ -3000,12 +3104,80 @@ export interface operations {
       };
     };
   };
+  tree_metadata_version_metadata_v1_trees__token___version__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        token: string;
+        version: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   lot_metadata_metadata_v1_lots__token__get: {
     parameters: {
       query?: never;
       header?: never;
       path: {
         token: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  lot_metadata_version_metadata_v1_lots__token___version__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        token: string;
+        version: string;
       };
       cookie?: never;
     };

@@ -10,6 +10,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from citrus.chain.registry import CONTRACT_NAMES
 from citrus.db.base import Base
 from citrus.db.models import ChainEvent
 
@@ -42,12 +43,33 @@ def handler_for(contract: str, event: str) -> Handler | None:
     return HANDLERS.get((contract, event))
 
 
+# Events the projection deliberately does not follow. Anything in a contract ABI must be either
+# handled or listed here: the projector stops on any other event instead of dropping it, and the
+# startup check (`citrus.indexer.checks`) reports the gap before indexing starts.
+IGNORED_EVENTS: dict[tuple[str, str], str] = {
+    **{(c, "RoleAdminChanged"): "role hierarchy is fixed at deploy" for c in CONTRACT_NAMES},
+    ("MockSIM", "Approval"): "allowances are read from the chain by the wallet flow",
+    ("CitrusHarvestToken", "URI"): "metadata URLs are served by the API (design doc §7.5)",
+    ("CitrusTreeNFT", "BaseURISet"): "metadata URLs are served by the API (design doc §7.5)",
+    ("CitrusMarketplace", "FeeSet"): "the fee is part of each Trade event",
+    ("CitrusMarketplace", "TreasurySet"): "the treasury is part of each SIM transfer",
+    ("CitrusPriceFeed", "EIP712DomainChanged"): "the signing domain is read from the chain by the feeder",
+}
+
+
+class UnhandledEvent(RuntimeError):
+    """A stored event with neither a handler nor an IGNORED_EVENTS entry: the projection would
+    silently diverge from the chain, so it stops instead."""
+
+
 # Import modules for their @on registrations.
 from citrus.indexer.handlers import clock, feed, hal, harvest, market, roles, seasons, sim, trees  # noqa: E402
 
 __all__ = [
     "HANDLERS",
+    "IGNORED_EVENTS",
     "ZERO_ADDRESS",
+    "UnhandledEvent",
     "clock",
     "feed",
     "get_or_create",

@@ -184,7 +184,23 @@ class Tree(Base):
     crop_id: Mapped[int] = mapped_column(ForeignKey("crops.crop_id"))
     planting_year: Mapped[int] = mapped_column(SmallInteger)
     expected_yield_kg: Mapped[int] = mapped_column(Integer)
+    # Latest published version of this tree's metadata document (MetadataDocument).
     metadata_version: Mapped[int] = mapped_column(SmallInteger, default=1)
+
+
+class MetadataDocument(Base):
+    """Published NFT metadata (design doc §7.5): one immutable row per content version; a change
+    of content is a new version, never an update. Written by `citrus seed` / `citrus simulate`
+    (trees) and the indexer (lots); the API only reads."""
+
+    __tablename__ = "metadata_documents"
+
+    kind: Mapped[str] = mapped_column(String(10), primary_key=True)  # "tree" | "lot"
+    token_id: Mapped[int] = mapped_column(UintId, primary_key=True, autoincrement=False)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    content_hash: Mapped[str] = mapped_column(String(64))  # sha256 of the canonical JSON
+    document: Mapped[dict[str, Any]] = mapped_column(JsonB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class FarmOperation(Base):

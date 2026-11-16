@@ -27,6 +27,7 @@ from web3 import Web3
 from web3.contract.contract import ContractFunction
 
 from citrus.chain.registry import Registry
+from citrus.config import get_settings
 from citrus.data.series import WeekPoint, content_hash, week_rows
 from citrus.db.models import (
     Actor,
@@ -45,6 +46,7 @@ from citrus.db.models import (
 )
 from citrus.db.session import session_scope
 from citrus.domain.evidence import evidence_hash
+from citrus.metadata.store import publish_trees
 from citrus.oracle.feeder import Feeder, Report
 from citrus.plan import allocate, cvar, recommend, track, valuation
 from citrus.plan import scenarios as plan_scenarios
@@ -230,9 +232,10 @@ class Simulator:
                         crop_id=t.crop_id,
                         planting_year=t.planting_year,
                         expected_yield_kg=t.expected_yield_kg,
-                        metadata_version=1,
                     )
                 )
+            # Lots appear on chain later; the indexer publishes theirs.
+            publish_trees(s, get_settings().public_base_url)
 
     def plan(self) -> int:
         """Season calendars and the reference price series; returns the last simulated day."""

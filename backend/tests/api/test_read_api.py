@@ -17,6 +17,7 @@ from citrus.db.models import (
     Tree,
     TreeOwnership,
 )
+from citrus.metadata.store import publish_all
 from tests.conftest import MARKETPLACE
 
 AYSE = "0x15d34aaf54267db7d7c367839aaf71a00a2c6a65"
@@ -118,6 +119,8 @@ def test_lot_detail_has_provenance(client: TestClient, db: Session) -> None:
 
 def test_metadata_endpoints(client: TestClient, db: Session) -> None:
     seed(db)
+    publish_all(db, "http://api.test")
+    db.commit()
     tree = client.get("/metadata/v1/trees/1.json")
     assert tree.status_code == 200
     assert tree.json()["name"] == "TREE-0001"

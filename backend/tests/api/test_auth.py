@@ -1,16 +1,25 @@
+import threading
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from typing import Any
 
+import pytest
 from eth_account import Account
 from eth_account.messages import encode_defunct
 from eth_account.signers.local import LocalAccount
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx2 import Response
+from sqlalchemy import Engine, func, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from citrus.api.deps import SESSION_COOKIE
-from citrus.auth.sessions import utcnow
+from citrus.api.deps import SESSION_COOKIE, begin_snapshot, get_db
+from citrus.auth.sessions import consume_nonce, is_serialization_failure, issue_nonce, utcnow
 from citrus.auth.siwe import SiweMessage
-from citrus.db.models import Crop, Orchard, RoleAssignment, Tree
+from citrus.db.models import AuthSession, Crop, Orchard, RoleAssignment, Tree, User
+from citrus.db.session import make_sessionmaker
 from citrus.indexer.handlers.roles import ROLE_BY_HASH
 
 PRODUCER = Account.from_key("0x" + "51" * 32)
@@ -134,3 +143,97 @@ def test_out_of_range_inputs_are_rejected_not_crashed(client: TestClient, db: Se
     assert client.get("/analytics/forecast", params={"crop_id": 2**16}).status_code == 422
     evidence = {"season_id": 1, "tree_id": 1, "grams": 2**64, "grade": 1, "document": {}}
     assert client.post("/report-evidence", json=evidence).status_code == 422
+
+
+def signed_body(issued: dict[str, Any], account: LocalAccount = PRODUCER) -> dict[str, str]:
+    msg = SiweMessage(
+        domain=issued["domain"],
+        address=account.address,
+        uri=issued["uri"],
+        chain_id=issued["chain_id"],
+        nonce=issued["nonce"],
+        issued_at=utcnow(),
+        expiration_time=utcnow() + timedelta(minutes=5),
+    )
+    text = msg.to_text()
+    signature = "0x" + account.sign_message(encode_defunct(text=text)).signature.hex().removeprefix("0x")
+    return {"message": text, "signature": signature}
+
+
+def test_second_consumer_of_a_nonce_gets_a_serialization_failure(engine: Engine, db: Session) -> None:
+    """Why `/auth/verify` retries: under REPEATABLE READ the loser of a nonce race cannot just see
+    zero deleted rows; PostgreSQL reports 40001."""
+    nonce = issue_nonce(db, 60).nonce
+    db.commit()
+    factory = make_sessionmaker(engine)
+    with factory() as first, factory() as second:
+        begin_snapshot(first)
+        begin_snapshot(second)
+        second.execute(select(1))  # second's snapshot predates first's commit
+        assert consume_nonce(first, nonce)
+        first.commit()
+        with pytest.raises(DBAPIError) as failure:
+            consume_nonce(second, nonce)
+        assert is_serialization_failure(failure.value)
+        second.rollback()
+        begin_snapshot(second)
+        assert not consume_nonce(second, nonce)  # a fresh snapshot sees it gone
+
+
+def test_concurrent_sign_ins_with_one_nonce(client: TestClient, engine: Engine, db: Session) -> None:
+    """M2 review: two overlapping requests with one signed message used to end in a 500
+    (SerializationFailure). Exactly one signs in; the other gets a 401."""
+    body = signed_body(client.get("/auth/nonce").json())
+    both_have_snapshots = threading.Barrier(2, timeout=10)
+
+    def overlapping_db() -> Iterator[Session]:
+        session = make_sessionmaker(engine)()
+        begin_snapshot(session)
+        session.execute(select(1))  # take the snapshot, then wait for the other request's
+        both_have_snapshots.wait()
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    app: FastAPI = client.app  # type: ignore[assignment]
+    app.dependency_overrides[get_db] = overlapping_db
+    with ThreadPoolExecutor(2) as pool:
+        responses = list(pool.map(lambda _: client.post("/auth/verify", json=body), range(2)))
+
+    assert sorted(r.status_code for r in responses) == [200, 401], [r.text for r in responses]
+    loser = next(r for r in responses if r.status_code == 401)
+    assert "nonce" in loser.json()["detail"]
+    db.expire_all()
+    assert db.scalar(select(func.count()).select_from(AuthSession)) == 1
+
+
+def test_concurrent_first_sign_ins_of_one_address(client: TestClient, engine: Engine, db: Session) -> None:
+    """Two nonces, one new address, overlapping: both sign in; the user row is created once."""
+    bodies = [signed_body(client.get("/auth/nonce").json()) for _ in range(2)]
+    both_have_snapshots = threading.Barrier(2, timeout=10)
+
+    def overlapping_db() -> Iterator[Session]:
+        session = make_sessionmaker(engine)()
+        begin_snapshot(session)
+        session.execute(select(1))
+        both_have_snapshots.wait()
+        try:
+            yield session
+            session.commit()
+        finally:
+            session.close()
+
+    app: FastAPI = client.app  # type: ignore[assignment]
+    app.dependency_overrides[get_db] = overlapping_db
+    with ThreadPoolExecutor(2) as pool:
+        responses = list(pool.map(lambda b: client.post("/auth/verify", json=b), bodies))
+
+    assert [r.status_code for r in responses] == [200, 200], [r.text for r in responses]
+    db.expire_all()
+    assert db.scalar(select(func.count()).select_from(User)) == 1
+    assert db.scalar(select(func.count()).select_from(AuthSession)) == 2

@@ -5,21 +5,26 @@ from typing import Annotated
 
 from fastapi import Cookie, Depends, HTTPException, status
 from fastapi import Path as PathParam
-from sqlalchemy import select
+from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from citrus.auth.sessions import session_address
-from citrus.chain.registry import Deployment
+from citrus.chain.registry import Deployment, DeploymentError
 from citrus.config import Settings, get_settings
 from citrus.db.models import RoleAssignment, Scenario, SimClockState
 from citrus.db.session import get_engine, make_sessionmaker
 
 
-def get_db() -> Iterator[Session]:
-    session = make_sessionmaker(get_engine())()
-    # One snapshot per request: an endpoint that runs several SELECTs must not straddle an
-    # indexer commit (e.g. a claim seen in `claimables` but not yet in `lot_balances`).
+def begin_snapshot(session: Session) -> None:
+    """One snapshot per transaction: an endpoint that runs several SELECTs must not straddle an
+    indexer commit (e.g. a claim seen in `claimables` but not yet in `lot_balances`). Called again
+    after a rollback, because the next transaction gets a fresh connection."""
     session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+
+
+def request_session(engine: Engine) -> Iterator[Session]:
+    session = make_sessionmaker(engine)()
+    begin_snapshot(session)
     try:
         yield session
         session.commit()
@@ -30,16 +35,30 @@ def get_db() -> Iterator[Session]:
         session.close()
 
 
+def get_db() -> Iterator[Session]:
+    yield from request_session(get_engine())
+
+
 SESSION_COOKIE = "citrus_session"
 
 
-@lru_cache
-def _deployment(path: str) -> Deployment:
+@lru_cache(maxsize=8)
+def _deployment(path: str, mtime_ns: int) -> Deployment:
     return Deployment.from_file(Path(path))
 
 
 def get_deployment(settings: Annotated[Settings, Depends(get_settings)]) -> Deployment:
-    return _deployment(str(settings.deployments_file))
+    """Keyed on the file's modification time: a redeploy (dev-reset rewrites the file with new
+    addresses) is picked up without restarting the API."""
+    path = settings.deployments_file
+    try:
+        mtime_ns = path.stat().st_mtime_ns
+    except FileNotFoundError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, f"no deployments file at {path}") from exc
+    try:
+        return _deployment(str(path), mtime_ns)
+    except DeploymentError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
 
 
 Db = Annotated[Session, Depends(get_db)]
