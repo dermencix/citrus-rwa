@@ -2,10 +2,11 @@ from fastapi import APIRouter
 from sqlalchemy import select
 
 from citrus.api import schemas
+from citrus.api.chain_state import read_chain_state
 from citrus.api.deps import Db, DeploymentDep, SettingsDep, scenario, today
 from citrus.api.views import wei
 from citrus.chain.registry import make_web3
-from citrus.db.models import Actor, ChainEvent, Crop, IndexerState, SimBalance, SimSupplyEvent
+from citrus.db.models import Actor, Crop, IndexerState, SimBalance, SimSupplyEvent
 from citrus.domain.calendar import day_to_date
 from citrus.indexer.checks import service_problems
 
@@ -60,22 +61,17 @@ def indexer_status(db: Db, settings: SettingsDep) -> schemas.IndexerStatusOut:
     except Exception:  # node down: still report the database side
         head = None
     last = state.last_ingested_block if state else None
-    projected = (state.projected_block, state.projected_log_index) if state else (-1, -1)
-    newest_event = db.execute(
-        select(ChainEvent.block_number, ChainEvent.log_index)
-        .where(ChainEvent.chain_id == settings.chain_id)
-        .order_by(ChainEvent.block_number.desc(), ChainEvent.log_index.desc())
-        .limit(1)
-    ).first()
-    # Every ingested event is projected: read models are current up to the last ingested block.
-    caught_up = newest_event is None or tuple(newest_event) == projected
+    chain = read_chain_state(db, settings.chain_id)
     return schemas.IndexerStatusOut(
         chain_id=settings.chain_id,
         head_block=head,
         last_ingested_block=last,
-        projected_block=projected[0],
-        projected_log_index=projected[1],
-        synced_block=(last if caught_up else projected[0]) if last is not None else None,
+        projected_block=state.projected_block if state else -1,
+        projected_log_index=state.projected_log_index if state else -1,
+        as_of_block=chain.as_of_block,
+        as_of_block_hash=chain.as_of_block_hash,
+        sync_status=chain.sync_status,
+        deployment_id=chain.deployment_id,
         lag_blocks=head - last if head is not None and last is not None else None,
     )
 

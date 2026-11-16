@@ -34,19 +34,77 @@ def test_crops_are_listed(client: TestClient, db: Session) -> None:
     assert [c["code"] for c in client.get("/crops").json()] == ["WASHINGTON", "VALENCIA"]
 
 
-def test_synced_block_waits_for_projection(client: TestClient, db: Session) -> None:
+def _hash(n: int) -> str:
+    return "0x" + f"{n:064x}"
+
+
+def test_as_of_block_waits_for_projection(client: TestClient, db: Session) -> None:
     db.add(_event(5, 0))
     db.add(_event(7, 2))
-    db.add(IndexerState(chain_id=31337, last_ingested_block=9, projected_block=5, projected_log_index=0))
+    db.add(
+        IndexerState(
+            chain_id=31337,
+            last_ingested_block=9,
+            last_ingested_hash=_hash(9),
+            start_block_hash=_hash(1),
+            projected_block=5,
+            projected_log_index=0,
+        )
+    )
     db.commit()
     # Block 7 is ingested but not projected yet: read models are only current up to block 5.
-    assert client.get("/indexer/status").json()["synced_block"] == 5
+    body = client.get("/indexer/status").json()
+    assert (body["as_of_block"], body["as_of_block_hash"], body["sync_status"]) == (
+        5,
+        "0x" + "00" * 32,
+        "projecting",
+    )
+    assert body["deployment_id"] == f"31337:{_hash(1)}"
 
     state = db.get(IndexerState, 31337)
     assert state is not None
     state.projected_block, state.projected_log_index = 7, 2
     db.commit()
-    assert client.get("/indexer/status").json()["synced_block"] == 9
+    body = client.get("/indexer/status").json()
+    assert (body["as_of_block"], body["as_of_block_hash"], body["sync_status"]) == (9, _hash(9), "synced")
+
+
+def test_every_read_says_which_chain_state_it_reflects(client: TestClient, db: Session) -> None:
+    """Lets the web tell "not mined" from "mined, not indexed yet", and notice a chain reset."""
+    response = client.get("/crops")
+    assert response.headers["X-Citrus-Sync-Status"] == "empty"
+    assert "X-Citrus-As-Of-Block" not in response.headers
+    assert "X-Citrus-Deployment" not in response.headers
+
+    db.add(_event(3, 0))
+    db.add(
+        IndexerState(
+            chain_id=31337,
+            last_ingested_block=4,
+            last_ingested_hash=_hash(4),
+            start_block_hash=_hash(1),
+            projected_block=3,
+            projected_log_index=0,
+        )
+    )
+    db.commit()
+    headers = client.get("/crops").headers
+    assert headers["X-Citrus-As-Of-Block"] == "4"
+    assert headers["X-Citrus-As-Of-Block-Hash"] == _hash(4)
+    assert headers["X-Citrus-Sync-Status"] == "synced"
+    assert headers["X-Citrus-Deployment"] == f"31337:{_hash(1)}"
+    # Readable from the browser on a cross-origin setup too.
+    exposed = client.get("/crops", headers={"Origin": "http://localhost:5173"}).headers
+    assert "X-Citrus-Deployment" in exposed.get("access-control-expose-headers", "")
+
+
+def test_nothing_projected_yet(client: TestClient, db: Session) -> None:
+    db.add(_event(3, 0))
+    db.add(IndexerState(chain_id=31337, last_ingested_block=4, last_ingested_hash=_hash(4)))
+    db.commit()
+    headers = client.get("/crops").headers
+    assert headers["X-Citrus-Sync-Status"] == "projecting"
+    assert "X-Citrus-As-Of-Block" not in headers
 
 
 def test_reports_filter_by_status(client: TestClient, db: Session) -> None:

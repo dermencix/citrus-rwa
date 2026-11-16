@@ -233,6 +233,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/trees/{tree_id}/history": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Tree History
+     * @description Mint, transfers, season rights, harvest days, reports and listings of the tree. Chain
+     *     order; the cursor is `block-logIndex`.
+     */
+    get: operations["tree_history_trees__tree_id__history_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/seasons": {
     parameters: {
       query?: never;
@@ -381,6 +402,27 @@ export interface paths {
     };
     /** Get Lot */
     get: operations["get_lot_lots__lot_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/lots/{lot_id}/history": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Lot History
+     * @description Creation, reports, claims, transfers, listings and Hal sales of the lot. Chain order; the
+     *     cursor is `block-logIndex`.
+     */
+    get: operations["lot_history_lots__lot_id__history_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -1135,6 +1177,47 @@ export interface components {
        */
       problems: components["schemas"]["ProblemOut"][];
     };
+    /**
+     * HistoryEntryOut
+     * @description One chain event in a tree's or lot's history (`api/history.py`).
+     */
+    HistoryEntryOut: {
+      /** Block Number */
+      block_number: number;
+      /** Log Index */
+      log_index: number;
+      /** Tx Hash */
+      tx_hash: string;
+      /** Tx From */
+      tx_from: string;
+      /** Day */
+      day: number;
+      /** Contract */
+      contract: string;
+      /** Event */
+      event: string;
+      links: components["schemas"]["HistoryLinksOut"];
+      /** Args */
+      args: {
+        [key: string]: unknown;
+      };
+    };
+    /**
+     * HistoryLinksOut
+     * @description Objects an event points to.
+     */
+    HistoryLinksOut: {
+      /** Tree Id */
+      tree_id: number | null;
+      /** Season Id */
+      season_id: number | null;
+      /** Lot Id */
+      lot_id: number | null;
+      /** Report Id */
+      report_id: number | null;
+      /** Listing Id */
+      listing_id: number | null;
+    };
     /** HolderOut */
     HolderOut: {
       /** Account */
@@ -1154,8 +1237,17 @@ export interface components {
       projected_block: number;
       /** Projected Log Index */
       projected_log_index: number;
-      /** Synced Block */
-      synced_block: number | null;
+      /** As Of Block */
+      as_of_block: number | null;
+      /** As Of Block Hash */
+      as_of_block_hash: string | null;
+      /**
+       * Sync Status
+       * @enum {string}
+       */
+      sync_status: "synced" | "projecting" | "empty";
+      /** Deployment Id */
+      deployment_id: string | null;
       /** Lag Blocks */
       lag_blocks: number | null;
     };
@@ -2291,6 +2383,40 @@ export interface operations {
       };
     };
   };
+  tree_history_trees__tree_id__history_get: {
+    parameters: {
+      query?: {
+        limit?: number;
+        after?: string | null;
+      };
+      header?: never;
+      path: {
+        tree_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HistoryEntryOut"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   list_seasons_seasons_get: {
     parameters: {
       query?: {
@@ -2569,6 +2695,40 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["LotDetailOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  lot_history_lots__lot_id__history_get: {
+    parameters: {
+      query?: {
+        limit?: number;
+        after?: string | null;
+      };
+      header?: never;
+      path: {
+        lot_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HistoryEntryOut"][];
         };
       };
       /** @description Validation Error */

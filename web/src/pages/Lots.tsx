@@ -2,6 +2,7 @@ import { Link, useParams } from "react-router";
 import { useConnection } from "wagmi";
 
 import { BuyListing, ListForSale, SellToHal } from "../components/actions";
+import { HistoryCard } from "../components/history";
 import {
   Address,
   Card,
@@ -192,6 +193,8 @@ export function LotDetail() {
                 )}
               </Card>
             </div>
+
+            <HistoryCard kind="lot" id={l.lot_id} />
           </>
         );
       }}

@@ -2,7 +2,8 @@ from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select
 
 from citrus.api import schemas
-from citrus.api.deps import Db, IdPath, today
+from citrus.api.deps import Db, IdPath, SettingsDep, today
+from citrus.api.history import history, lot_filter
 from citrus.api.paging import PageDep
 from citrus.api.views import lot_out
 from citrus.db.models import HarvestReport, Lot, LotBalance
@@ -46,3 +47,15 @@ def get_lot(lot_id: IdPath, db: Db) -> schemas.LotDetailOut:
         ],
         holders=[schemas.HolderOut(account=h.account, balance=h.balance) for h in holders],
     )
+
+
+@router.get("/{lot_id}/history")
+def lot_history(
+    lot_id: IdPath, db: Db, settings: SettingsDep, page: PageDep
+) -> list[schemas.HistoryEntryOut]:
+    """Creation, reports, claims, transfers, listings and Hal sales of the lot. Chain order; the
+    cursor is `block-logIndex`."""
+    if db.get(Lot, lot_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "lot not found")
+    rows = history(db, settings.chain_id, lot_filter(db, lot_id), page.after_event(), page.fetch)
+    return page.take(rows, lambda e: f"{e.block_number}-{e.log_index}")

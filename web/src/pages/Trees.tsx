@@ -4,6 +4,7 @@ import { useConnection } from "wagmi";
 
 import { BuyListing, ListForSale } from "../components/actions";
 import { Legend, seriesColor } from "../components/charts";
+import { HistoryCard } from "../components/history";
 import { Address, Badge, Card, Empty, QueryView, Row, Sim, TableScroll } from "../components/ui";
 import { TreeValuation, TreeValueCell } from "../components/valuation";
 import type { S } from "../lib/api";
@@ -264,6 +265,8 @@ export function TreeDetail() {
                 }
               </QueryView>
             </Card>
+
+            <HistoryCard kind="tree" id={t.tree_id} />
           </>
         );
       }}

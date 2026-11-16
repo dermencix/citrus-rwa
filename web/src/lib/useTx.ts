@@ -80,18 +80,24 @@ export type TxState = {
   error?: string;
   /** `done` but the indexer did not catch up in time (is `citrus index --follow` running?). */
   indexerLagging?: boolean;
+  /** Block of the last mined step, and the block the read models reached (when lagging). */
+  minedBlock?: bigint;
+  asOfBlock?: bigint | null;
 };
 
 const INDEXER_TIMEOUT_MS = 20_000;
 
-async function waitForIndexer(block: bigint): Promise<boolean> {
+/** Waits until the read models include `block`; returns the block they reached. */
+async function waitForIndexer(block: bigint): Promise<{ indexed: boolean; asOfBlock: bigint | null }> {
   const deadline = Date.now() + INDEXER_TIMEOUT_MS;
+  let asOfBlock: bigint | null = null;
   while (Date.now() < deadline) {
     const { data } = await api.GET("/indexer/status");
-    if (data?.synced_block != null && BigInt(data.synced_block) >= block) return true;
+    asOfBlock = data?.as_of_block != null ? BigInt(data.as_of_block) : null;
+    if (asOfBlock !== null && asOfBlock >= block) return { indexed: true, asOfBlock };
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
-  return false;
+  return { indexed: false, asOfBlock };
 }
 
 export function useTx() {
@@ -131,9 +137,9 @@ export function useTx() {
           return false;
         }
       }
-      const indexed = await waitForIndexer(lastBlock);
+      const { indexed, asOfBlock } = await waitForIndexer(lastBlock);
       await queryClient.invalidateQueries();
-      setState((s) => ({ ...s, phase: "done", indexerLagging: !indexed }));
+      setState((s) => ({ ...s, phase: "done", indexerLagging: !indexed, minedBlock: lastBlock, asOfBlock }));
       return true;
     },
     [address, config, queryClient],

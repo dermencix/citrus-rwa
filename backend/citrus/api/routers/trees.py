@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select, union
 
 from citrus.api import schemas
-from citrus.api.deps import Db, IdPath, require_role
+from citrus.api.deps import Db, IdPath, SettingsDep, require_role
+from citrus.api.history import history, tree_filter
 from citrus.api.paging import PageDep
 from citrus.api.views import tree_label, tree_season_out, wei
 from citrus.db.models import Crop, CropFreeze, FarmOperation, Tree, TreeOwnership, TreeSeason
@@ -127,3 +128,15 @@ def add_operation(
     db.flush()
     db.refresh(op)
     return _operation_out(op)
+
+
+@router.get("/{tree_id}/history")
+def tree_history(
+    tree_id: IdPath, db: Db, settings: SettingsDep, page: PageDep
+) -> list[schemas.HistoryEntryOut]:
+    """Mint, transfers, season rights, harvest days, reports and listings of the tree. Chain
+    order; the cursor is `block-logIndex`."""
+    if db.get(Tree, tree_id) is None and db.get(TreeOwnership, tree_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "tree not found")
+    rows = history(db, settings.chain_id, tree_filter(db, tree_id), page.after_event(), page.fetch)
+    return page.take(rows, lambda e: f"{e.block_number}-{e.log_index}")

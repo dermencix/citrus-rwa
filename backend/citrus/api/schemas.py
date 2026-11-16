@@ -132,8 +132,12 @@ class IndexerStatusOut(BaseModel):
     last_ingested_block: int | None
     projected_block: int
     projected_log_index: int
-    # Read models reflect every block up to and including this one.
-    synced_block: int | None
+    # The same chain state every response carries as headers (`citrus.api.chain_state`): read
+    # models reflect every block up to and including `as_of_block`.
+    as_of_block: int | None
+    as_of_block_hash: str | None
+    sync_status: Literal["synced", "projecting", "empty"]
+    deployment_id: str | None
     lag_blocks: int | None
 
 
@@ -277,6 +281,32 @@ class LotOut(BaseModel):
     total_supply: int
     approved_grams: int
     claimed_grams: int
+
+
+class HistoryLinksOut(BaseModel):
+    """Objects an event points to."""
+
+    tree_id: int | None
+    season_id: int | None
+    lot_id: int | None
+    report_id: int | None
+    listing_id: int | None
+
+
+class HistoryEntryOut(BaseModel):
+    """One chain event in a tree's or lot's history (`api/history.py`)."""
+
+    block_number: int
+    log_index: int
+    tx_hash: str
+    tx_from: str
+    # Simulation day the event happened on.
+    day: int
+    contract: str
+    event: str
+    links: HistoryLinksOut
+    # Decoded event arguments as stored: uints as decimal strings, addresses lowercase hex.
+    args: dict[str, Any]
 
 
 class ProvenanceOut(BaseModel):

@@ -193,3 +193,19 @@ export const useTreeValue = (treeId: number) =>
     queryKey: [KEY, "valuation", "trees", treeId],
     queryFn: () => unwrap(api.GET("/valuation/trees/{tree_id}", { params: { path: { tree_id: treeId } } })),
   });
+
+/** Chain events of a tree or lot, oldest first (every page). */
+export const useHistory = (kind: "tree" | "lot", id: number) =>
+  useQuery({
+    queryKey: [KEY, kind === "tree" ? "trees" : "lots", id, "history"],
+    queryFn: () =>
+      allPages((after) =>
+        kind === "tree"
+          ? api.GET("/trees/{tree_id}/history", {
+              params: { path: { tree_id: id }, query: { limit: PAGE_SIZE, after } },
+            })
+          : api.GET("/lots/{lot_id}/history", {
+              params: { path: { lot_id: id }, query: { limit: PAGE_SIZE, after } },
+            }),
+      ),
+  });

@@ -83,9 +83,17 @@ def rollback_to(s: Session, registry: Registry, state: IndexerState, ancestor: i
     if ancestor < registry.deployment.start_block:
         state.last_ingested_block = None
         state.last_ingested_hash = None
+        state.start_block_hash = None  # another chain or deployment: a new identity
     else:
         state.last_ingested_block = ancestor
         state.last_ingested_hash = _chain_hash(registry, ancestor)
+
+
+def _remember_start(registry: Registry, state: IndexerState) -> None:
+    """Records the start block's hash once blocks from it are ingested (deployment identity for the
+    API); also fills it in for a database indexed before the column existed."""
+    if state.start_block_hash is None and state.last_ingested_block is not None:
+        state.start_block_hash = _chain_hash(registry, registry.deployment.start_block)
 
 
 def ingest(
@@ -105,6 +113,7 @@ def ingest(
             previous = result.reorg_ancestor
             result.reorg_ancestor = ancestor if previous is None else min(previous, ancestor)
 
+        _remember_start(registry, state)
         target = w3.eth.block_number - confirmations
         start = (
             state.last_ingested_block + 1
@@ -134,6 +143,7 @@ def ingest(
             result.inserted += inserted
             state.last_ingested_block = target
             state.last_ingested_hash = target_hash
+            _remember_start(registry, state)
             return result
         savepoint.rollback()  # logs and chain disagree: drop this scan and read the chain again
     raise ChainChangedDuringIngest(f"the chain kept changing during {MAX_SCAN_ATTEMPTS} scans")

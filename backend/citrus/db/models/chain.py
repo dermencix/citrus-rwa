@@ -16,6 +16,10 @@ class ChainEvent(Base):
     __table_args__ = (
         UniqueConstraint("chain_id", "tx_hash", "log_index", name="uq_chain_events_log"),
         Index("ix_chain_events_order", "chain_id", "block_number", "log_index"),
+        # History lookups by argument (`args @> {"treeId": "7"}`, api/history.py).
+        Index(
+            "ix_chain_events_args", "args", postgresql_using="gin", postgresql_ops={"args": "jsonb_path_ops"}
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -38,6 +42,9 @@ class IndexerState(Base):
     chain_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     last_ingested_block: Mapped[int | None] = mapped_column(BigInteger)
     last_ingested_hash: Mapped[str | None] = mapped_column(String(66))
+    # Hash of the deployment's start block: identifies the chain the projections came from (a reset
+    # Anvil reuses chain id and addresses). Cleared when a reorg goes below the start block.
+    start_block_hash: Mapped[str | None] = mapped_column(String(66))
     # Projection cursor: last applied (block_number, log_index); -1 means nothing applied yet.
     projected_block: Mapped[int] = mapped_column(BigInteger, default=-1)
     projected_log_index: Mapped[int] = mapped_column(Integer, default=-1)

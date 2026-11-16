@@ -52,6 +52,8 @@ test("producer lists TREE-0001 for 1,200 SIM", async () => {
   await page.getByPlaceholder("1200").fill("1200");
   await page.getByRole("button", { name: "Satışa çıkar" }).click();
   await expect(page.getByText("İlan #1 · 1.200 SIM")).toBeVisible();
+  // The header says which block the shown data reflects (API chain-state headers).
+  await expect(page.getByText(/Indexer güncel · veri blok \d+/)).toBeVisible();
 });
 
 test("Ayşe buys the tree (approve SIM + buy)", async () => {
@@ -257,4 +259,23 @@ test("analytics: money and stock reports are consistent", async () => {
   });
   const ayse = await api<{ lots: { balance: number }[] }>(`/accounts/${ADDR.ayse}/portfolio`);
   expect(ayse.lots[0]?.balance).toBe(21_429);
+});
+
+test("tree and lot pages show their chain history", async () => {
+  await page.goto("/trees/1");
+  const tree = page.getByRole("list", { name: "Olay geçmişi" });
+  for (const title of [
+    "Ağaç basıldı",
+    "Satışa çıkarıldı",
+    "Sahiplik değişti",
+    "Sezon hakkı sabitlendi",
+    "Rapor onaylandı",
+  ]) {
+    await expect(tree.getByText(title, { exact: true }).first()).toBeVisible();
+  }
+  await tree.getByRole("link", { name: "Parti #1" }).first().click();
+  const lot = page.getByRole("list", { name: "Olay geçmişi" });
+  await expect(lot.getByText("Pay alındı (claim)", { exact: true })).toHaveCount(2);
+  await expect(lot.getByText("Hal'e satıldı", { exact: true })).toBeVisible();
+  await expect(lot.getByRole("link", { name: "TREE-0001" })).toBeVisible();
 });

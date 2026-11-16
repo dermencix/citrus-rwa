@@ -1,6 +1,7 @@
 import { NavLink } from "react-router";
 import { useConnect, useConnection, useConnectors, useDisconnect } from "wagmi";
 
+import { useChainView } from "../lib/chainState";
 import { devAccountFor, devConnectorId, getDevAccounts } from "../lib/connectors";
 import { useClock, useIndexerStatus, useMe } from "../lib/queries";
 import { shortAddress } from "../lib/units";
@@ -29,14 +30,32 @@ function IndexerDot() {
     ? ["bg-red-500", "API'ye ulaşılamıyor"]
     : data?.head_block == null
       ? ["bg-red-500", "Zincire ulaşılamıyor"]
-      : lag == null || lag > 2
-        ? ["bg-amber-500", `Indexer geride (${lag ?? "?"} blok)`]
-        : ["bg-leaf-600", `Indexer güncel · blok ${data.head_block}`];
+      : lag == null || lag > 2 || data.sync_status !== "synced"
+        ? ["bg-amber-500", `Indexer geride (${lag ?? "?"} blok) · veri blok ${data.as_of_block ?? "–"}`]
+        : ["bg-leaf-600", `Indexer güncel · veri blok ${data.as_of_block}`];
   return (
     <span className="flex items-center gap-1.5 text-xs text-stone-500" title={text}>
       <span className={`size-2 rounded-full ${color}`} />
       <span className="hidden lg:inline">{text}</span>
     </span>
+  );
+}
+
+/** The API now serves another deployment (dev-reset, new Anvil): data on this page and in the
+ *  wallet may belong to the old chain, so offer a full reload instead of mixing the two. */
+function ChainResetBanner() {
+  const { chainReset } = useChainView();
+  if (!chainReset) return null;
+  return (
+    <div
+      role="alert"
+      className="flex items-center justify-center gap-3 bg-red-50 py-1.5 text-xs text-red-800"
+    >
+      Zincir sıfırlandı (yeni deployment); bu sayfadaki veriler eski zincire ait olabilir.
+      <button type="button" className="btn btn-secondary py-0.5" onClick={() => window.location.reload()}>
+        Sayfayı yenile
+      </button>
+    </div>
   );
 }
 
@@ -159,6 +178,7 @@ export function Header() {
           <AccountSwitcher />
         </div>
       </div>
+      <ChainResetBanner />
       <div className="bg-amber-50 py-1 text-center text-xs text-amber-800">
         Simülasyon: ağaçlar, ürünler ve SIM gerçek değer, mülkiyet veya teslim hakkı taşımaz.
       </div>

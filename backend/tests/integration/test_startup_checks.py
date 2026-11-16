@@ -7,12 +7,13 @@ import pytest
 from sqlalchemy import Engine, func, select
 from web3 import Web3
 
-from citrus.chain.registry import Deployment, Registry
+from citrus.api.chain_state import read_chain_state
+from citrus.chain.registry import Deployment, Registry, hex0x
 from citrus.config import Settings
 from citrus.db.models import ChainEvent, IndexerState
 from citrus.db.session import session_scope
 from citrus.indexer.checks import chain_problems, startup_problems
-from citrus.indexer.ingest import UnknownEvent
+from citrus.indexer.ingest import UnknownEvent, rollback_to
 from citrus.indexer.service import index_once
 from tests.conftest import truncate_all
 from tests.integration.anvil import LocalChain, local_chain
@@ -67,3 +68,37 @@ def test_unknown_event_stops_the_ingest(chain: LocalChain, engine: Engine) -> No
 
     # With the right ABIs the same blocks index normally.
     assert index_once(engine, chain.registry, chain.settings).ingest.inserted > 0
+
+
+def test_deployment_identity_follows_the_chain(chain: LocalChain, engine: Engine) -> None:
+    """The start block's hash names the deployment: recorded on ingest, filled in for a database
+    indexed before the column existed, cleared and taken again when the chain is replaced."""
+    truncate_all(engine)
+    registry, settings = chain.registry, chain.settings
+    chain_id, start = registry.deployment.chain_id, registry.deployment.start_block
+    expected = hex0x(registry.w3.eth.get_block(start)["hash"])  # type: ignore[arg-type]
+
+    def stored() -> str | None:
+        with session_scope(engine) as s:
+            state = s.get(IndexerState, chain_id)
+            return state.start_block_hash if state else None
+
+    index_once(engine, registry, settings)
+    assert stored() == expected
+    with session_scope(engine) as s:
+        assert read_chain_state(s, chain_id).deployment_id == f"{chain_id}:{expected}"
+
+    with session_scope(engine) as s:  # indexed before the column existed
+        state = s.get(IndexerState, chain_id)
+        assert state is not None
+        state.start_block_hash = None
+    index_once(engine, registry, settings)
+    assert stored() == expected
+
+    with session_scope(engine) as s:  # a reorg below the start block: another chain
+        state = s.get(IndexerState, chain_id)
+        assert state is not None
+        rollback_to(s, registry, state, start - 1)
+        assert state.start_block_hash is None
+    index_once(engine, registry, settings)
+    assert stored() == expected

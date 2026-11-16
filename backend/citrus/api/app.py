@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from citrus.api.chain_state import HEADERS as CHAIN_STATE_HEADERS
 from citrus.api.paging import NEXT_CURSOR
 from citrus.api.routers import (
     accounts,
@@ -52,7 +53,7 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type"],
-        expose_headers=[NEXT_CURSOR],
+        expose_headers=[NEXT_CURSOR, *CHAIN_STATE_HEADERS],
     )
     for module in (
         system,

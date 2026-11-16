@@ -1,11 +1,19 @@
 import createClient from "openapi-fetch";
 
 import type { components, paths } from "../generated/api";
+import { recordResponse } from "./chainState";
 
 export type S = components["schemas"];
 
 /** Same-origin `/api` (Vite proxies it to the FastAPI server), so the SIWE cookie just works. */
 export const api = createClient<paths>({ baseUrl: "/api", credentials: "same-origin" });
+
+// Every read says which chain state it reflects; keep the newest (and notice a chain reset).
+api.use({
+  onResponse({ response }) {
+    recordResponse(response);
+  },
+});
 
 export class ApiError extends Error {
   constructor(

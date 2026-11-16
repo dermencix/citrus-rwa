@@ -13,6 +13,13 @@ const PHASE_TEXT: Record<TxState["phase"], string> = {
   error: "Hata",
 };
 
+/** "Mined, not indexed yet" is not "failed": say which block the read models reached. */
+export function lagText({ minedBlock, asOfBlock }: Pick<TxState, "minedBlock" | "asOfBlock">): string {
+  const mined = minedBlock !== undefined ? ` (blok ${minedBlock})` : "";
+  const shown = asOfBlock != null ? `, gösterilen veri ${asOfBlock}. blokta` : ", indexer henüz veri yazmadı";
+  return `işlem zincirde gerçekleşti${mined}${shown}; indexer yetişince yenilenir (citrus index --follow çalışıyor mu?)`;
+}
+
 export function TxStatus({ state }: { state: TxState }) {
   if (state.phase === "idle") return null;
   const step = state.stepCount > 1 ? `${state.stepIndex + 1}/${state.stepCount} · ${state.stepLabel} · ` : "";
@@ -29,9 +36,7 @@ export function TxStatus({ state }: { state: TxState }) {
       <span>
         {step}
         {state.phase === "error" ? state.error : PHASE_TEXT[state.phase]}
-        {state.phase === "done" &&
-          state.indexerLagging &&
-          " — zincirde onaylandı ama indexer geride (citrus index --follow çalışıyor mu?)"}
+        {state.phase === "done" && state.indexerLagging && ` — ${lagText(state)}`}
       </span>
       {state.hash && <span className="ml-2 font-mono text-stone-400">{shortHash(state.hash)}</span>}
     </div>

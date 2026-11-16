@@ -10,14 +10,17 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import Engine, delete, func, inspect, select
 from sqlalchemy.orm import Session
 from web3 import Web3
 from web3.exceptions import ContractCustomError
 
 from citrus.api import views
+from citrus.api.app import create_app
+from citrus.api.deps import get_db, get_deployment, request_session
 from citrus.chain.registry import Registry
-from citrus.config import Settings
+from citrus.config import Settings, get_settings
 from citrus.db.models import (
     PROJECTION_TABLES,
     ChainEvent,
@@ -105,6 +108,85 @@ def test_projections_match_chain_after_lifecycle(chain: tuple[Registry, Settings
         doc = metadata_store.document(s, metadata_store.LOT, lot.lot_id)
         assert doc is not None and doc.version == 1
         assert doc.document["properties"]["expiry_day"] == lot.expiry_day
+
+
+def _api(engine: Engine, registry: Registry, settings: Settings) -> TestClient:
+    app = create_app()
+
+    def db() -> Iterator[Session]:
+        yield from request_session(engine)
+
+    app.dependency_overrides[get_db] = db
+    app.dependency_overrides[get_deployment] = lambda: registry.deployment
+    app.dependency_overrides[get_settings] = lambda: settings
+    return TestClient(app)
+
+
+def test_tree_and_lot_history(chain: tuple[Registry, Settings], engine: Engine) -> None:
+    """Who held the tree, when the season right was fixed, which report became which lot, where it
+    was claimed: every step with its transaction, block and linked objects."""
+    registry, settings = chain
+    index_once(engine, registry, settings)
+    client = _api(engine, registry, settings)
+
+    tree = client.get("/trees/1/history").json()
+    events = [e["event"] for e in tree]
+    for expected in [
+        "TreeMinted",
+        "Listed",
+        "Purchased",
+        "Transfer",
+        "BeneficiaryRecorded",
+        "ReportApproved",
+    ]:
+        assert expected in events, expected
+    assert events.index("Listed") < events.index("Purchased") < events.index("BeneficiaryRecorded")
+    assert events.count("TreeMinted") == 1 and all(e["links"]["tree_id"] in (1, None) for e in tree)
+    transfer = next(e for e in tree if e["event"] == "Transfer")
+    assert (transfer["args"]["from"], transfer["args"]["to"]) == (PRODUCER, AYSE)
+    right = next(e for e in tree if e["event"] == "BeneficiaryRecorded")
+    assert right["args"]["beneficiary"] == AYSE and right["links"]["season_id"] == 1
+    approved = next(e for e in tree if e["event"] == "ReportApproved")
+    assert approved["links"]["lot_id"] == 1 and approved["links"]["report_id"] == 1
+    days = [e["day"] for e in tree]
+    assert days == sorted(days) and days[-1] > 0
+
+    with session_scope(engine) as s:
+        for e in tree:  # each entry is the stored event, with its real transaction
+            row = s.scalars(
+                select(ChainEvent).where(
+                    ChainEvent.block_number == e["block_number"], ChainEvent.log_index == e["log_index"]
+                )
+            ).one()
+            assert (row.tx_hash, row.event_name) == (e["tx_hash"], e["event"])
+
+    lot = client.get("/lots/1/history").json()
+    events = [e["event"] for e in lot]
+    for expected in [
+        "ReportSubmitted",
+        "ReportApproved",
+        "LotCreated",
+        "Claimed",
+        "TransferSingle",
+        "Purchased",
+    ]:
+        assert expected in events, expected
+    claims = {e["args"]["account"]: int(e["args"]["grams"]) for e in lot if e["event"] == "Claimed"}
+    assert claims == {AYSE: 51_429, PRODUCER: 22_041}
+    submitted = next(e for e in lot if e["event"] == "ReportSubmitted")
+    assert submitted["links"]["tree_id"] == 1
+
+    # Keyset pages: the same entries, in order, whatever the page size.
+    pages, after = [], None
+    while True:
+        response = client.get("/trees/1/history", params={"limit": 2, **({"after": after} if after else {})})
+        pages += response.json()
+        after = response.headers.get("X-Next-Cursor")
+        if after is None:
+            break
+    assert pages == tree
+    assert client.get("/trees/999/history").status_code == 404
+    assert client.get("/lots/999/history").status_code == 404
 
 
 def test_reindexing_and_rebuild_change_nothing(chain: tuple[Registry, Settings], engine: Engine) -> None:

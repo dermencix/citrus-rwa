@@ -3,11 +3,12 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Cookie, Depends, HTTPException, status
+from fastapi import Cookie, Depends, HTTPException, Response, status
 from fastapi import Path as PathParam
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
+from citrus.api.chain_state import read_chain_state
 from citrus.auth.sessions import session_address
 from citrus.chain.registry import Deployment, DeploymentError
 from citrus.config import Settings, get_settings
@@ -61,7 +62,18 @@ def get_deployment(settings: Annotated[Settings, Depends(get_settings)]) -> Depl
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
 
 
-Db = Annotated[Session, Depends(get_db)]
+def read_db(
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> Session:
+    """The request's session, and headers saying which chain state it reflects (`chain_state`).
+    Read first, so it comes from the same snapshot as everything the endpoint reads."""
+    read_chain_state(db, settings.chain_id).apply(response)
+    return db
+
+
+Db = Annotated[Session, Depends(read_db)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 DeploymentDep = Annotated[Deployment, Depends(get_deployment)]
 
