@@ -1,5 +1,25 @@
 /** Turns wallet/contract errors into short Turkish messages. */
-import { BaseError, ContractFunctionRevertedError, UserRejectedRequestError } from "viem";
+import { BaseError, ChainMismatchError, ContractFunctionRevertedError, UserRejectedRequestError } from "viem";
+
+/** The wallet is on another chain than the app's (GET /config). Raised before any signature. */
+export class WrongNetworkError extends Error {
+  override name = "WrongNetworkError";
+  constructor(
+    readonly walletChainId: number | undefined,
+    readonly expectedChainId: number,
+  ) {
+    super(wrongNetworkMessage(walletChainId, expectedChainId));
+  }
+}
+
+export function wrongNetworkMessage(
+  walletChainId: number | undefined,
+  expectedChainId: number | undefined,
+): string {
+  const wallet = walletChainId !== undefined ? `zincir ${walletChainId}` : "başka bir zincir";
+  const expected = expectedChainId !== undefined ? `zincir ${expectedChainId}` : "uygulamanın zinciri";
+  return `Cüzdan yanlış ağda (${wallet}); bu işlem ${expected} üzerinde yapılmalı. İşlem imzalanmadı: önce ağı değiştirin`;
+}
 
 const MESSAGES: Record<string, string> = {
   // CitrusSeasonManager
@@ -121,7 +141,18 @@ const MESSAGES: Record<string, string> = {
 export type DecodedError = { message: string; errorName?: string };
 
 export function explainError(error: unknown): DecodedError {
+  if (error instanceof WrongNetworkError) return { message: error.message };
   if (error instanceof BaseError) {
+    // viem's last-moment check inside writeContract (chainId given, wallet elsewhere).
+    const mismatch = error.walk((e) => e instanceof ChainMismatchError);
+    if (mismatch instanceof ChainMismatchError) {
+      const ids = /wallet \(id: (\d+)\).*target chain for the transaction \(id: (\d+)/.exec(
+        mismatch.shortMessage,
+      );
+      return {
+        message: wrongNetworkMessage(ids ? Number(ids[1]) : undefined, ids ? Number(ids[2]) : undefined),
+      };
+    }
     if (error.walk((e) => e instanceof UserRejectedRequestError)) {
       return { message: "İmza reddedildi" };
     }

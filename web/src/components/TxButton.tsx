@@ -1,5 +1,8 @@
 import { type ReactNode, useState } from "react";
+import { useConnection, useSwitchChain } from "wagmi";
 
+import { useAppConfig } from "../lib/config";
+import { explainError } from "../lib/errors";
 import { shortHash } from "../lib/units";
 import { type TxState, type TxStep, useTx } from "../lib/useTx";
 
@@ -61,6 +64,28 @@ export function TxButton({
   const { state, run, busy } = useTx();
   const [prepError, setPrepError] = useState<string>();
   const [preparing, setPreparing] = useState(false);
+  const expected = useAppConfig().config.chain_id;
+  const { isConnected, chainId } = useConnection();
+  const switchChain = useSwitchChain();
+  // Not while a write is running: useTx itself stops at the next step if the chain changes.
+  if (isConnected && chainId !== expected && !busy && !preparing) {
+    return (
+      <div>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          disabled={switchChain.isPending}
+          onClick={() => switchChain.mutate({ chainId: expected })}
+        >
+          {switchChain.isPending ? "Ağ değiştiriliyor…" : "Ağı değiştir"}
+        </button>
+        <div className="mt-2 text-xs text-amber-700" role="status">
+          Cüzdan yanlış ağda (zincir {chainId}); bu işlem için zincir {expected} gerekiyor.
+          {switchChain.error && ` ${explainError(switchChain.error).message}`}
+        </div>
+      </div>
+    );
+  }
   return (
     <div>
       <button

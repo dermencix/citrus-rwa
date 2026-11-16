@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import type { Abi, Address, ContractFunctionArgs, ContractFunctionName, Hash } from "viem";
 import { useConfig, useConnection } from "wagmi";
-import { simulateContract, waitForTransactionReceipt, writeContract } from "wagmi/actions";
+import { getConnection, simulateContract, waitForTransactionReceipt, writeContract } from "wagmi/actions";
 
 import {
   citrusHarvestTokenAbi,
@@ -20,7 +20,8 @@ import {
   simClockAbi,
 } from "../generated/contracts";
 import { api } from "./api";
-import { explainError } from "./errors";
+import { useAppConfig } from "./config";
+import { WrongNetworkError, explainError } from "./errors";
 
 /** Errors of every Citrus contract. A revert can bubble up from a contract the call did not target
  *  (claim -> harvest token -> ERC1155InvalidReceiver), so decoding needs all of them. */
@@ -53,7 +54,7 @@ export type TxPhase = "idle" | "simulating" | "signing" | "pending" | "indexing"
 type Mutability = "nonpayable" | "payable";
 
 // The params object is checked at the call site by `txStep`; inside the runner it is opaque.
-type AnyWrite = { abi: Abi; address: Address; functionName: string; args: readonly unknown[] };
+export type AnyWrite = { abi: Abi; address: Address; functionName: string; args: readonly unknown[] };
 
 export type TxStep = { label: string; params: AnyWrite; skip?: boolean };
 
@@ -100,49 +101,103 @@ async function waitForIndexer(block: bigint): Promise<{ indexed: boolean; asOfBl
   return { indexed: false, asOfBlock };
 }
 
+/** Everything the runner touches outside itself; `useTx` wires wagmi, tests pass fakes. */
+export type TxIo = {
+  /** The chain the wallet is on right now (asked from the wallet, not a cached value). */
+  walletChainId: () => Promise<number | undefined>;
+  simulate: (params: AnyWrite, account: Address, chainId: number) => Promise<unknown>;
+  write: (request: unknown, chainId: number) => Promise<Hash>;
+  waitForReceipt: (
+    hash: Hash,
+    chainId: number,
+  ) => Promise<{ status: "success" | "reverted"; blockNumber: bigint }>;
+  waitForIndexer: (block: bigint) => Promise<{ indexed: boolean; asOfBlock: bigint | null }>;
+  invalidate: () => Promise<void>;
+};
+
+/**
+ * Runs the steps against `chainId` (the app's chain from GET /config). Every phase names that
+ * chain explicitly, and the wallet's chain is checked before simulating and again right before
+ * each signature: a wallet on another chain is never asked to sign.
+ */
+export async function runTxSteps(
+  io: TxIo,
+  { account, chainId }: { account: Address | undefined; chainId: number },
+  steps: TxStep[],
+  onState: (state: TxState) => void,
+): Promise<boolean> {
+  const todo = steps.filter((s) => !s.skip);
+  if (!account) {
+    onState({ phase: "error", stepIndex: 0, stepCount: todo.length, error: "Önce bir hesap bağlayın" });
+    return false;
+  }
+  const assertNetwork = async () => {
+    const wallet = await io.walletChainId();
+    if (wallet !== chainId) throw new WrongNetworkError(wallet, chainId);
+  };
+  let lastBlock = 0n;
+  let last: TxState = { phase: "idle", stepIndex: 0, stepCount: todo.length };
+  const set = (state: TxState) => {
+    last = state;
+    onState(state);
+  };
+  for (const [i, step] of todo.entries()) {
+    const base = { stepIndex: i, stepCount: todo.length, stepLabel: step.label };
+    try {
+      await assertNetwork();
+      set({ ...base, phase: "simulating" });
+      // Simulation surfaces the revert reason before the user signs anything.
+      const request = await io.simulate(
+        { ...step.params, abi: [...step.params.abi, ...ALL_ERRORS] },
+        account,
+        chainId,
+      );
+      // The wallet may have switched chains while simulating (or between steps).
+      await assertNetwork();
+      set({ ...base, phase: "signing" });
+      const hash = await io.write(request, chainId);
+      set({ ...base, phase: "pending", hash });
+      const receipt = await io.waitForReceipt(hash, chainId);
+      if (receipt.status !== "success") throw new Error("İşlem zincirde geri alındı (revert)");
+      lastBlock = receipt.blockNumber;
+      set({ ...base, phase: "indexing", hash });
+    } catch (error) {
+      set({ ...base, phase: "error", error: explainError(error).message });
+      await io.invalidate();
+      return false;
+    }
+  }
+  const { indexed, asOfBlock } = await io.waitForIndexer(lastBlock);
+  await io.invalidate();
+  set({ ...last, phase: "done", indexerLagging: !indexed, minedBlock: lastBlock, asOfBlock });
+  return true;
+}
+
 export function useTx() {
   const config = useConfig();
   const { address } = useConnection();
+  const chainId = useAppConfig().config.chain_id;
   const queryClient = useQueryClient();
   const [state, setState] = useState<TxState>({ phase: "idle", stepIndex: 0, stepCount: 0 });
 
   const run = useCallback(
-    async (steps: TxStep[]): Promise<boolean> => {
-      const todo = steps.filter((s) => !s.skip);
-      if (!address) {
-        setState({ phase: "error", stepIndex: 0, stepCount: todo.length, error: "Önce bir hesap bağlayın" });
-        return false;
-      }
-      let lastBlock = 0n;
-      for (const [i, step] of todo.entries()) {
-        const base = { stepIndex: i, stepCount: todo.length, stepLabel: step.label };
-        try {
-          setState({ ...base, phase: "simulating" });
-          // Simulation surfaces the revert reason before the user signs anything.
-          const { request } = await simulateContract(config, {
-            ...step.params,
-            abi: [...step.params.abi, ...ALL_ERRORS],
-            account: address,
-          } as never);
-          setState({ ...base, phase: "signing" });
-          const hash = await writeContract(config, request as never);
-          setState({ ...base, phase: "pending", hash });
-          const receipt = await waitForTransactionReceipt(config, { hash });
-          if (receipt.status !== "success") throw new Error("İşlem zincirde geri alındı (revert)");
-          lastBlock = receipt.blockNumber;
-          setState({ ...base, phase: "indexing", hash });
-        } catch (error) {
-          setState({ ...base, phase: "error", error: explainError(error).message });
-          await queryClient.invalidateQueries();
-          return false;
-        }
-      }
-      const { indexed, asOfBlock } = await waitForIndexer(lastBlock);
-      await queryClient.invalidateQueries();
-      setState((s) => ({ ...s, phase: "done", indexerLagging: !indexed, minedBlock: lastBlock, asOfBlock }));
-      return true;
+    (steps: TxStep[]): Promise<boolean> => {
+      const io: TxIo = {
+        walletChainId: async () => {
+          const { connector, chainId: connected } = getConnection(config);
+          return connector ? await connector.getChainId() : connected;
+        },
+        simulate: async (params, account, chainId) =>
+          (await simulateContract(config, { ...params, account, chainId } as never)).request,
+        // chainId makes viem check the wallet's chain once more as part of sending.
+        write: (request, chainId) => writeContract(config, { ...(request as object), chainId } as never),
+        waitForReceipt: (hash, chainId) => waitForTransactionReceipt(config, { hash, chainId } as never),
+        waitForIndexer,
+        invalidate: () => queryClient.invalidateQueries(),
+      };
+      return runTxSteps(io, { account: address, chainId }, steps, setState);
     },
-    [address, config, queryClient],
+    [address, chainId, config, queryClient],
   );
 
   const reset = useCallback(() => setState({ phase: "idle", stepIndex: 0, stepCount: 0 }), []);
