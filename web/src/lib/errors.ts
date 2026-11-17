@@ -54,6 +54,11 @@ export function apiSessionMessage(status: Exclude<ApiSessionStatus, { kind: "ok"
   }
 }
 
+/** After a reload only the sent step can be looked up; the steps after it were never sent. */
+export function txStepsNotSentMessage(mined: number, total: number): string {
+  return `İlk ${mined} adım zincirde gerçekleşti; kalan ${total - mined} adım gönderilmedi (sayfa yenilendi). İşlemi kendi sayfasından yeniden başlatın`;
+}
+
 /** The mined transaction is this call and it reverted. */
 export const TX_REVERTED_MESSAGE = "İşlem zincirde geri alındı (revert)";
 

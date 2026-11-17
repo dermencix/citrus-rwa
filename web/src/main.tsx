@@ -9,6 +9,7 @@ import { WagmiProvider } from "wagmi";
 import { App } from "./App";
 import { type AppConfig, ContractsContext, loadConfig, makeContracts, makeWagmiConfig } from "./lib/config";
 import { startFreshness } from "./lib/freshness";
+import { TxTrackerProvider } from "./lib/txTracker";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 5_000, refetchOnWindowFocus: false, retry: 1 } },
@@ -42,9 +43,11 @@ function Root() {
     <WagmiProvider config={wagmiConfig}>
       <QueryClientProvider client={queryClient}>
         <ContractsContext.Provider value={contracts}>
-          <BrowserRouter>
-            <App />
-          </BrowserRouter>
+          <TxTrackerProvider>
+            <BrowserRouter>
+              <App />
+            </BrowserRouter>
+          </TxTrackerProvider>
         </ContractsContext.Provider>
       </QueryClientProvider>
     </WagmiProvider>

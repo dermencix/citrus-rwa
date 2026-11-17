@@ -3,11 +3,17 @@
  * simulate -> sign -> pending -> confirmed -> indexed, with decoded revert reasons.
  * Multi-step flows (approve, then list) run their steps in order and skip finished ones.
  */
-import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Abi, Address, ContractFunctionArgs, ContractFunctionName, Hash } from "viem";
+import type { QueryClient } from "@tanstack/react-query";
+import {
+  type Abi,
+  type Address,
+  type ContractFunctionArgs,
+  type ContractFunctionName,
+  type Hash,
+  zeroAddress,
+} from "viem";
 import { waitForTransactionReceipt as viemWaitForTransactionReceipt } from "viem/actions";
-import { useConfig, useConnection } from "wagmi";
+import type { Config } from "wagmi";
 import { getConnection, simulateContract, writeContract } from "wagmi/actions";
 
 import {
@@ -21,14 +27,14 @@ import {
   simClockAbi,
 } from "../generated/contracts";
 import { api } from "./api";
-import { type ChainView, getChainView, subscribeChainView } from "./chainState";
-import { useAppConfig } from "./config";
+import type { ChainView } from "./chainState";
 import {
   TX_REVERTED_MESSAGE,
   TxReplacedError,
   WrongNetworkError,
   explainError,
   txUnconfirmedMessage,
+  txStepsNotSentMessage,
   txUnindexedMessage,
 } from "./errors";
 
@@ -101,6 +107,8 @@ export type TxState = {
   /** Block of the last mined step, and the block the read models reached (when lagging). */
   minedBlock?: bigint;
   asOfBlock?: bigint | null;
+  /** `error` because another transaction took this one's nonce (wallet cancel / replace). */
+  replaced?: "cancelled" | "replaced";
 };
 
 /** States `retry` continues from: the transaction exists, only its outcome is not known here yet. */
@@ -242,6 +250,7 @@ export async function runTxSteps(
         hash,
         minedBlock,
         asOfBlock,
+        replaced: receipt.replacement,
         error: explainError(new TxReplacedError(receipt.replacement)).message,
       });
       return false;
@@ -329,76 +338,83 @@ export function settleUnindexed(state: TxState, view: ChainView): TxState | null
   return { ...state, phase: "done", indexerLagging: false, asOfBlock: block, error: undefined };
 }
 
-export function useTx() {
-  const config = useConfig();
-  const { address } = useConnection();
-  const appChainId = useAppConfig().config.chain_id;
-  const queryClient = useQueryClient();
-  const [state, setState] = useState<TxState>({ phase: "idle", stepIndex: 0, stepCount: 0 });
-  // The steps of the last run, for `retry` (which never sends a step that was sent).
-  const stepsRef = useRef<TxStep[]>([]);
-
-  const io = useMemo<TxIo>(
-    () => ({
-      walletChainId: async () => {
-        const { connector, chainId } = getConnection(config);
-        return connector ? await connector.getChainId() : chainId;
-      },
-      simulate: async (params, account, chainId) =>
-        (await simulateContract(config, { ...params, account, chainId } as never)).request,
-      // chainId makes viem check the wallet's chain once more as part of sending.
-      write: (request, chainId) => writeContract(config, { ...(request as object), chainId } as never),
-      // viem's action directly: wagmi's wrapper throws on a reverted receipt, which would be
-      // indistinguishable from a lost connection here.
-      waitForReceipt: async (hash, chainId, timeoutMs) => {
-        let replacement: ReplacementReason | undefined;
-        const receipt = await viemWaitForTransactionReceipt(config.getClient({ chainId }), {
-          hash,
-          timeout: timeoutMs,
-          onReplaced: ({ reason }) => {
-            replacement = reason;
-          },
-        });
-        return { ...receipt, replacement };
-      },
-      waitForIndexer,
-      invalidate: () => queryClient.invalidateQueries(),
-    }),
-    [config, queryClient],
-  );
-
-  const run = useCallback(
-    (steps: TxStep[]): Promise<boolean> => {
-      stepsRef.current = steps;
-      return runTxSteps(io, { account: address, chainId: appChainId }, steps, setState);
+/** The real I/O: wagmi for the wallet, viem's public client for receipts, the API for the indexer. */
+export function makeTxIo(config: Config, queryClient: QueryClient): TxIo {
+  return {
+    walletChainId: async () => {
+      const { connector, chainId } = getConnection(config);
+      return connector ? await connector.getChainId() : chainId;
     },
-    [address, appChainId, io],
+    simulate: async (params, account, chainId) =>
+      (await simulateContract(config, { ...params, account, chainId } as never)).request,
+    // chainId makes viem check the wallet's chain once more as part of sending.
+    write: (request, chainId) => writeContract(config, { ...(request as object), chainId } as never),
+    // viem's action directly: wagmi's wrapper throws on a reverted receipt, which would be
+    // indistinguishable from a lost connection here.
+    waitForReceipt: async (hash, chainId, timeoutMs) => {
+      let replacement: ReplacementReason | undefined;
+      const receipt = await viemWaitForTransactionReceipt(config.getClient({ chainId }), {
+        hash,
+        timeout: timeoutMs,
+        onReplaced: ({ reason }) => {
+          replacement = reason;
+        },
+      });
+      return { ...receipt, replacement };
+    },
+    waitForIndexer,
+    invalidate: () => queryClient.invalidateQueries(),
+  };
+}
+
+/** Never used: a stand-in for a step whose params were not kept (after a reload). Resuming only
+ *  looks the sent step up by its hash, so these are never simulated or sent. */
+const unavailableStep = (label: string | undefined): TxStep => ({
+  label: label ?? "",
+  params: { abi: [], address: zeroAddress, functionName: "", args: [] },
+});
+
+/**
+ * Picks a tracked transaction up again by its kept hash: the receipt (if the outcome was not
+ * known yet), then the indexer wait. It never signs or sends. With `steps` (same page session)
+ * the steps after it run as usual; without them (after a reload) they cannot be sent, and the
+ * entry says so. Returns true when the looked-up step was mined as itself and nothing is left.
+ */
+export async function resumeEntry(
+  io: TxIo,
+  entry: TxState,
+  steps: TxStep[] | undefined,
+  onState: (state: TxState) => void,
+): Promise<boolean> {
+  const { hash, chainId, account, stepIndex, stepCount, minedBlock } = entry;
+  if (!hash || chainId === undefined) return false;
+  let phase: TxResume["phase"];
+  if (entry.phase === "pending" || entry.phase === "unconfirmed") phase = "unconfirmed";
+  else if ((entry.phase === "indexing" || entry.phase === "unindexed") && minedBlock !== undefined)
+    phase = "unindexed";
+  else return false;
+
+  if (steps) {
+    return runTxSteps(io, { account, chainId }, steps, onState, { phase, hash, stepIndex, minedBlock });
+  }
+  // Only the steps up to the sent one are known by their labels; the rest were never sent.
+  const known = Array.from({ length: stepIndex + 1 }, (_, i) =>
+    unavailableStep(i === stepIndex ? entry.stepLabel : undefined),
   );
-
-  /** Continues an `unconfirmed` or `unindexed` run from its kept hash; false if there is none. */
-  const retry = useCallback(async (): Promise<boolean> => {
-    const { phase, hash, chainId, account, stepIndex, minedBlock } = state;
-    if ((phase !== "unconfirmed" && phase !== "unindexed") || !hash || chainId === undefined) return false;
-    return runTxSteps(io, { account, chainId }, stepsRef.current, setState, {
-      phase,
-      hash,
-      stepIndex,
-      minedBlock,
-    });
-  }, [io, state]);
-
-  useEffect(() => {
-    if (state.phase !== "unindexed") return;
-    const check = () => {
-      const settled = settleUnindexed(state, getChainView());
-      if (settled) setState(settled);
-    };
-    check();
-    return subscribeChainView(check);
-  }, [state]);
-
-  const reset = useCallback(() => setState({ phase: "idle", stepIndex: 0, stepCount: 0 }), []);
-  const busy = ["simulating", "signing", "pending", "indexing"].includes(state.phase);
-
-  return { state, run, retry, reset, busy };
+  let last: TxState = entry;
+  const report = (state: TxState) => {
+    last = { ...state, stepCount };
+    onState(last);
+  };
+  const ok = await runTxSteps(io, { account, chainId }, known, report, {
+    phase,
+    hash,
+    stepIndex,
+    minedBlock,
+  });
+  if (ok && stepIndex + 1 < stepCount) {
+    report({ ...last, phase: "error", error: txStepsNotSentMessage(stepIndex + 1, stepCount) });
+    return false;
+  }
+  return ok;
 }

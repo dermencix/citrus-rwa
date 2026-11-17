@@ -4,9 +4,10 @@ import { useConnection, useSwitchChain } from "wagmi";
 import { useAppConfig } from "../lib/config";
 import { explainError } from "../lib/errors";
 import { shortHash } from "../lib/units";
-import { type TxState, type TxStep, isResumable, useTx } from "../lib/useTx";
+import { useTx } from "../lib/txTracker";
+import { type TxState, type TxStep, isResumable } from "../lib/useTx";
 
-const PHASE_TEXT: Record<TxState["phase"], string> = {
+export const PHASE_TEXT: Record<TxState["phase"], string> = {
   idle: "",
   simulating: "Kontrol ediliyor…",
   signing: "İmza bekleniyor…",

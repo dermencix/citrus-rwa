@@ -8,6 +8,7 @@ import { useClock, useIndexerStatus } from "../lib/queries";
 import { shortAddress } from "../lib/units";
 import { useSignIn } from "../lib/useSignIn";
 import { useRoles } from "../lib/roles";
+import { TxPanel } from "./TxPanel";
 
 const NAV = [
   { to: "/", label: "Panel" },
@@ -182,6 +183,7 @@ export function Header() {
         <div className="ml-auto flex flex-wrap items-center gap-3">
           <IndexerDot />
           <ClockChip />
+          <TxPanel />
           <SessionButton />
           <AccountSwitcher />
         </div>

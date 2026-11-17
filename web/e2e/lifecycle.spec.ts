@@ -59,6 +59,19 @@ test("producer lists TREE-0001 for 1,200 SIM", async () => {
   await expect(page.getByText(/Indexer güncel · veri blok \d+/)).toBeVisible();
 });
 
+test("the transaction list keeps the listing, with its final state, after a reload", async () => {
+  await page.goto("/");
+  await page.reload();
+  await page.getByRole("button", { name: /^İşlemler/ }).click();
+  const list = page.getByRole("dialog", { name: "Son işlemler" });
+  const entry = list.locator('[data-tx-phase="done"]').filter({ hasText: "İlan ver" });
+  await expect(entry).toBeVisible();
+  await expect(entry).toContainText("Tamamlandı");
+  await expect(entry.getByRole("link", { name: "Sayfaya git" })).toHaveAttribute("href", "/trees/1");
+  await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+});
+
 test("Ayşe buys the tree (approve SIM + buy)", async () => {
   await openAs("ayse", "/trees/1");
   await page.getByRole("button", { name: "Satın al" }).click();

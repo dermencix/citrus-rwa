@@ -24,6 +24,7 @@ import {
   type TxResume,
   type TxState,
   isResumable,
+  resumeEntry,
   runTxSteps,
   settleUnindexed,
   txStep,
@@ -428,5 +429,64 @@ describe("settleUnindexed (follow-up after the indexer wait timed out)", () => {
     expect(settleUnindexed(last!, chain(42n, true))).toBeNull();
     expect(settleUnindexed(last!, chain(null))).toBeNull();
     expect(settleUnindexed({ ...last!, phase: "unconfirmed" }, chain(99n))).toBeNull();
+  });
+});
+
+describe("resumeEntry (a tracked entry after a reload: no steps, only the kept hash)", () => {
+  const stored = (phase: TxState["phase"], extra: Partial<TxState> = {}): TxState => ({
+    phase,
+    stepIndex: 0,
+    stepCount: 1,
+    stepLabel: "Satışa çıkar",
+    chainId: APP_CHAIN,
+    account: ACCOUNT,
+    hash: HASH,
+    ...extra,
+  });
+
+  async function resume(io: TxIo, entry: TxState) {
+    const states: TxState[] = [];
+    const ok = await resumeEntry(io, entry, undefined, (s) => states.push(s));
+    return { ok, states, last: states.at(-1) };
+  }
+
+  for (const phase of ["pending", "unconfirmed"] as const) {
+    it(`a ${phase} entry: looks the receipt up by hash and finishes, never signs or sends`, async () => {
+      const io = fakeIo([APP_CHAIN]);
+      const { ok, last } = await resume(io, stored(phase));
+      expect(ok).toBe(true);
+      expect(io.write).not.toHaveBeenCalled();
+      expect(io.simulate).not.toHaveBeenCalled();
+      expect(io.walletChainId).not.toHaveBeenCalled();
+      expect(io.waitForReceipt).toHaveBeenCalledWith(HASH, APP_CHAIN, expect.any(Number));
+      expect(last).toMatchObject({ phase: "done", hash: HASH, minedBlock: 42n, account: ACCOUNT });
+    });
+  }
+
+  it("an unindexed entry only waits for the indexer again", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    const { ok, last } = await resume(io, stored("unindexed", { minedBlock: 42n }));
+    expect(ok).toBe(true);
+    expect(io.waitForReceipt).not.toHaveBeenCalled();
+    expect(io.write).not.toHaveBeenCalled();
+    expect(last).toMatchObject({ phase: "done", minedBlock: 42n });
+  });
+
+  it("a multi-step entry: the sent step is looked up, the unsent rest is reported, not sent", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    const { ok, last } = await resume(io, stored("unconfirmed", { stepCount: 2, stepLabel: "SIM onayı" }));
+    expect(ok).toBe(false);
+    expect(io.write).not.toHaveBeenCalled();
+    expect(last).toMatchObject({ phase: "error", stepIndex: 0, stepCount: 2, hash: HASH, minedBlock: 42n });
+    expect(last?.error).toMatch(/kalan 1 adım gönderilmedi/);
+  });
+
+  it("does nothing for entries without a hash or with a settled outcome", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    expect((await resume(io, stored("signing", { hash: undefined }))).ok).toBe(false);
+    expect((await resume(io, stored("done"))).ok).toBe(false);
+    expect((await resume(io, stored("error"))).ok).toBe(false);
+    expect(io.waitForReceipt).not.toHaveBeenCalled();
+    expect(io.waitForIndexer).not.toHaveBeenCalled();
   });
 });
