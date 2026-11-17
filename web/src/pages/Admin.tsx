@@ -12,6 +12,7 @@ import { useCrops, useFeed, useHalProducts, useSeasonTrees, useSeasons, useTrees
 import { useSimCalendar } from "../lib/time";
 import { formatMilliSim, parseKgToGrams, parseSim, simPerKgToWeiPerGram, weiToMilliSim } from "../lib/units";
 import { type TxStep, txStep } from "../lib/useTx";
+import { onChainTreesOfCrop, snapshotCandidates } from "../lib/trees";
 import { SeasonStepper, useCropName } from "./Seasons";
 
 const SNAPSHOT_BATCH = 50;
@@ -61,11 +62,12 @@ function SeasonControl({ season }: { season: S["SeasonOut"] }) {
   const [editing, setEditing] = useState(false);
   const id = BigInt(season.season_id);
 
-  const cropTrees = (trees.data ?? [])
-    .filter((t) => t.crop?.crop_id === season.crop_id)
-    .map((t) => t.tree_id);
-  const done = new Set((recorded.data ?? []).map((t) => t.tree_id));
-  const pending = cropTrees.filter((t) => !done.has(t));
+  // Null until both lists have loaded: never snapshot from a partial list.
+  const pending = snapshotCandidates(
+    trees.data,
+    recorded.data?.map((t) => t.tree_id),
+    season.crop_id,
+  );
 
   let action: { label: string; steps: () => TxStep[]; hint?: string; blocked?: boolean } | undefined;
   switch (season.state) {
@@ -80,12 +82,16 @@ function SeasonControl({ season }: { season: S["SeasonOut"] }) {
       break;
     case "Snapshotting": {
       const batches: bigint[][] = [];
-      for (let i = 0; i < pending.length; i += SNAPSHOT_BATCH) {
-        batches.push(pending.slice(i, i + SNAPSHOT_BATCH).map(BigInt));
+      for (let i = 0; i < (pending ?? []).length; i += SNAPSHOT_BATCH) {
+        batches.push((pending ?? []).slice(i, i + SNAPSHOT_BATCH).map(BigInt));
       }
       action = {
         label: "Sahipleri kaydet ve tamamla",
-        hint: `${season.snapshotted}/${season.tree_count} ağaç kaydedildi.`,
+        blocked: pending === null,
+        hint:
+          pending === null
+            ? "Ağaç listesi yükleniyor…"
+            : `${season.snapshotted}/${season.tree_count} ağaç kaydedildi.`,
         steps: () => [
           ...batches.map((b, i) =>
             txStep(`Sahipler (${i + 1}/${batches.length})`, {
@@ -196,7 +202,7 @@ function SeasonConfigForm({ season }: { season?: S["SeasonOut"] }) {
     setF({ ...f, [key]: Number(e.target.value) });
   // The contract requires room for every tree of the crop (window days x daily capacity).
   // Only minted trees count (an owner on chain), as in the contract's treeCountByCrop.
-  const cropTrees = (trees.data ?? []).filter((t) => t.owner && t.crop?.crop_id === f.cropId).length;
+  const cropTrees = onChainTreesOfCrop(trees.data ?? [], f.cropId).length;
   const capacity = Math.max(0, f.windowEndDay - f.windowStartDay + 1) * f.dailyCapacity;
   const valid =
     isAddress(f.producer) &&
