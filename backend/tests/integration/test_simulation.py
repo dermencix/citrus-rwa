@@ -42,6 +42,8 @@ from citrus.simulation.scenario import (
     HarvestRiskSpec,
     ValuationSpec,
     load_scenario_v2,
+    marketing_year_of_day,
+    marketing_year_start_day,
     season_schedule,
 )
 from tests.conftest import truncate_all
@@ -323,10 +325,13 @@ def test_optimizer_splits_trees_and_the_hal_is_refilled_every_year(
     assert records["harvest_plans"]
     for _, _, n, days, mean, tail in records["harvest_plans"]:
         assert sum(k for _, k in days) == n and mean >= tail
-    # One top-up per marketing year the Hal bought in: 2026 (+1,000 SIM) and 2027.
+    # One top-up per marketing year of the calendar: 2026 (+1,000 SIM) and 2027, each on a day of
+    # its own year (never next year's money early, while this year's stock is still sold).
     refills = records["hal_refills"]
     assert [r[1] for r in refills] == [2026, 2027]
     assert int(refills[0][2]) == 1_000 * 10**18
+    assert all(marketing_year_of_day(scenario, day)[0] == year for day, year, _ in refills)
+    assert refills[1][0] == marketing_year_start_day(scenario, 2027)
     assert any(k.startswith("plan:") for k in simulator.data_parts)
     assert outcome["policy"]["kind"] == "optimizer"
     assert outcome["harvested_grams"] == result.summary["totals"]["harvested_grams"]

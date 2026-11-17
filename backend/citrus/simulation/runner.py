@@ -66,6 +66,7 @@ from citrus.simulation.scenario import (
     TreeSpec,
     expand_trees,
     make_rng,
+    marketing_year_of_day,
     marketing_year_start_day,
     scenario_hash,
     season_schedule,
@@ -820,6 +821,7 @@ class Simulator:
                     "crop": spec_onchain[0],
                     "grade": spec_onchain[1],
                     "expiry": spec_onchain[5],
+                    "year": spec.marketing_year,  # the lot's own season, never a later one
                 }
                 touched.add((run.beneficiaries[tree_id], lot_id))
                 touched.add(("producer", lot_id))
@@ -931,14 +933,10 @@ class Simulator:
         active = {
             r.spec.crop_id: r.spec.marketing_year for r in self.seasons if r.started and not r.finalized
         }
-        for lot in self.lots.values():
+        for lot in sorted(self.lots.values(), key=lambda v: v["year"], reverse=True):
             if lot["expiry"] >= self.today:
-                active.setdefault(
-                    lot["crop"],
-                    max(r.spec.marketing_year for r in self.seasons if r.spec.crop_id == lot["crop"]),
-                )
+                active.setdefault(lot["crop"], lot["year"])
         for crop_id, year in sorted(active.items()):
-            self.refill_hal(year)
             crop = self.sc.crop(crop_id)
             limit = model.hal_daily_limit_grams(self.sc, crop, self.trees, year)
             prices = {grade: self.ref_price(crop_id, grade, self.today) for grade in model.GRADES}
@@ -965,9 +963,17 @@ class Simulator:
             self.feeder_txs_seen = self.feeder.tx_count
         self.records["hal_price_days"].append(self.today)
 
+    def budget_year_due(self, day: int) -> int | None:
+        """The calendar's marketing year on `day` if its yearly Hal budget is not topped up yet."""
+        year = marketing_year_of_day(self.sc, day)[0]
+        if self.sc.hal.yearly_budget_wei is None or year in self.hal_refilled:
+            return None
+        return year
+
     def refill_hal(self, marketing_year: int) -> None:
-        """M6.3: once per marketing year the admin tops the Hal up to its yearly budget with an explicit
-        "hal budget" mint (design doc §4.10), so one year's harvest cannot starve the next."""
+        """M6.3: once per marketing year, on its first simulated day, the admin tops the Hal up to its
+        yearly budget with an explicit "hal budget" mint (design doc §4.10), so one year's harvest
+        cannot starve the next. The year comes from the calendar, never from a scheduled season."""
         target = self.sc.hal.yearly_budget_wei
         if target is None or marketing_year in self.hal_refilled:
             return
@@ -1165,6 +1171,7 @@ class Simulator:
                 r for r in self.seasons if r.season_id and not r.started and day > r.spec.plan_deadline_day
             ]
             harvest_due = any(r.started and day in r.harvest_day.values() for r in self.seasons)
+            budget_year = self.budget_year_due(day)
             hal_day = day % HAL_PRICE_PERIOD == 0 and any(r.started for r in self.seasons)
             trader_day = day % TRADER_PERIOD == 3 and bool(self.lots)
             hal_pending = any(g > 0 for g in self.hal_queue.values())
@@ -1179,6 +1186,7 @@ class Simulator:
             ]
             if not (
                 opening
+                or budget_year is not None
                 or deadline
                 or harvest_due
                 or hal_day
@@ -1189,6 +1197,8 @@ class Simulator:
             ):
                 continue
             self.advance_to(day)
+            if budget_year is not None:
+                self.refill_hal(budget_year)
             for r in opening:
                 self.open_season(r)
             for r in deadline:
