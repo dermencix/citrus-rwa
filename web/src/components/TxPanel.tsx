@@ -5,15 +5,16 @@ import { devAccountFor } from "../lib/connectors";
 import { useTxEntries, useTxTracker } from "../lib/txTracker";
 import { type TxEntry, entryPhase, isUnfinished, txStore, unfinishedCount } from "../lib/txStore";
 import { shortAddress, shortHash } from "../lib/units";
-import { isResumable } from "../lib/useTx";
-import { PHASE_TEXT, lagText } from "./TxButton";
+import { isResumable, resumeLabel, stepStatesOf } from "../lib/useTx";
+import { PHASE_TEXT, TxSteps, lagText } from "./TxButton";
 
 const TIME = new Intl.DateTimeFormat("tr-TR", { hour: "2-digit", minute: "2-digit" });
 
 function entryText(entry: TxEntry): string {
   const phase = entryPhase(entry);
   if (phase === "replaced") return entry.error ?? "İşlem cüzdanda iptal edildi ya da değiştirildi";
-  if (phase === "error" || phase === "unconfirmed") return entry.error ?? PHASE_TEXT[phase];
+  if (phase === "error" || phase === "unconfirmed" || phase === "interrupted")
+    return entry.error ?? PHASE_TEXT[phase];
   if (phase === "unindexed") return entry.error ?? `${PHASE_TEXT.unindexed} — ${lagText(entry)}`;
   return PHASE_TEXT[phase];
 }
@@ -24,11 +25,16 @@ const TONE: Record<string, string> = {
   replaced: "text-red-700",
   unconfirmed: "text-amber-700",
   unindexed: "text-amber-700",
+  interrupted: "text-amber-700",
 };
 
 function EntryRow({ entry, onNavigate }: { entry: TxEntry; onNavigate: () => void }) {
   const tracker = useTxTracker();
   const phase = entryPhase(entry);
+  // Something is left to sign (not only to look up): only the flow's own builder can do that.
+  const needsBuilder =
+    entry.phase !== "unindexed" &&
+    stepStatesOf(entry).some((s) => s.status === "pending" || s.status === "failed");
   const account = entry.account ? (devAccountFor(entry.account)?.label ?? shortAddress(entry.account)) : "—";
   return (
     <li
@@ -46,6 +52,7 @@ function EntryRow({ entry, onNavigate }: { entry: TxEntry; onNavigate: () => voi
         {entry.stepCount > 1 && `${entry.stepIndex + 1}/${entry.stepCount} · `}
         {entryText(entry)}
       </div>
+      <TxSteps state={entry} />
       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-500">
         {entry.hash && (
           <span className="font-mono" title={entry.hash}>
@@ -56,15 +63,20 @@ function EntryRow({ entry, onNavigate }: { entry: TxEntry; onNavigate: () => voi
         <Link className="text-brand-700" to={entry.path} onClick={onNavigate}>
           Sayfaya git
         </Link>
-        {isResumable(entry) && !tracker.isRunning(entry.id) && (
-          <button
-            type="button"
-            className="text-brand-700 underline"
-            onClick={() => void tracker.retry(entry.id)}
-          >
-            Yeniden dene
-          </button>
-        )}
+        {isResumable(entry) &&
+          !tracker.isRunning(entry.id) &&
+          (needsBuilder && !tracker.hasBuilder(entry.flowId) ? (
+            // The steps left must be built from the flow's page (fresh prices, amounts, ids).
+            <span className="text-amber-700">Kalan adımlar sayfasından tamamlanır</span>
+          ) : (
+            <button
+              type="button"
+              className="text-brand-700 underline"
+              onClick={() => void tracker.retry(entry.id)}
+            >
+              {resumeLabel(entry)}
+            </button>
+          ))}
       </div>
     </li>
   );

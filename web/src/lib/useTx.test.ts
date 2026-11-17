@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from "vitest";
 import { simClockAbi } from "../generated/contracts";
 import {
   TX_REVERTED_MESSAGE,
+  StepDependencyError,
   TxReplacedError,
   explainError,
   txUnconfirmedMessage,
@@ -24,11 +25,16 @@ import {
   type TxResume,
   type TxState,
   isResumable,
+  remainingSteps,
   resumeEntry,
+  resumeLabel,
   runTxSteps,
   settleUnindexed,
+  stepStatesOf,
   txStep,
+  txStepFrom,
 } from "./useTx";
+import { approvedForAll } from "./txChecks";
 import type { ChainView } from "./chainState";
 
 const APP_CHAIN = 31337;
@@ -51,9 +57,14 @@ function fakeIo(
     walletChainId: vi.fn(async () => chains[Math.min(check++, chains.length - 1)]),
     simulate: vi.fn(async () => ({ request: "simulated" })),
     write: vi.fn(async () => HASH),
-    waitForReceipt: vi.fn(async (): Promise<TxReceipt> => receipt),
+    // The receipt of the hash asked for (unless the fake receipt is a replacement).
+    waitForReceipt: vi.fn(async (hash: Hash): Promise<TxReceipt> => ({
+      ...receipt,
+      transactionHash: receipt.replacement ? receipt.transactionHash : hash,
+    })),
     waitForIndexer: vi.fn(async (block: bigint) => ({ indexed: true, asOfBlock: block })),
     invalidate: vi.fn(async () => {}),
+    read: vi.fn(async (): Promise<unknown> => false),
   } satisfies TxIo;
   return io;
 }
@@ -203,13 +214,8 @@ describe("TxReplacedError", () => {
 
 /** What `useTx().retry` passes: the kept state of the stopped run. */
 const resumeFrom = (state: TxState): TxResume => {
-  if (!isResumable(state) || !state.hash) throw new Error(`not resumable: ${state.phase}`);
-  return {
-    phase: state.phase as TxResume["phase"],
-    hash: state.hash,
-    stepIndex: state.stepIndex,
-    minedBlock: state.minedBlock,
-  };
+  if (!isResumable(state)) throw new Error(`not resumable: ${state.phase}`);
+  return { steps: stepStatesOf(state), minedBlock: state.minedBlock };
 };
 
 async function retry(io: TxIo, from: TxState, steps = [advance()]) {
@@ -477,7 +483,13 @@ describe("resumeEntry (a tracked entry after a reload: no steps, only the kept h
     const { ok, last } = await resume(io, stored("unconfirmed", { stepCount: 2, stepLabel: "SIM onayı" }));
     expect(ok).toBe(false);
     expect(io.write).not.toHaveBeenCalled();
-    expect(last).toMatchObject({ phase: "error", stepIndex: 0, stepCount: 2, hash: HASH, minedBlock: 42n });
+    expect(last).toMatchObject({
+      phase: "interrupted",
+      stepIndex: 1,
+      stepCount: 2,
+      hash: HASH,
+      minedBlock: 42n,
+    });
     expect(last?.error).toMatch(/kalan 1 adım gönderilmedi/);
   });
 
@@ -488,5 +500,213 @@ describe("resumeEntry (a tracked entry after a reload: no steps, only the kept h
     expect((await resume(io, stored("error"))).ok).toBe(false);
     expect(io.waitForReceipt).not.toHaveBeenCalled();
     expect(io.waitForIndexer).not.toHaveBeenCalled();
+  });
+});
+
+describe("multi-step flows: step states and resume", () => {
+  const H1: Hash = `0x${"11".repeat(32)}`;
+  const H2: Hash = `0x${"22".repeat(32)}`;
+  const MARKET = "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512" as const;
+  type StateStep = NonNullable<TxState["steps"]>[number];
+  const flow = (approveOpts: Parameters<typeof txStep>[2] = false) => [
+    txStep(
+      "Pazaryerine onay",
+      { abi: simClockAbi, address: CLOCK, functionName: "advanceTo", args: [1] },
+      approveOpts,
+    ),
+    txStep("İlan ver", { abi: simClockAbi, address: CLOCK, functionName: "advanceTo", args: [2] }),
+  ];
+  /** First argument of every simulated call: which step was simulated (and then signed). */
+  const calls = (io: ReturnType<typeof fakeIo>) =>
+    io.simulate.mock.calls.map((c) => ((c as unknown[])[0] as { args: readonly unknown[] }).args[0]);
+
+  async function resumeWith(io: TxIo, steps: StateStep[], fresh = flow(), minedBlock?: bigint) {
+    const states: TxState[] = [];
+    const ok = await runTxSteps(io, { account: ACCOUNT, chainId: APP_CHAIN }, fresh, (s) => states.push(s), {
+      steps,
+      minedBlock,
+    });
+    return { ok, states, last: states.at(-1) };
+  }
+
+  it("records every step with its state and hash", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    io.write.mockResolvedValueOnce(H1).mockResolvedValueOnce(H2);
+    const { ok, last } = await run(io, flow());
+    expect(ok).toBe(true);
+    expect(last?.steps).toEqual([
+      { label: "Pazaryerine onay", status: "done", hash: H1 },
+      { label: "İlan ver", status: "done", hash: H2 },
+    ]);
+    expect(last).toMatchObject({ phase: "done", hash: H2, stepCount: 2 });
+  });
+
+  it("interrupted after step 1 was mined: resume runs only step 2", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    io.write.mockResolvedValueOnce(H2);
+    const { ok, last } = await resumeWith(
+      io,
+      [
+        { label: "Pazaryerine onay", status: "done", hash: H1 },
+        { label: "İlan ver", status: "pending" },
+      ],
+      flow(),
+      40n,
+    );
+    expect(ok).toBe(true);
+    expect(io.write).toHaveBeenCalledTimes(1);
+    expect(calls(io)).toEqual([2]);
+    expect(io.waitForReceipt.mock.calls.map((c) => c[0])).toEqual([H2]);
+    expect(last?.steps?.map((s) => s.status)).toEqual(["done", "done"]);
+  });
+
+  it("step 1 sent but unconfirmed: waits for its hash, then step 2, never re-sends step 1", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    io.write.mockResolvedValueOnce(H2);
+    const { ok, states, last } = await resumeWith(io, [
+      { label: "Pazaryerine onay", status: "sent", hash: H1 },
+      { label: "İlan ver", status: "pending" },
+    ]);
+    expect(ok).toBe(true);
+    expect(io.waitForReceipt.mock.calls.map((c) => c[0])).toEqual([H1, H2]);
+    expect(io.write).toHaveBeenCalledTimes(1);
+    expect(calls(io)).toEqual([2]);
+    expect(states[0]).toMatchObject({ phase: "pending", stepIndex: 0, hash: H1 });
+    expect(last?.steps).toEqual([
+      { label: "Pazaryerine onay", status: "done", hash: H1 },
+      { label: "İlan ver", status: "done", hash: H2 },
+    ]);
+  });
+
+  it("a step already satisfied on chain (approval set elsewhere) is skipped and marked, not sent", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    io.read.mockResolvedValue(true); // isApprovedForAll(account, market)
+    const check = approvedForAll({ abi: simClockAbi, address: CLOCK }, MARKET);
+    const { ok, last } = await run(io, flow({ alreadyDone: check }));
+    expect(ok).toBe(true);
+    expect(io.read).toHaveBeenCalledWith(
+      expect.objectContaining({ functionName: "isApprovedForAll", args: [ACCOUNT, MARKET] }),
+      APP_CHAIN,
+    );
+    expect(io.write).toHaveBeenCalledTimes(1);
+    expect(calls(io)).toEqual([2]);
+    expect(last?.steps?.map((s) => s.status)).toEqual(["skipped", "done"]);
+  });
+
+  it("re-checks alreadyDone on resume: an approval given meanwhile is not sent again", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    io.read.mockResolvedValue(true);
+    const check = approvedForAll({ abi: simClockAbi, address: CLOCK }, MARKET);
+    const { ok, last } = await resumeWith(
+      io,
+      [
+        { label: "Pazaryerine onay", status: "failed" },
+        { label: "İlan ver", status: "pending" },
+      ],
+      flow({ alreadyDone: check }),
+    );
+    expect(ok).toBe(true);
+    expect(calls(io)).toEqual([2]);
+    expect(last?.steps?.map((s) => s.status)).toEqual(["skipped", "done"]);
+  });
+
+  it("step 2 failed, then retried: step 1 is not run again", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    io.write.mockResolvedValueOnce(H1);
+    io.simulate
+      .mockResolvedValueOnce({ request: "simulated" })
+      .mockRejectedValueOnce(new Error("price moved"));
+    const first = await run(io, flow());
+    expect(first.last).toMatchObject({ phase: "error", stepIndex: 1, error: "price moved" });
+    expect(first.last?.steps?.map((s) => s.status)).toEqual(["done", "failed"]);
+    expect(isResumable(first.last!)).toBe(true);
+    expect(remainingSteps(first.last!)).toBe(1);
+    expect(resumeLabel(first.last!)).toBe("Kalan 1 adımı tamamla");
+
+    io.simulate.mockClear();
+    io.write.mockClear();
+    io.write.mockResolvedValueOnce(H2);
+    const again = await resumeWith(io, first.last!.steps!, flow(), first.last!.minedBlock);
+    expect(again.ok).toBe(true);
+    expect(calls(io)).toEqual([2]);
+    expect(io.write).toHaveBeenCalledTimes(1);
+    expect(again.last?.steps?.map((s) => s.status)).toEqual(["done", "done"]);
+  });
+
+  it("without the page's steps (after a reload) it stops as interrupted, with nothing sent", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    const entry: TxState = {
+      phase: "unconfirmed",
+      stepIndex: 0,
+      stepCount: 2,
+      chainId: APP_CHAIN,
+      account: ACCOUNT,
+      hash: H1,
+      steps: [
+        { label: "Pazaryerine onay", status: "sent", hash: H1 },
+        { label: "İlan ver", status: "pending" },
+      ],
+    };
+    const states: TxState[] = [];
+    const ok = await resumeEntry(io, entry, undefined, (s) => states.push(s));
+    const last = states.at(-1)!;
+    expect(ok).toBe(false);
+    expect(io.write).not.toHaveBeenCalled();
+    expect(last).toMatchObject({ phase: "interrupted", stepIndex: 1, hash: H1 });
+    expect(last.steps?.map((s) => s.status)).toEqual(["done", "pending"]);
+    expect(resumeLabel(last)).toBe("Kalan 1 adımı tamamla");
+    expect(isResumable(last)).toBe(true);
+  });
+
+  it("a step built from an earlier step's receipt uses that result", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    io.write.mockResolvedValueOnce(H1).mockResolvedValueOnce(H2);
+    io.waitForReceipt.mockImplementation(async (hash: Hash) => ({
+      status: "success",
+      blockNumber: 42n,
+      transactionHash: hash,
+      logs: hash === H1 ? ([{}, {}, {}] as never) : [],
+    }));
+    const dependent = txStepFrom("Sonucu kullan", async (ctx) => {
+      const receipt = await ctx.receipt(0);
+      if (!receipt?.logs?.length) throw new StepDependencyError("ilan numarası");
+      return {
+        abi: simClockAbi,
+        address: CLOCK,
+        functionName: "advanceTo",
+        args: [receipt.logs.length] as const,
+      };
+    });
+    const { ok } = await run(io, [flow()[0]!, dependent]);
+    expect(ok).toBe(true);
+    expect(calls(io)).toEqual([1, 3]); // 3 = the number of logs in step 1's receipt
+  });
+
+  it("stops with a clear message when that earlier result is missing, instead of guessing", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    const dependent = txStepFrom("Sonucu kullan", async (ctx) => {
+      const receipt = await ctx.receipt(0);
+      if (!receipt?.logs?.length) throw new StepDependencyError("ilan numarası");
+      return { abi: simClockAbi, address: CLOCK, functionName: "advanceTo", args: [1] as const };
+    });
+    // Step 1 was already satisfied: nothing was sent, so there is no receipt to read.
+    const { ok, last } = await run(io, [flow(true)[0]!, dependent]);
+    expect(ok).toBe(false);
+    expect(io.write).not.toHaveBeenCalled();
+    expect(last).toMatchObject({
+      phase: "error",
+      stepIndex: 1,
+      error: new StepDependencyError("ilan numarası").message,
+    });
+  });
+
+  it("reads step states of records written before steps were tracked", () => {
+    expect(
+      stepStatesOf({ phase: "unconfirmed", stepIndex: 1, stepCount: 3, stepLabel: "İlan ver", hash: H2 }),
+    ).toEqual([
+      { label: "", status: "done" },
+      { label: "İlan ver", status: "sent", hash: H2 },
+      { label: "", status: "pending" },
+    ]);
   });
 });

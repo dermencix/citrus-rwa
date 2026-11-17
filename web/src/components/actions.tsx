@@ -18,6 +18,7 @@ import {
   simPerKgToWeiPerGram,
 } from "../lib/units";
 import { txStep } from "../lib/useTx";
+import { allowanceAtLeast, approvedForAll, nothingToClaim } from "../lib/txChecks";
 import { TxButton } from "./TxButton";
 import { Field } from "./ui";
 
@@ -56,8 +57,16 @@ function useOperatorApproved(token: "trees" | "harvest", owner: Address | undefi
 function approvalStep(isTree: boolean, contracts: ReturnType<typeof useContracts>, approved: boolean) {
   const args = [contracts.market.address, true] as const;
   return isTree
-    ? txStep("Pazaryerine onay", { ...contracts.trees, functionName: "setApprovalForAll", args }, approved)
-    : txStep("Pazaryerine onay", { ...contracts.harvest, functionName: "setApprovalForAll", args }, approved);
+    ? txStep(
+        "Pazaryerine onay",
+        { ...contracts.trees, functionName: "setApprovalForAll", args },
+        { skip: approved, alreadyDone: approvedForAll(contracts.trees, contracts.market.address) },
+      )
+    : txStep(
+        "Pazaryerine onay",
+        { ...contracts.harvest, functionName: "setApprovalForAll", args },
+        { skip: approved, alreadyDone: approvedForAll(contracts.harvest, contracts.market.address) },
+      );
 }
 
 /** setApprovalForAll (once) + list. Tree: fixed amount 1, price in SIM. Lot: kg + SIM/kg. */
@@ -137,6 +146,7 @@ export function ListForSale({
       {tooMuch && <p className="text-xs text-red-600">Elinizdeki miktardan fazla</p>}
       <TxButton
         disabled={invalid}
+        flowId={`list:${assetType}:${tokenId}`}
         steps={() =>
           grams && unitPrice
             ? [
@@ -265,13 +275,17 @@ export function BuyListing({ listing }: { listing: S["ListingOut"] }) {
       {isTree && listing.rights && <SeasonRights rights={listing.rights} />}
       <TxButton
         disabled={invalid}
+        flowId={`buy:${listing.listing_id}`}
         steps={() =>
           amount
             ? [
                 txStep(
                   "SIM harcama onayı",
                   { ...contracts.sim, functionName: "approve", args: [contracts.market.address, total] },
-                  (allowance ?? 0n) >= total,
+                  {
+                    skip: (allowance ?? 0n) >= total,
+                    alreadyDone: allowanceAtLeast(contracts.sim, contracts.market.address, total),
+                  },
                 ),
                 txStep("Satın al", {
                   ...contracts.market,
@@ -301,15 +315,17 @@ export function ClaimAll({ lots }: { lots: { lot_id: number; claimable: number }
   return (
     <TxButton
       disabled={!address || sorted.length === 0}
+      flowId="claim-all"
       steps={() =>
         address
-          ? chunks(sorted).map((part, i, all) =>
-              txStep(all.length > 1 ? `Claim (${i + 1}/${all.length})` : "Claim", {
-                ...contracts.seasons,
-                functionName: "claimBatch",
-                args: [part.map((l) => BigInt(l.lot_id)), getAddress(address)],
-              }),
-            )
+          ? chunks(sorted).map((part, i, all) => {
+              const lotIds = part.map((l) => BigInt(l.lot_id));
+              return txStep(
+                all.length > 1 ? `Claim (${i + 1}/${all.length})` : "Claim",
+                { ...contracts.seasons, functionName: "claimBatch", args: [lotIds, getAddress(address)] },
+                { alreadyDone: nothingToClaim(contracts.seasons, lotIds) },
+              );
+            })
           : null
       }
     >
@@ -413,6 +429,7 @@ export function SellToHal({ lotId, maxGrams }: { lotId: number; maxGrams: number
       )}
       <TxButton
         disabled={!valid || total === undefined}
+        flowId={`hal:${lotId}`}
         steps={() =>
           valid && total !== undefined
             ? [
@@ -423,7 +440,10 @@ export function SellToHal({ lotId, maxGrams }: { lotId: number; maxGrams: number
                     functionName: "setApprovalForAll",
                     args: [contracts.hal.address, true],
                   },
-                  approval.data === true,
+                  {
+                    skip: approval.data === true,
+                    alreadyDone: approvedForAll(contracts.harvest, contracts.hal.address),
+                  },
                 ),
                 txStep("Hal'e sat", {
                   ...contracts.hal,

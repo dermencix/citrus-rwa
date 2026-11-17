@@ -72,10 +72,37 @@ test("the transaction list keeps the listing, with its final state, after a relo
   await expect(list).toBeHidden();
 });
 
-test("Ayşe buys the tree (approve SIM + buy)", async () => {
+test("Ayşe buys the tree: interrupted after the SIM approval, resumed with one more signature", async () => {
   await openAs("ayse", "/trees/1");
+  // Count the transactions the page sends to the chain; after the first one (the approval) the
+  // wallet's RPC goes away, so the purchase cannot be sent.
+  const rpc = `http://127.0.0.1:${ANVIL_PORT}/**`;
+  let sent = 0;
+  let blocked = true;
+  await page.route(rpc, async (route) => {
+    const body = route.request().postDataJSON() as { method?: string } | { method?: string }[] | null;
+    const methods = (Array.isArray(body) ? body : [body]).map((b) => b?.method);
+    if (methods.includes("eth_sendTransaction")) {
+      if (blocked && sent >= 1) return route.abort("failed");
+      sent += 1;
+    }
+    return route.continue();
+  });
   await page.getByRole("button", { name: "Satın al" }).click();
+  const steps = page.getByRole("list", { name: "Adımlar" });
+  await expect(steps.locator('[data-step-status="done"]')).toContainText("SIM harcama onayı");
+  await expect(steps.locator('[data-step-status="failed"]')).toContainText("Satın al");
+  expect(sent).toBe(1);
+
+  // A reload: the button finds its interrupted flow again and offers to finish only what is left.
+  blocked = false;
+  await page.reload();
+  const resume = page.getByRole("button", { name: "Kalan 1 adımı tamamla" });
+  await expect(resume).toBeVisible();
+  await resume.click();
   await expect(page.getByRole("button", { name: "Satışa çıkar" })).toBeVisible(); // she owns it now
+  expect(sent).toBe(2); // the approval was not sent again: one more signature for the purchase
+  await page.unroute(rpc);
   const tree = await api<{ owner: string }>("/trees/1");
   expect(tree.owner).toBe(ADDR.ayse);
 });

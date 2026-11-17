@@ -24,6 +24,8 @@ export type TxEntry = TxState & {
   title: string;
   /** Page the transaction was started from (path + query), for the link back. */
   path: string;
+  /** Identifies the button (flow) that started it, so that button can finish an interrupted run. */
+  flowId?: string;
   createdAt: number;
   updatedAt: number;
 };
@@ -149,7 +151,9 @@ export class TxStore {
   }
 
   /** Starts a new entry; returns its id. */
-  start(init: Pick<TxEntry, "title" | "path" | "stepCount"> & Partial<TxState>): string {
+  start(
+    init: Pick<TxEntry, "title" | "path" | "stepCount"> & Partial<TxState> & { flowId?: string },
+  ): string {
     const id = `${this.now().toString(36)}-${(this.seq++).toString(36)}`;
     const at = this.now();
     const entry: TxEntry = { phase: "idle", stepIndex: 0, ...init, id, createdAt: at, updatedAt: at };
@@ -171,6 +175,7 @@ export class TxStore {
       id,
       title: old.title,
       path: old.path,
+      flowId: old.flowId,
       createdAt: old.createdAt,
       updatedAt: this.now(),
     };

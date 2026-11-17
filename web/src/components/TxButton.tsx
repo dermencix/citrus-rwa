@@ -5,7 +5,14 @@ import { useAppConfig } from "../lib/config";
 import { explainError } from "../lib/errors";
 import { shortHash } from "../lib/units";
 import { useTx } from "../lib/txTracker";
-import { type TxState, type TxStep, isResumable } from "../lib/useTx";
+import {
+  type StepState,
+  type TxState,
+  type TxStep,
+  isResumable,
+  resumeLabel,
+  stepStatesOf,
+} from "../lib/useTx";
 
 export const PHASE_TEXT: Record<TxState["phase"], string> = {
   idle: "",
@@ -16,6 +23,7 @@ export const PHASE_TEXT: Record<TxState["phase"], string> = {
   done: "Tamamlandı",
   unconfirmed: "Gönderildi, sonucu bilinmiyor",
   unindexed: "Zincirde gerçekleşti, görünüm henüz güncel değil",
+  interrupted: "Yarıda kaldı: kalan adımlar gönderilmedi",
   error: "Hata",
 };
 
@@ -58,6 +66,43 @@ export function TxStatus({ state }: { state: TxState }) {
   );
 }
 
+const STEP_MARK: Record<StepState["status"], string> = {
+  done: "✓",
+  skipped: "✓",
+  sent: "…",
+  failed: "✗",
+  pending: "○",
+};
+
+const STEP_TITLE: Record<StepState["status"], string> = {
+  done: "tamamlandı",
+  skipped: "zaten yapılmış, gönderilmedi",
+  sent: "gönderildi, sonucu bekleniyor",
+  failed: "başarısız",
+  pending: "kaldı",
+};
+
+/** Compact step list of a multi-step flow: ✓ done, … sent, ✗ failed, ○ left; the current one bold. */
+export function TxSteps({ state }: { state: TxState }) {
+  const steps = stepStatesOf(state);
+  if (steps.length < 2 || state.phase === "idle") return null;
+  return (
+    <ol className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-stone-500" aria-label="Adımlar">
+      {steps.map((s, i) => (
+        <li
+          key={i}
+          data-step-status={s.status}
+          title={`${s.label}: ${STEP_TITLE[s.status]}`}
+          className={`${i === state.stepIndex ? "font-medium text-stone-800" : ""} ${s.status === "failed" ? "text-red-700" : s.status === "done" || s.status === "skipped" ? "text-leaf-700" : ""}`}
+        >
+          {STEP_MARK[s.status]} {s.label}
+          {s.status === "skipped" && " (zaten)"}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 /** A button that runs one or more contract writes through the full lifecycle and shows progress. */
 export function TxButton({
   steps,
@@ -65,6 +110,7 @@ export function TxButton({
   disabled,
   variant = "primary",
   onDone,
+  flowId,
 }: {
   /** Built on click; may be async (e.g. store evidence in the API first) and return null to abort. */
   steps: () => TxStep[] | null | Promise<TxStep[] | null>;
@@ -72,8 +118,11 @@ export function TxButton({
   disabled?: boolean;
   variant?: "primary" | "secondary";
   onDone?: () => void;
+  /** Names this flow (e.g. `list:Tree:1`): an interrupted run is found again after navigation or
+   *  a reload, and is finished with steps built fresh from this page. */
+  flowId?: string;
 }) {
-  const { state, run, retry, reset, busy } = useTx();
+  const { state, run, retry, reset, busy } = useTx(flowId, async () => steps());
   const [prepError, setPrepError] = useState<string>();
   const [preparing, setPreparing] = useState(false);
   const expected = useAppConfig().config.chain_id;
@@ -125,19 +174,35 @@ export function TxButton({
         {busy || preparing ? "İşleniyor…" : children}
       </button>
       {prepError ? <div className="mt-2 text-xs text-red-700">{prepError}</div> : <TxStatus state={state} />}
+      {!prepError && <TxSteps state={state} />}
       {!prepError && isResumable(state) && (
         <div className="mt-1 flex gap-3 text-xs">
           <button
             type="button"
             className="underline text-stone-600 hover:text-stone-900"
+            disabled={busy || preparing}
             onClick={async () => {
-              // onDone already ran when the steps were mined (`unindexed`), not when unconfirmed.
-              if ((await retry()) && unconfirmed) onDone?.();
+              // Steps still to sign are built again from the page as it is now (fresh prices and
+              // amounts); sent ones are only looked up by their hash.
+              const toSign = stepStatesOf(state).some((s) => s.status === "pending" || s.status === "failed");
+              let fresh: TxStep[] | undefined;
+              if (toSign) {
+                setPrepError(undefined);
+                try {
+                  fresh = (await steps()) ?? undefined;
+                } catch (e) {
+                  setPrepError(e instanceof Error ? e.message : String(e));
+                  return;
+                }
+              }
+              // onDone already ran when every step was mined (`unindexed`).
+              const before = state.phase;
+              if ((await retry(fresh)) && before !== "unindexed") onDone?.();
             }}
           >
-            Yeniden dene
+            {resumeLabel(state)}
           </button>
-          {unconfirmed && (
+          {state.phase !== "unindexed" && (
             <button type="button" className="underline text-stone-500 hover:text-stone-900" onClick={reset}>
               Kapat
             </button>

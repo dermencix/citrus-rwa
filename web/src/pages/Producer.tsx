@@ -16,6 +16,7 @@ import { chunks } from "../lib/plan";
 import { useSimCalendar } from "../lib/time";
 import { parseKgToGrams, parseSim } from "../lib/units";
 import { txStep } from "../lib/useTx";
+import { harvestDaysSet } from "../lib/txChecks";
 import { useCropName } from "./Seasons";
 import { OPERATION_LABELS } from "./Trees";
 
@@ -151,14 +152,22 @@ function DefaultDays({ season }: { season: S["SeasonOut"] }) {
         </span>
         <TxButton
           disabled={defaults.length === 0}
+          flowId={`default-days:${season.season_id}`}
           steps={() =>
-            chunks(defaults).map((part, i, all) =>
-              txStep(all.length > 1 ? `Varsayılan günler (${i + 1}/${all.length})` : "Varsayılan günler", {
-                ...contracts.seasons,
-                functionName: "producerSetHarvestDays",
-                args: [BigInt(season.season_id), part.map((d) => BigInt(d.tree)), part.map((d) => d.day)],
-              }),
-            )
+            chunks(defaults).map((part, i, all) => {
+              const seasonId = BigInt(season.season_id);
+              const trees = part.map((d) => BigInt(d.tree));
+              const days = part.map((d) => d.day);
+              return txStep(
+                all.length > 1 ? `Varsayılan günler (${i + 1}/${all.length})` : "Varsayılan günler",
+                {
+                  ...contracts.seasons,
+                  functionName: "producerSetHarvestDays",
+                  args: [seasonId, trees, days],
+                },
+                { alreadyDone: harvestDaysSet(contracts.seasons, seasonId, trees, days) },
+              );
+            })
           }
         >
           Hepsine varsayılan gün ata

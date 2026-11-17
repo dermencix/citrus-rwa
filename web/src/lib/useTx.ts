@@ -1,20 +1,14 @@
 /**
  * The transaction lifecycle every write goes through (design doc M3):
  * simulate -> sign -> pending -> confirmed -> indexed, with decoded revert reasons.
- * Multi-step flows (approve, then list) run their steps in order and skip finished ones.
+ * Multi-step flows (approve, then list) run their steps in order; every step keeps its own state
+ * (done / skipped / sent / failed), so an interrupted flow resumes with only what is left.
  */
 import type { QueryClient } from "@tanstack/react-query";
-import {
-  type Abi,
-  type Address,
-  type ContractFunctionArgs,
-  type ContractFunctionName,
-  type Hash,
-  zeroAddress,
-} from "viem";
+import type { Abi, Address, ContractFunctionArgs, ContractFunctionName, Hash, Log } from "viem";
 import { waitForTransactionReceipt as viemWaitForTransactionReceipt } from "viem/actions";
 import type { Config } from "wagmi";
-import { getConnection, simulateContract, writeContract } from "wagmi/actions";
+import { getConnection, readContract, simulateContract, writeContract } from "wagmi/actions";
 
 import {
   citrusHarvestTokenAbi,
@@ -33,8 +27,8 @@ import {
   TxReplacedError,
   WrongNetworkError,
   explainError,
+  txStepsRemainingMessage,
   txUnconfirmedMessage,
-  txStepsNotSentMessage,
   txUnindexedMessage,
 } from "./errors";
 
@@ -62,22 +56,61 @@ const ALL_ERRORS: Abi = [
  * signing:     waiting for the wallet
  * pending:     sent, waiting to be mined
  * indexing:    mined, waiting for the indexer so read models are fresh
- * done:        all steps mined and indexed
+ * done:        all steps mined (or already satisfied) and indexed
  * unconfirmed: sent, but the receipt could not be read (RPC error); not a failure, `retry` asks again
  * unindexed:   all steps mined, but the API/indexer is unreachable or behind; not a failure either
- * error:       nothing was sent, or what was mined reverted / is not this call (cancel, replace)
+ * interrupted: some steps done, the rest not sent and not rebuildable here (after a reload): the
+ *              button on the flow's page finishes it
+ * error:       a step failed before sending, reverted, or was replaced (cancel / replace)
  */
 export type TxPhase =
-  "idle" | "simulating" | "signing" | "pending" | "indexing" | "done" | "unconfirmed" | "unindexed" | "error";
+  | "idle"
+  | "simulating"
+  | "signing"
+  | "pending"
+  | "indexing"
+  | "done"
+  | "unconfirmed"
+  | "unindexed"
+  | "interrupted"
+  | "error";
 
 type Mutability = "nonpayable" | "payable";
 
 // The params object is checked at the call site by `txStep`; inside the runner it is opaque.
 export type AnyWrite = { abi: Abi; address: Address; functionName: string; args: readonly unknown[] };
 
-export type TxStep = { label: string; params: AnyWrite; skip?: boolean };
+/** A read-only contract call for `alreadyDone` checks. */
+export type ReadCall = { abi: Abi; address: Address; functionName: string; args?: readonly unknown[] };
 
-/** Builds a type-checked step: functionName and args are validated against the ABI. */
+/** What a step's `alreadyDone` / `build` may use: reads, and earlier steps' receipts. */
+export type StepContext = {
+  account: Address;
+  read: (call: ReadCall) => Promise<unknown>;
+  /** Receipt of an earlier step of this flow, from this run or looked up by its kept hash;
+   *  undefined when that step sent nothing (it was already satisfied). */
+  receipt: (stepIndex: number) => Promise<TxReceipt | undefined>;
+};
+
+export type TxStep = {
+  label: string;
+  params?: AnyWrite;
+  /** Known before the click (e.g. an approval the page has already read): never sent. */
+  skip?: boolean;
+  /** Read-only check right before this step would be signed: true marks it as already satisfied
+   *  (skipped) instead of sending it. Also what makes a resumed flow skip work done elsewhere. */
+  alreadyDone?: (ctx: StepContext) => Promise<boolean>;
+  /** Params that depend on an earlier step's result (e.g. an id from its receipt logs). Throw a
+   *  `StepDependencyError` when that result cannot be found: the flow stops instead of guessing. */
+  build?: (ctx: StepContext) => Promise<AnyWrite>;
+  /** A placeholder for a step whose params are not available here (rebuilt from storage). */
+  unavailable?: boolean;
+};
+
+type StepOptions = Pick<TxStep, "skip" | "alreadyDone">;
+
+/** Builds a type-checked step: functionName and args are validated against the ABI. The third
+ *  argument is `skip` (as before) or `{ skip, alreadyDone }`. */
 export function txStep<const TAbi extends Abi, TName extends ContractFunctionName<TAbi, Mutability>>(
   label: string,
   params: {
@@ -86,16 +119,40 @@ export function txStep<const TAbi extends Abi, TName extends ContractFunctionNam
     functionName: TName;
     args: ContractFunctionArgs<TAbi, Mutability, TName>;
   },
-  skip = false,
+  options: boolean | StepOptions = false,
 ): TxStep {
-  return { label, params: params as unknown as AnyWrite, skip };
+  const opts = typeof options === "boolean" ? { skip: options } : options;
+  return { label, params: params as unknown as AnyWrite, ...opts };
 }
+
+/** A step whose params are built from earlier steps' results when it is about to run. */
+export function txStepFrom<const TAbi extends Abi, TName extends ContractFunctionName<TAbi, Mutability>>(
+  label: string,
+  build: (ctx: StepContext) => Promise<{
+    abi: TAbi;
+    address: Address;
+    functionName: TName;
+    args: ContractFunctionArgs<TAbi, Mutability, TName>;
+  }>,
+  options: StepOptions = {},
+): TxStep {
+  return { label, build: build as unknown as TxStep["build"], ...options };
+}
+
+/** pending: not sent yet · sent: hash known, outcome not · done: mined as itself ·
+ *  skipped: nothing to send (already satisfied) · failed: failed before or after sending. */
+export type StepStatus = "pending" | "sent" | "done" | "skipped" | "failed";
+export type StepState = { label: string; status: StepStatus; hash?: Hash };
+
+const finishedStep = (s: StepState) => s.status === "done" || s.status === "skipped";
 
 export type TxState = {
   phase: TxPhase;
   stepIndex: number;
   stepCount: number;
   stepLabel?: string;
+  /** Every step of the flow with its own state (all phases since multi-step resume). */
+  steps?: StepState[];
   /** Chain and account the steps run on; with `hash`, kept in every state once a step was sent. */
   chainId?: number;
   account?: Address;
@@ -111,9 +168,44 @@ export type TxState = {
   replaced?: "cancelled" | "replaced";
 };
 
-/** States `retry` continues from: the transaction exists, only its outcome is not known here yet. */
-export const isResumable = (state: TxState): boolean =>
-  (state.phase === "unconfirmed" || state.phase === "unindexed") && state.hash !== undefined;
+/** Step states of a state, also for records written before steps were tracked. */
+export function stepStatesOf(state: TxState): StepState[] {
+  if (state.steps) return state.steps;
+  return Array.from({ length: state.stepCount }, (_, i): StepState => {
+    const label = i === state.stepIndex ? (state.stepLabel ?? "") : "";
+    if (i < state.stepIndex) return { label, status: "done" };
+    if (i > state.stepIndex) return { label, status: "pending" };
+    if (state.phase === "pending" || state.phase === "unconfirmed")
+      return { label, status: "sent", hash: state.hash };
+    if (state.phase === "indexing" || state.phase === "unindexed" || state.phase === "done")
+      return { label, status: "done", hash: state.hash };
+    return { label, status: state.phase === "error" ? "failed" : "pending" };
+  });
+}
+
+/** Steps not finished yet (sent with an unknown outcome, failed, or not sent). */
+export const remainingSteps = (state: TxState): number =>
+  stepStatesOf(state).filter((s) => !finishedStep(s)).length;
+
+/** States `retry` continues from: the transaction exists, only its outcome is not known here yet,
+ *  or part of a multi-step flow is done and the rest can still be completed. */
+export function isResumable(state: TxState): boolean {
+  if (state.phase === "unconfirmed") return state.hash !== undefined;
+  if (state.phase === "unindexed" || state.phase === "interrupted") return true;
+  if (state.phase === "error") {
+    const steps = stepStatesOf(state);
+    return steps.some(finishedStep) && steps.some((s) => !finishedStep(s));
+  }
+  return false;
+}
+
+/** What the resume button does, in Turkish. */
+export function resumeLabel(state: TxState): string {
+  const steps = stepStatesOf(state);
+  const toSign = steps.filter((s) => s.status === "pending" || s.status === "failed").length;
+  if (state.phase === "unindexed" || toSign === 0) return "Yeniden dene";
+  return `Kalan ${remainingSteps(state)} adımı tamamla`;
+}
 
 const INDEXER_TIMEOUT_MS = 20_000;
 /** A receipt wait gives up after this long and ends `unconfirmed` (not failed) instead of hanging:
@@ -151,6 +243,7 @@ export type TxReceipt = {
   blockNumber: bigint;
   transactionHash: Hash;
   replacement?: ReplacementReason;
+  logs?: readonly Log[];
 };
 
 /** Everything the runner touches outside itself; `useTx` wires wagmi, tests pass fakes. */
@@ -164,13 +257,12 @@ export type TxIo = {
   waitForReceipt: (hash: Hash, chainId: number, timeoutMs: number) => Promise<TxReceipt>;
   waitForIndexer: (block: bigint) => Promise<{ indexed: boolean; asOfBlock: bigint | null }>;
   invalidate: () => Promise<void>;
+  /** Read-only contract call on the app's chain (for `alreadyDone` checks). */
+  read: (call: ReadCall, chainId: number) => Promise<unknown>;
 };
 
-/** Where `retry` picks up: the kept hash of a sent step, or the block every step was mined in. */
-export type TxResume = Pick<TxState, "stepIndex" | "minedBlock"> & {
-  phase: "unconfirmed" | "unindexed";
-  hash: Hash;
-};
+/** Where `retry` picks up: the steps' states as they were left, and the last mined block. */
+export type TxResume = { steps: StepState[]; minedBlock?: bigint };
 
 /**
  * Runs the steps against `chainId` (the app's chain from GET /config). Every phase names that
@@ -179,8 +271,14 @@ export type TxResume = Pick<TxState, "stepIndex" | "minedBlock"> & {
  *
  * Once a step is sent only the chain decides whether it failed: a revert, or another transaction
  * taking its nonce. An unreadable receipt ends in `unconfirmed`, an unreachable or slow indexer in
- * `unindexed`; `resume` continues from either with the kept hash and never sends it again.
- * Returns true when every step was mined as itself (indexed or not).
+ * `unindexed`.
+ *
+ * With `resume`, the flow continues where it was left: first every step that was sent is looked
+ * up by its kept hash (never sent again); then `steps` (built fresh by the caller, so prices and
+ * amounts are current) run, keeping the steps already done at the same position, re-checking the
+ * others' `alreadyDone` against the chain and signing only what is still needed.
+ *
+ * Returns true when every step is done or was already satisfied (indexed or not).
  */
 export async function runTxSteps(
   io: TxIo,
@@ -189,9 +287,8 @@ export async function runTxSteps(
   onState: (state: TxState) => void,
   resume?: TxResume,
 ): Promise<boolean> {
-  const todo = steps.filter((s) => !s.skip);
   if (!account) {
-    onState({ phase: "error", stepIndex: 0, stepCount: todo.length, error: "Önce bir hesap bağlayın" });
+    onState({ phase: "error", stepIndex: 0, stepCount: steps.length, error: "Önce bir hesap bağlayın" });
     return false;
   }
   const assertNetwork = async () => {
@@ -200,31 +297,40 @@ export async function runTxSteps(
   };
   // Refreshing the read models must never turn a mined transaction into an error.
   const invalidate = () => io.invalidate().catch(() => undefined);
+
+  let states: StepState[] = resume ? resume.steps.map((s) => ({ ...s })) : [];
   let lastBlock = resume?.minedBlock ?? 0n;
-  let last: TxState = { phase: "idle", stepIndex: 0, stepCount: todo.length, chainId, account };
+  const receipts = new Map<number, TxReceipt>();
+  let last: TxState = { phase: "idle", stepIndex: 0, stepCount: steps.length, chainId, account };
   const set = (state: TxState) => {
     last = state;
     onState(state);
   };
   const baseOf = (i: number) => ({
     stepIndex: i,
-    stepCount: todo.length,
-    stepLabel: todo[i]?.label,
+    stepCount: states.length,
+    stepLabel: states[i]?.label,
+    steps: states.map((s) => ({ ...s })),
     chainId,
     account,
   });
+  const latestHash = () => [...states].reverse().find((s) => s.hash)?.hash;
+  const stop = async () => {
+    await invalidate();
+    return false;
+  };
 
-  /** Waits for a sent step's outcome; false when the flow stops there. */
+  /** Waits for the outcome of step `i` (sent with `sent`); false when the flow stops there. */
   const confirm = async (i: number, sent: Hash): Promise<boolean> => {
-    const base = baseOf(i);
-    set({ ...base, phase: "pending", hash: sent });
+    states[i] = { ...states[i]!, status: "sent", hash: sent };
+    set({ ...baseOf(i), phase: "pending", hash: sent });
     let receipt: TxReceipt;
     try {
       receipt = await io.waitForReceipt(sent, chainId, RECEIPT_TIMEOUT_MS);
     } catch (error) {
       // A lost connection says nothing about the transaction: keep it and let `retry` ask again.
       set({
-        ...base,
+        ...baseOf(i),
         phase: "unconfirmed",
         hash: sent,
         error: txUnconfirmedMessage(explainError(error).message),
@@ -238,6 +344,7 @@ export async function runTxSteps(
     if (receipt.replacement === "cancelled" || receipt.replacement === "replaced") {
       // The mined transaction is something else, which may still have changed state: refresh
       // the read models up to it, but never count it as this step's success.
+      states[i] = { ...states[i]!, status: "failed", hash };
       let asOfBlock: bigint | null | undefined;
       try {
         ({ asOfBlock } = await io.waitForIndexer(minedBlock));
@@ -245,7 +352,7 @@ export async function runTxSteps(
         // The failure stands either way; fresher read models are only a bonus.
       }
       set({
-        ...base,
+        ...baseOf(i),
         phase: "error",
         hash,
         minedBlock,
@@ -256,54 +363,96 @@ export async function runTxSteps(
       return false;
     }
     if (receipt.status !== "success") {
-      set({ ...base, phase: "error", hash, minedBlock, error: TX_REVERTED_MESSAGE });
+      states[i] = { ...states[i]!, status: "failed", hash };
+      set({ ...baseOf(i), phase: "error", hash, minedBlock, error: TX_REVERTED_MESSAGE });
       return false;
     }
-    lastBlock = minedBlock;
-    set({ ...base, phase: "indexing", hash, minedBlock });
+    states[i] = { ...states[i]!, status: "done", hash };
+    receipts.set(i, receipt);
+    if (minedBlock > lastBlock) lastBlock = minedBlock;
+    set({ ...baseOf(i), phase: "indexing", hash, minedBlock });
     return true;
   };
 
-  const start = !resume ? 0 : resume.phase === "unconfirmed" ? resume.stepIndex : todo.length;
-  for (let i = start; i < todo.length; i++) {
-    if (resume?.phase === "unconfirmed" && i === resume.stepIndex) {
-      // The same transaction as before: ask the chain about it, never sign it again.
-      if (!(await confirm(i, resume.hash))) {
-        await invalidate();
-        return false;
-      }
-      continue;
+  // 1. Resume: settle every step that was sent before, by its hash only.
+  for (const [i, s] of states.entries()) {
+    if (s.status === "sent" && s.hash && !(await confirm(i, s.hash))) return stop();
+  }
+
+  // 2. The steps as built now: a step already done at the same position stays done.
+  const before = states;
+  const beforeReceipts = new Map(receipts);
+  receipts.clear();
+  states = steps.map((step, i): StepState => {
+    const old = before[i];
+    if (old && old.label === step.label && finishedStep(old)) {
+      const kept = beforeReceipts.get(i);
+      if (kept) receipts.set(i, kept);
+      return { ...old };
     }
-    const step = todo[i]!;
-    const base = baseOf(i);
+    return { label: step.label, status: step.skip ? "skipped" : "pending" };
+  });
+
+  const ctx: StepContext = {
+    account,
+    read: (call) => io.read(call, chainId),
+    receipt: async (index) => {
+      const known = receipts.get(index);
+      if (known) return known;
+      const hash = states[index]?.status === "done" ? states[index]?.hash : undefined;
+      if (!hash) return undefined;
+      const receipt = await io.waitForReceipt(hash, chainId, RECEIPT_TIMEOUT_MS);
+      receipts.set(index, receipt);
+      return receipt;
+    },
+  };
+
+  // 3. Run what is left.
+  for (const [i, step] of steps.entries()) {
+    if (finishedStep(states[i]!)) continue;
+    if (step.unavailable) {
+      // After a reload, without the page's builder: report what is left instead of guessing.
+      const done = states.filter(finishedStep).length;
+      set({
+        ...baseOf(i),
+        phase: "interrupted",
+        hash: latestHash(),
+        minedBlock: lastBlock || undefined,
+        error: txStepsRemainingMessage(done, states.length - done),
+      });
+      return stop();
+    }
     let sent: Hash;
     try {
+      // Done elsewhere (or by an earlier, interrupted run)? A read-only check, before any signature.
+      if (step.alreadyDone && (await step.alreadyDone(ctx).catch(() => false))) {
+        states[i] = { ...states[i]!, status: "skipped" };
+        set({ ...baseOf(i), phase: "simulating", hash: latestHash() });
+        continue;
+      }
       await assertNetwork();
-      set({ ...base, phase: "simulating", hash: last.hash });
+      set({ ...baseOf(i), phase: "simulating", hash: latestHash() });
+      const params = step.build ? await step.build(ctx) : step.params;
+      if (!params) throw new Error(`"${step.label}" adımının çağrısı yok`);
       // Simulation surfaces the revert reason before the user signs anything.
-      const request = await io.simulate(
-        { ...step.params, abi: [...step.params.abi, ...ALL_ERRORS] },
-        account,
-        chainId,
-      );
+      const request = await io.simulate({ ...params, abi: [...params.abi, ...ALL_ERRORS] }, account, chainId);
       // The wallet may have switched chains while simulating (or between steps).
       await assertNetwork();
-      set({ ...base, phase: "signing", hash: last.hash });
+      set({ ...baseOf(i), phase: "signing", hash: latestHash() });
       sent = await io.write(request, chainId);
     } catch (error) {
       // Nothing of this step was sent; an earlier step's hash stays visible.
-      set({ ...base, phase: "error", hash: last.hash, error: explainError(error).message });
-      await invalidate();
-      return false;
+      states[i] = { ...states[i]!, status: "failed" };
+      set({ ...baseOf(i), phase: "error", hash: latestHash(), error: explainError(error).message });
+      return stop();
     }
-    if (!(await confirm(i, sent))) {
-      await invalidate();
-      return false;
-    }
+    if (!(await confirm(i, sent))) return stop();
   }
 
-  if (resume?.phase === "unindexed") {
-    set({ ...baseOf(resume.stepIndex), phase: "indexing", hash: resume.hash, minedBlock: lastBlock });
+  // 4. All done: wait until the read models show it.
+  const lastIndex = Math.max(0, states.length - 1);
+  if (last.phase !== "indexing") {
+    set({ ...baseOf(lastIndex), phase: "indexing", hash: latestHash(), minedBlock: lastBlock || undefined });
   }
   let indexed = false;
   let asOfBlock: bigint | null = null;
@@ -316,6 +465,7 @@ export async function runTxSteps(
   await invalidate();
   set({
     ...last,
+    ...baseOf(last.stepIndex),
     phase: indexed ? "done" : "unindexed",
     indexerLagging: !indexed,
     minedBlock: lastBlock,
@@ -364,21 +514,20 @@ export function makeTxIo(config: Config, queryClient: QueryClient): TxIo {
     },
     waitForIndexer,
     invalidate: () => queryClient.invalidateQueries(),
+    read: (call, chainId) => readContract(config, { ...call, chainId } as never),
   };
 }
 
-/** Never used: a stand-in for a step whose params were not kept (after a reload). Resuming only
- *  looks the sent step up by its hash, so these are never simulated or sent. */
-const unavailableStep = (label: string | undefined): TxStep => ({
-  label: label ?? "",
-  params: { abi: [], address: zeroAddress, functionName: "", args: [] },
-});
+/** Stand-ins for steps whose params are not available (rebuilt from storage, no page builder):
+ *  steps already done keep their state; the first one still to send stops the flow. */
+export function unavailableSteps(state: TxState): TxStep[] {
+  return stepStatesOf(state).map((s) => ({ label: s.label, unavailable: true }));
+}
 
 /**
- * Picks a tracked transaction up again by its kept hash: the receipt (if the outcome was not
- * known yet), then the indexer wait. It never signs or sends. With `steps` (same page session)
- * the steps after it run as usual; without them (after a reload) they cannot be sent, and the
- * entry says so. Returns true when the looked-up step was mined as itself and nothing is left.
+ * Picks a tracked flow up again: steps sent before are looked up by their kept hash (never sent
+ * again), then the remaining ones run from `steps` (built fresh by the page), or, without them,
+ * the flow stops as `interrupted`. Returns true when everything is done.
  */
 export async function resumeEntry(
   io: TxIo,
@@ -386,35 +535,16 @@ export async function resumeEntry(
   steps: TxStep[] | undefined,
   onState: (state: TxState) => void,
 ): Promise<boolean> {
-  const { hash, chainId, account, stepIndex, stepCount, minedBlock } = entry;
-  if (!hash || chainId === undefined) return false;
-  let phase: TxResume["phase"];
-  if (entry.phase === "pending" || entry.phase === "unconfirmed") phase = "unconfirmed";
-  else if ((entry.phase === "indexing" || entry.phase === "unindexed") && minedBlock !== undefined)
-    phase = "unindexed";
-  else return false;
-
-  if (steps) {
-    return runTxSteps(io, { account, chainId }, steps, onState, { phase, hash, stepIndex, minedBlock });
-  }
-  // Only the steps up to the sent one are known by their labels; the rest were never sent.
-  const known = Array.from({ length: stepIndex + 1 }, (_, i) =>
-    unavailableStep(i === stepIndex ? entry.stepLabel : undefined),
+  if (!isResumable(entry) && entry.phase !== "pending" && entry.phase !== "indexing") return false;
+  if (entry.chainId === undefined) return false;
+  return runTxSteps(
+    io,
+    { account: entry.account, chainId: entry.chainId },
+    steps ?? unavailableSteps(entry),
+    onState,
+    {
+      steps: stepStatesOf(entry),
+      minedBlock: entry.minedBlock,
+    },
   );
-  let last: TxState = entry;
-  const report = (state: TxState) => {
-    last = { ...state, stepCount };
-    onState(last);
-  };
-  const ok = await runTxSteps(io, { account, chainId }, known, report, {
-    phase,
-    hash,
-    stepIndex,
-    minedBlock,
-  });
-  if (ok && stepIndex + 1 < stepCount) {
-    report({ ...last, phase: "error", error: txStepsNotSentMessage(stepIndex + 1, stepCount) });
-    return false;
-  }
-  return ok;
 }

@@ -54,9 +54,17 @@ export function apiSessionMessage(status: Exclude<ApiSessionStatus, { kind: "ok"
   }
 }
 
-/** After a reload only the sent step can be looked up; the steps after it were never sent. */
-export function txStepsNotSentMessage(mined: number, total: number): string {
-  return `İlk ${mined} adım zincirde gerçekleşti; kalan ${total - mined} adım gönderilmedi (sayfa yenilendi). İşlemi kendi sayfasından yeniden başlatın`;
+/** Part of a multi-step flow is done; the rest must be built again by the flow's page. */
+export function txStepsRemainingMessage(done: number, remaining: number): string {
+  return `${done} adım tamamlandı; kalan ${remaining} adım gönderilmedi. İşlemin sayfasında "Kalan ${remaining} adımı tamamla" ile bitirin (yeni imza yalnızca kalan adımlar için)`;
+}
+
+/** A step needs an earlier step's result (e.g. an id from its receipt) that cannot be found. */
+export class StepDependencyError extends Error {
+  override name = "StepDependencyError";
+  constructor(readonly what: string) {
+    super(`Önceki adımın sonucu (${what}) okunamadı; işlem tahminle sürdürülmedi. İşlemi baştan başlatın`);
+  }
 }
 
 /** The mined transaction is this call and it reverted. */
@@ -203,6 +211,7 @@ export type DecodedError = { message: string; errorName?: string };
 export function explainError(error: unknown): DecodedError {
   if (
     error instanceof WrongNetworkError ||
+    error instanceof StepDependencyError ||
     error instanceof TxReplacedError ||
     error instanceof ApiSessionError
   )

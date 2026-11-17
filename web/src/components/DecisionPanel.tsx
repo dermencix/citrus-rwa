@@ -20,6 +20,7 @@ import { useForecast, useMlEvaluation, usePrices } from "../lib/queries";
 import { useSimCalendar } from "../lib/time";
 import { formatMilliSim } from "../lib/units";
 import { txStep } from "../lib/useTx";
+import { harvestDaysSet } from "../lib/txChecks";
 
 const GRADE_VALUE = [1, 0.8, 0.55] as const; // Hal grade factors A / B / C (scenario)
 const FAN_LOOKBACK_DAYS = 84;
@@ -284,15 +285,19 @@ function ApplySplit({
       )}
       <TxButton
         disabled={moves.length === 0}
+        flowId={`harvest-days:${season.season_id}`}
         steps={() =>
           // ADR-0011: one all-or-nothing transaction per MAX_BATCH trees (ascending ids).
-          chunks(moves).map((part, i, all) =>
-            txStep(all.length > 1 ? `Hasat günleri (${i + 1}/${all.length})` : "Hasat günleri", {
-              ...contracts.seasons,
-              functionName: "chooseHarvestDays",
-              args: [BigInt(season.season_id), part.map((m) => BigInt(m.tree)), part.map((m) => m.to)],
-            }),
-          )
+          chunks(moves).map((part, i, all) => {
+            const seasonId = BigInt(season.season_id);
+            const trees = part.map((m) => BigInt(m.tree));
+            const days = part.map((m) => m.to);
+            return txStep(
+              all.length > 1 ? `Hasat günleri (${i + 1}/${all.length})` : "Hasat günleri",
+              { ...contracts.seasons, functionName: "chooseHarvestDays", args: [seasonId, trees, days] },
+              { alreadyDone: harvestDaysSet(contracts.seasons, seasonId, trees, days) },
+            );
+          })
         }
       >
         Öneriyi uygula ({moves.length} ağaç, tek imza)

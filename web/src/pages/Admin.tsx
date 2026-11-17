@@ -12,6 +12,7 @@ import { useCrops, useFeed, useHalProducts, useSeasonTrees, useSeasons, useTrees
 import { useSimCalendar } from "../lib/time";
 import { formatMilliSim, parseKgToGrams, parseSim, simPerKgToWeiPerGram, weiToMilliSim } from "../lib/units";
 import { type TxStep, txStep } from "../lib/useTx";
+import { seasonPast, treesSnapshotted } from "../lib/txChecks";
 import { onChainTreesOfCrop, snapshotCandidates } from "../lib/trees";
 import { SeasonStepper, useCropName } from "./Seasons";
 
@@ -94,13 +95,17 @@ function SeasonControl({ season }: { season: S["SeasonOut"] }) {
             : `${season.snapshotted}/${season.tree_count} ağaç kaydedildi.`,
         steps: () => [
           ...batches.map((b, i) =>
-            txStep(`Sahipler (${i + 1}/${batches.length})`, {
-              ...contracts.seasons,
-              functionName: "snapshotBatch",
-              args: [id, b],
-            }),
+            txStep(
+              `Sahipler (${i + 1}/${batches.length})`,
+              { ...contracts.seasons, functionName: "snapshotBatch", args: [id, b] },
+              { alreadyDone: treesSnapshotted(contracts.seasons, id, b) },
+            ),
           ),
-          txStep("Snapshot tamamla", { ...contracts.seasons, functionName: "finalizeSnapshot", args: [id] }),
+          txStep(
+            "Snapshot tamamla",
+            { ...contracts.seasons, functionName: "finalizeSnapshot", args: [id] },
+            { alreadyDone: seasonPast(contracts.seasons, id, "Snapshotting") },
+          ),
         ],
       };
       break;
@@ -147,7 +152,12 @@ function SeasonControl({ season }: { season: S["SeasonOut"] }) {
         <div>
           {action.hint && <p className="mb-2 text-xs text-stone-500">{action.hint}</p>}
           {/* Keyed by state so the previous step's status does not linger under the next action. */}
-          <TxButton key={season.state} disabled={action.blocked} steps={action.steps}>
+          <TxButton
+            key={season.state}
+            disabled={action.blocked}
+            steps={action.steps}
+            flowId={`season:${season.season_id}:${season.state}`}
+          >
             {action.label}
           </TxButton>
         </div>
