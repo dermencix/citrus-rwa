@@ -30,4 +30,5 @@ Tasarım dokümanı §19'da M1 ve M4'e bırakılmış açık kararlar vardı. M4
 
 - Para arzı, yalnızca gerekçeli mint'lerden oluşur: `toplam mint = toplam arz = bakiyelerin toplamı` her an kontrol edilebilir.
 - Ürün yaşam döngüsü kapalı bir hesap oluşturur: `onaylanan = claim edilen + talep edilebilir + kaybolan`, `claim edilen = dolaşımda + Hal'de tüketilen + imha edilen`. Bu iki eşitlik M4'ün "stok raporu tutarlıdır" kontrolüdür.
+- Tutarlı hesap, senaryonun bütün işlerinin yapıldığını kanıtlamaz: hiç hasat edilmemiş bir sezon da dengelidir. Bu yüzden tam bir koşu (`--until` verilmemiş ya da senaryonun sonuna ulaşmış) sonunda zincirde her sezonun `Finalized` olduğunu ve her ağacın raporunun onaylandığını denetler; değilse hata ile biter (`incomplete run`). `--until` ile bilerek bırakılan koşu bu kontrolün dışındadır.
 - Senaryo parametreleri değiştirilerek farklı ekonomiler (bolluk, kıtlık, yüksek komisyon) karşılaştırılabilir; her çalıştırma seed'i sayesinde tekrar üretilebilir.

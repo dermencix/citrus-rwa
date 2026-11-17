@@ -84,6 +84,7 @@ TRADER_PERIOD = 7
 TRADER_PRICE_TOLERANCE = 1.15  # traders buy listings up to 15% above the reference price
 TRADER_MAX_SHARE = 0.5  # of a listing per visit
 MAX_BATCH = 50  # CitrusSeasonManager.MAX_BATCH (ADR-0011)
+SEASON_FINALIZED = 5  # CitrusSeasonManager.SeasonState.Finalized
 
 
 class SimulationError(RuntimeError):
@@ -1114,6 +1115,28 @@ class Simulator:
                 row.realized = [[d, round(float(v), 6)] for d, v in zip(days, values, strict=True)]
                 row.realized_at = datetime.now(UTC)
 
+    def check_complete(self) -> None:
+        """A full run must have done every job of the scenario. Consistent books do not prove that:
+        a season whose trees were never harvested balances perfectly."""
+        seasons = self.c["CitrusSeasonManager"]
+        problems = []
+        for r in self.seasons:
+            name = f"{self.sc.crop(r.spec.crop_id).code} {r.spec.marketing_year}"
+            if not r.season_id:
+                problems.append(f"{name}: never opened")
+                continue
+            season = seasons.functions.getSeason(r.season_id).call()
+            state, tree_count, approved = season[1], season[2], season[5]
+            if state != SEASON_FINALIZED:
+                problems.append(f"{name} (season {r.season_id}): state {state}, not Finalized")
+            if approved != tree_count or r.approved != len(r.trees):
+                problems.append(
+                    f"{name} (season {r.season_id}): {approved}/{tree_count} trees approved on chain, "
+                    f"{r.approved}/{len(r.trees)} in the run"
+                )
+        if problems:
+            raise SimulationError("incomplete run: " + "; ".join(problems))
+
     # ------------------------------------------------------------------ main loop
 
     def run(self, *, until: int | None = None) -> RunResult:
@@ -1141,7 +1164,7 @@ class Simulator:
             deadline = [
                 r for r in self.seasons if r.season_id and not r.started and day > r.spec.plan_deadline_day
             ]
-            harvesting = [r for r in self.seasons if r.started and day in r.harvest_day.values()]
+            harvest_due = any(r.started and day in r.harvest_day.values() for r in self.seasons)
             hal_day = day % HAL_PRICE_PERIOD == 0 and any(r.started for r in self.seasons)
             trader_day = day % TRADER_PERIOD == 3 and bool(self.lots)
             hal_pending = any(g > 0 for g in self.hal_queue.values())
@@ -1157,7 +1180,7 @@ class Simulator:
             if not (
                 opening
                 or deadline
-                or harvesting
+                or harvest_due
                 or hal_day
                 or trader_day
                 or hal_pending
@@ -1173,6 +1196,8 @@ class Simulator:
                 self.update_hal_prices()
             if hal_day:
                 self.update_hal_prices()
+            # After starting today's seasons: their first harvest day may be today.
+            harvesting = [r for r in self.seasons if r.started and day in r.harvest_day.values()]
             for r in harvesting:
                 self.harvest(r, run_id)
             self.sell_to_hal()
@@ -1182,6 +1207,8 @@ class Simulator:
             for r in finishing:
                 self.finalize(r)
 
+        if until is None or until >= end:
+            self.check_complete()
         summary = {
             "scenario": self.sc.name,
             "seed": self.sc.seed,

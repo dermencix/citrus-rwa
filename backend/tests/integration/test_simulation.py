@@ -37,7 +37,13 @@ from citrus.domain import reports
 from citrus.indexer.service import index_once
 from citrus.indexer.verify import verify
 from citrus.simulation.runner import RunResult, SimulationError, Simulator
-from citrus.simulation.scenario import HarvestPolicySpec, HarvestRiskSpec, ValuationSpec, load_scenario_v2
+from citrus.simulation.scenario import (
+    HarvestPolicySpec,
+    HarvestRiskSpec,
+    ValuationSpec,
+    load_scenario_v2,
+    season_schedule,
+)
 from tests.conftest import truncate_all
 from tests.integration.anvil import local_chain
 
@@ -324,3 +330,38 @@ def test_optimizer_splits_trees_and_the_hal_is_refilled_every_year(
     assert any(k.startswith("plan:") for k in simulator.data_parts)
     assert outcome["policy"]["kind"] == "optimizer"
     assert outcome["harvested_grams"] == result.summary["totals"]["harvested_grams"]
+
+
+def test_first_harvest_day_on_the_day_the_harvest_starts(engine: Engine, settings: Settings) -> None:
+    """plan_deadline_offset 1: the harvest starts on the window's first day, which has trees to pick."""
+    truncate_all(engine)
+    crops = [c.model_copy(update={"plan_deadline_offset": 1}) for c in SCENARIO.crops]
+    scenario = SCENARIO.model_copy(update={"crops": crops})
+    with local_chain(8558, settings, seed=False) as lc:
+        result = Simulator(lc.registry, engine, scenario, log=lambda _: None).run()
+        index_once(engine, lc.registry, lc.settings)
+        with session_scope(engine) as s:
+            assert verify(s, lc.registry) == []
+            assert [x.state for x in s.scalars(select(Season))] == ["Finalized"] * 3
+    harvests = result.summary["records"]["harvests"]
+    assert len(harvests) == 16
+    days = {day for _, _, day, *_ in harvests}
+    starts = {season_schedule(scenario, spec).window_start_day for spec in scenario.seasons}
+    assert starts <= days  # every season picked trees on its first window day
+
+
+def test_a_full_run_that_left_work_undone_fails(
+    engine: Engine, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Balanced books do not prove the scenario was played: unharvested seasons fail the run,
+    unless the run was stopped on purpose with `until`."""
+    truncate_all(engine)
+    monkeypatch.setattr(Simulator, "harvest", lambda self, run, run_id: None)
+    with local_chain(8559, settings, seed=False) as lc:
+        simulator = Simulator(lc.registry, engine, SCENARIO, log=lambda _: None)
+        with pytest.raises(SimulationError, match=r"incomplete run: .*not Finalized"):
+            simulator.run()
+    truncate_all(engine)
+    with local_chain(8559, settings, seed=False) as lc:
+        stopped = Simulator(lc.registry, engine, SCENARIO, log=lambda _: None).run(until=100)
+    assert stopped.final_day <= 100
