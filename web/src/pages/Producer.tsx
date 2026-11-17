@@ -2,12 +2,16 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { Hex } from "viem";
 
+import { useConnection } from "wagmi";
+
+import { ApiSessionNotice } from "../components/ApiSession";
 import { RoleGate } from "../components/RoleGate";
 import { TxButton } from "../components/TxButton";
 import { Card, Empty, Field, QueryView, treeLabel } from "../components/ui";
 import { type S, api, unwrap } from "../lib/api";
+import { useApiSession } from "../lib/apiSession";
 import { useContracts } from "../lib/config";
-import { useMe, useReports, useSeasonCapacity, useSeasonTrees, useSeasons, useTrees } from "../lib/queries";
+import { useReports, useSeasonCapacity, useSeasonTrees, useSeasons, useTrees } from "../lib/queries";
 import { chunks } from "../lib/plan";
 import { useSimCalendar } from "../lib/time";
 import { parseKgToGrams, parseSim } from "../lib/units";
@@ -15,18 +19,9 @@ import { txStep } from "../lib/useTx";
 import { useCropName } from "./Seasons";
 import { OPERATION_LABELS } from "./Trees";
 
-function SignInHint() {
-  const { data: me } = useMe();
-  if (me) return null;
-  return (
-    <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
-      Bakım kaydı ve rapor belgesi API'ye yazılır; önce sağ üstten <b>Giriş yap (SIWE)</b> ile oturum açın.
-    </p>
-  );
-}
-
 function ReportForm({ season, tree }: { season: S["SeasonOut"]; tree: S["TreeSeasonOut"] }) {
   const contracts = useContracts();
+  const session = useApiSession();
   const [kg, setKg] = useState("");
   const [grade, setGrade] = useState(1);
   const [slip, setSlip] = useState("");
@@ -66,9 +61,11 @@ function ReportForm({ season, tree }: { season: S["SeasonOut"]; tree: S["TreeSea
       </Field>
       <div className="flex items-end">
         <TxButton
-          disabled={grams === undefined}
+          disabled={grams === undefined || !session.ready}
           steps={async () => {
             if (grams === undefined) return null;
+            // The evidence is written under the session: it must be the selected wallet's.
+            await session.ensure();
             // The full document lives off-chain; only its hash goes on chain.
             const evidence = await api.POST("/report-evidence", {
               body: {
@@ -217,9 +214,11 @@ function FarmOperationForm() {
   const [cost, setCost] = useState("");
   const [notes, setNotes] = useState("");
   const selectedTree = treeId ?? trees.data?.[0]?.tree_id;
+  const session = useApiSession();
   const save = useMutation({
     mutationFn: async () => {
       if (selectedTree === undefined) throw new Error("Ağaç seçin");
+      await session.ensure();
       return unwrap(
         api.POST("/trees/{tree_id}/farm-operations", {
           params: { path: { tree_id: selectedTree } },
@@ -285,7 +284,7 @@ function FarmOperationForm() {
         <button
           type="button"
           className="btn btn-primary"
-          disabled={save.isPending}
+          disabled={save.isPending || !session.ready}
           onClick={() => save.mutate()}
         >
           {save.isPending ? "Kaydediliyor…" : "Kaydet"}
@@ -298,13 +297,26 @@ function FarmOperationForm() {
 }
 
 export function Producer() {
+  // Forms are bound to the selected account: a new account starts from empty forms.
+  const { address } = useConnection();
+  return (
+    <RoleGate role="PRODUCER_ROLE">
+      <ProducerPanel key={address} />
+    </RoleGate>
+  );
+}
+
+function ProducerPanel() {
   const seasons = useSeasons();
   const cropName = useCropName();
   const { today } = useSimCalendar();
   return (
-    <RoleGate role="PRODUCER_ROLE">
+    <>
       <h1>Üretici paneli</h1>
-      <SignInHint />
+      <p className="mb-3 text-xs text-stone-500">
+        Bakım kaydı ve rapor belgesi API'ye yazılır; seçili hesapla açılmış bir oturum (SIWE) gerekir.
+      </p>
+      <ApiSessionNotice className="mb-3" />
       <QueryView query={seasons}>
         {(rows) => {
           const harvesting = rows.filter((s) => s.state === "Harvesting");
@@ -350,6 +362,6 @@ export function Producer() {
       <Card title="Bakım kaydı">
         <FarmOperationForm />
       </Card>
-    </RoleGate>
+    </>
   );
 }

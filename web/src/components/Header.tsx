@@ -3,7 +3,8 @@ import { useConnect, useConnection, useConnectors, useDisconnect } from "wagmi";
 
 import { useChainView } from "../lib/chainState";
 import { devAccountFor, devConnectorId, getDevAccounts } from "../lib/connectors";
-import { useClock, useIndexerStatus, useMe } from "../lib/queries";
+import { useApiSession } from "../lib/apiSession";
+import { useClock, useIndexerStatus } from "../lib/queries";
 import { shortAddress } from "../lib/units";
 import { useSignIn } from "../lib/useSignIn";
 import { useRoles } from "../lib/roles";
@@ -116,12 +117,10 @@ function AccountSwitcher() {
 }
 
 function SessionButton() {
-  const { address } = useConnection();
-  const { data: me } = useMe();
+  const { status } = useApiSession();
   const { signIn, signOut, busy, error } = useSignIn();
-  if (!address) return null;
-  const signedInAsCurrent = me && me.address.toLowerCase() === address.toLowerCase();
-  if (signedInAsCurrent) {
+  if (status.kind === "no-wallet") return null;
+  if (status.kind === "ok") {
     return (
       <button
         type="button"
@@ -141,8 +140,17 @@ function SessionButton() {
         disabled={busy}
         onClick={() => void signIn()}
       >
-        {busy ? "İmzalanıyor…" : "Giriş yap (SIWE)"}
+        {busy
+          ? "İmzalanıyor…"
+          : status.kind === "stale"
+            ? "Bu hesapla yeniden giriş yap"
+            : "Giriş yap (SIWE)"}
       </button>
+      {status.kind === "stale" && (
+        <span className="text-xs text-amber-700" title={status.session}>
+          Oturum başka hesapta ({shortAddress(status.session)})
+        </span>
+      )}
       {error && <span className="text-xs text-red-600">{error}</span>}
     </span>
   );

@@ -4,10 +4,11 @@
  * Multi-step flows (approve, then list) run their steps in order and skip finished ones.
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { Abi, Address, ContractFunctionArgs, ContractFunctionName, Hash } from "viem";
+import { waitForTransactionReceipt as viemWaitForTransactionReceipt } from "viem/actions";
 import { useConfig, useConnection } from "wagmi";
-import { getConnection, simulateContract, waitForTransactionReceipt, writeContract } from "wagmi/actions";
+import { getConnection, simulateContract, writeContract } from "wagmi/actions";
 
 import {
   citrusHarvestTokenAbi,
@@ -21,7 +22,14 @@ import {
 } from "../generated/contracts";
 import { api } from "./api";
 import { useAppConfig } from "./config";
-import { TxReplacedError, WrongNetworkError, explainError } from "./errors";
+import {
+  TX_REVERTED_MESSAGE,
+  TxReplacedError,
+  WrongNetworkError,
+  explainError,
+  txUnconfirmedMessage,
+  txUnindexedMessage,
+} from "./errors";
 
 /** Errors of every Citrus contract. A revert can bubble up from a contract the call did not target
  *  (claim -> harvest token -> ERC1155InvalidReceiver), so decoding needs all of them. */
@@ -43,13 +51,17 @@ const ALL_ERRORS: Abi = [
 ];
 
 /**
- * simulating: dry run against current chain state
- * signing:    waiting for the wallet
- * pending:    sent, waiting to be mined
- * indexing:   mined, waiting for the indexer so read models are fresh
- * done:       all steps mined (and indexed unless `indexerLagging`)
+ * simulating:  dry run against current chain state
+ * signing:     waiting for the wallet
+ * pending:     sent, waiting to be mined
+ * indexing:    mined, waiting for the indexer so read models are fresh
+ * done:        all steps mined and indexed
+ * unconfirmed: sent, but the receipt could not be read (RPC error); not a failure, `retry` asks again
+ * unindexed:   all steps mined, but the API/indexer is unreachable or behind; not a failure either
+ * error:       nothing was sent, or what was mined reverted / is not this call (cancel, replace)
  */
-export type TxPhase = "idle" | "simulating" | "signing" | "pending" | "indexing" | "done" | "error";
+export type TxPhase =
+  "idle" | "simulating" | "signing" | "pending" | "indexing" | "done" | "unconfirmed" | "unindexed" | "error";
 
 type Mutability = "nonpayable" | "payable";
 
@@ -77,27 +89,48 @@ export type TxState = {
   stepIndex: number;
   stepCount: number;
   stepLabel?: string;
+  /** Chain and account the steps run on; with `hash`, kept in every state once a step was sent. */
+  chainId?: number;
+  account?: Address;
   hash?: Hash;
+  /** The failure (`error`), or what kept the outcome from being known (`unconfirmed`, `unindexed`). */
   error?: string;
-  /** `done` but the indexer did not catch up in time (is `citrus index --follow` running?). */
+  /** Mined, but the read models did not reach it (`unindexed`). */
   indexerLagging?: boolean;
   /** Block of the last mined step, and the block the read models reached (when lagging). */
   minedBlock?: bigint;
   asOfBlock?: bigint | null;
 };
 
-const INDEXER_TIMEOUT_MS = 20_000;
+/** States `retry` continues from: the transaction exists, only its outcome is not known here yet. */
+export const isResumable = (state: TxState): boolean =>
+  (state.phase === "unconfirmed" || state.phase === "unindexed") && state.hash !== undefined;
 
-/** Waits until the read models include `block`; returns the block they reached. */
+const INDEXER_TIMEOUT_MS = 20_000;
+/** A receipt wait gives up after this long and ends `unconfirmed` (not failed) instead of hanging:
+ *  viem keeps polling silently while the RPC is down. */
+const RECEIPT_TIMEOUT_MS = 60_000;
+
+/** Waits until the read models include `block`; returns the block they reached. Throws when the
+ *  API cannot be reached. */
 async function waitForIndexer(block: bigint): Promise<{ indexed: boolean; asOfBlock: bigint | null }> {
   const deadline = Date.now() + INDEXER_TIMEOUT_MS;
   let asOfBlock: bigint | null = null;
+  let answered = false;
+  let failure: string | undefined;
   while (Date.now() < deadline) {
-    const { data } = await api.GET("/indexer/status");
-    asOfBlock = data?.as_of_block != null ? BigInt(data.as_of_block) : null;
-    if (asOfBlock !== null && asOfBlock >= block) return { indexed: true, asOfBlock };
+    const { data, response } = await api.GET("/indexer/status");
+    if (data) {
+      answered = true;
+      asOfBlock = data.as_of_block != null ? BigInt(data.as_of_block) : null;
+      if (asOfBlock !== null && asOfBlock >= block) return { indexed: true, asOfBlock };
+    } else {
+      failure = `HTTP ${response.status}`;
+    }
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
+  // Never a usable answer (e.g. the dev proxy's 502 while the API is down): unreachable, not behind.
+  if (!answered && failure) throw new Error(`API yanıt vermedi (${failure})`);
   return { indexed: false, asOfBlock };
 }
 
@@ -117,22 +150,35 @@ export type TxIo = {
   walletChainId: () => Promise<number | undefined>;
   simulate: (params: AnyWrite, account: Address, chainId: number) => Promise<unknown>;
   write: (request: unknown, chainId: number) => Promise<Hash>;
-  /** Receipt of the transaction that took the nonce: `replacement` is set when it is not `hash`. */
-  waitForReceipt: (hash: Hash, chainId: number) => Promise<TxReceipt>;
+  /** Receipt of the transaction that took the nonce: `replacement` is set when it is not `hash`.
+   *  Resolves with reverted receipts too; throws only when the receipt could not be read. */
+  waitForReceipt: (hash: Hash, chainId: number, timeoutMs: number) => Promise<TxReceipt>;
   waitForIndexer: (block: bigint) => Promise<{ indexed: boolean; asOfBlock: bigint | null }>;
   invalidate: () => Promise<void>;
+};
+
+/** Where `retry` picks up: the kept hash of a sent step, or the block every step was mined in. */
+export type TxResume = Pick<TxState, "stepIndex" | "minedBlock"> & {
+  phase: "unconfirmed" | "unindexed";
+  hash: Hash;
 };
 
 /**
  * Runs the steps against `chainId` (the app's chain from GET /config). Every phase names that
  * chain explicitly, and the wallet's chain is checked before simulating and again right before
  * each signature: a wallet on another chain is never asked to sign.
+ *
+ * Once a step is sent only the chain decides whether it failed: a revert, or another transaction
+ * taking its nonce. An unreadable receipt ends in `unconfirmed`, an unreachable or slow indexer in
+ * `unindexed`; `resume` continues from either with the kept hash and never sends it again.
+ * Returns true when every step was mined as itself (indexed or not).
  */
 export async function runTxSteps(
   io: TxIo,
   { account, chainId }: { account: Address | undefined; chainId: number },
   steps: TxStep[],
   onState: (state: TxState) => void,
+  resume?: TxResume,
 ): Promise<boolean> {
   const todo = steps.filter((s) => !s.skip);
   if (!account) {
@@ -143,17 +189,87 @@ export async function runTxSteps(
     const wallet = await io.walletChainId();
     if (wallet !== chainId) throw new WrongNetworkError(wallet, chainId);
   };
-  let lastBlock = 0n;
-  let last: TxState = { phase: "idle", stepIndex: 0, stepCount: todo.length };
+  // Refreshing the read models must never turn a mined transaction into an error.
+  const invalidate = () => io.invalidate().catch(() => undefined);
+  let lastBlock = resume?.minedBlock ?? 0n;
+  let last: TxState = { phase: "idle", stepIndex: 0, stepCount: todo.length, chainId, account };
   const set = (state: TxState) => {
     last = state;
     onState(state);
   };
-  for (const [i, step] of todo.entries()) {
-    const base = { stepIndex: i, stepCount: todo.length, stepLabel: step.label };
+  const baseOf = (i: number) => ({
+    stepIndex: i,
+    stepCount: todo.length,
+    stepLabel: todo[i]?.label,
+    chainId,
+    account,
+  });
+
+  /** Waits for a sent step's outcome; false when the flow stops there. */
+  const confirm = async (i: number, sent: Hash): Promise<boolean> => {
+    const base = baseOf(i);
+    set({ ...base, phase: "pending", hash: sent });
+    let receipt: TxReceipt;
+    try {
+      receipt = await io.waitForReceipt(sent, chainId, RECEIPT_TIMEOUT_MS);
+    } catch (error) {
+      // A lost connection says nothing about the transaction: keep it and let `retry` ask again.
+      set({
+        ...base,
+        phase: "unconfirmed",
+        hash: sent,
+        error: txUnconfirmedMessage(explainError(error).message),
+      });
+      return false;
+    }
+    // From here on everything follows the transaction that was mined, which after a speed-up,
+    // cancel or replace in the wallet is not the one we sent.
+    const hash = receipt.transactionHash;
+    const minedBlock = receipt.blockNumber;
+    if (receipt.replacement === "cancelled" || receipt.replacement === "replaced") {
+      // The mined transaction is something else, which may still have changed state: refresh
+      // the read models up to it, but never count it as this step's success.
+      let asOfBlock: bigint | null | undefined;
+      try {
+        ({ asOfBlock } = await io.waitForIndexer(minedBlock));
+      } catch {
+        // The failure stands either way; fresher read models are only a bonus.
+      }
+      set({
+        ...base,
+        phase: "error",
+        hash,
+        minedBlock,
+        asOfBlock,
+        error: explainError(new TxReplacedError(receipt.replacement)).message,
+      });
+      return false;
+    }
+    if (receipt.status !== "success") {
+      set({ ...base, phase: "error", hash, minedBlock, error: TX_REVERTED_MESSAGE });
+      return false;
+    }
+    lastBlock = minedBlock;
+    set({ ...base, phase: "indexing", hash, minedBlock });
+    return true;
+  };
+
+  const start = !resume ? 0 : resume.phase === "unconfirmed" ? resume.stepIndex : todo.length;
+  for (let i = start; i < todo.length; i++) {
+    if (resume?.phase === "unconfirmed" && i === resume.stepIndex) {
+      // The same transaction as before: ask the chain about it, never sign it again.
+      if (!(await confirm(i, resume.hash))) {
+        await invalidate();
+        return false;
+      }
+      continue;
+    }
+    const step = todo[i]!;
+    const base = baseOf(i);
+    let sent: Hash;
     try {
       await assertNetwork();
-      set({ ...base, phase: "simulating" });
+      set({ ...base, phase: "simulating", hash: last.hash });
       // Simulation surfaces the revert reason before the user signs anything.
       const request = await io.simulate(
         { ...step.params, abi: [...step.params.abi, ...ALL_ERRORS] },
@@ -162,82 +278,103 @@ export async function runTxSteps(
       );
       // The wallet may have switched chains while simulating (or between steps).
       await assertNetwork();
-      set({ ...base, phase: "signing" });
-      const sent = await io.write(request, chainId);
-      set({ ...base, phase: "pending", hash: sent });
-      const receipt = await io.waitForReceipt(sent, chainId);
-      // From here on everything follows the transaction that was mined, which after a speed-up,
-      // cancel or replace in the wallet is not the one we sent.
-      const hash = receipt.transactionHash;
-      if (receipt.replacement === "cancelled" || receipt.replacement === "replaced") {
-        // The mined transaction is something else, which may still have changed state: refresh
-        // the read models up to it, but never count it as this step's success.
-        const { asOfBlock } = await io.waitForIndexer(receipt.blockNumber);
-        set({
-          ...base,
-          phase: "error",
-          hash,
-          error: explainError(new TxReplacedError(receipt.replacement)).message,
-          minedBlock: receipt.blockNumber,
-          asOfBlock,
-        });
-        await io.invalidate();
-        return false;
-      }
-      if (receipt.status !== "success") throw new Error("İşlem zincirde geri alındı (revert)");
-      lastBlock = receipt.blockNumber;
-      set({ ...base, phase: "indexing", hash });
+      set({ ...base, phase: "signing", hash: last.hash });
+      sent = await io.write(request, chainId);
     } catch (error) {
+      // Nothing of this step was sent; an earlier step's hash stays visible.
       set({ ...base, phase: "error", hash: last.hash, error: explainError(error).message });
-      await io.invalidate();
+      await invalidate();
+      return false;
+    }
+    if (!(await confirm(i, sent))) {
+      await invalidate();
       return false;
     }
   }
-  const { indexed, asOfBlock } = await io.waitForIndexer(lastBlock);
-  await io.invalidate();
-  set({ ...last, phase: "done", indexerLagging: !indexed, minedBlock: lastBlock, asOfBlock });
+
+  if (resume?.phase === "unindexed") {
+    set({ ...baseOf(resume.stepIndex), phase: "indexing", hash: resume.hash, minedBlock: lastBlock });
+  }
+  let indexed = false;
+  let asOfBlock: bigint | null = null;
+  let unreachable: string | undefined;
+  try {
+    ({ indexed, asOfBlock } = await io.waitForIndexer(lastBlock));
+  } catch (error) {
+    unreachable = txUnindexedMessage(explainError(error).message);
+  }
+  await invalidate();
+  set({
+    ...last,
+    phase: indexed ? "done" : "unindexed",
+    indexerLagging: !indexed,
+    minedBlock: lastBlock,
+    asOfBlock,
+    error: unreachable,
+  });
   return true;
 }
 
 export function useTx() {
   const config = useConfig();
   const { address } = useConnection();
-  const chainId = useAppConfig().config.chain_id;
+  const appChainId = useAppConfig().config.chain_id;
   const queryClient = useQueryClient();
   const [state, setState] = useState<TxState>({ phase: "idle", stepIndex: 0, stepCount: 0 });
+  // The steps of the last run, for `retry` (which never sends a step that was sent).
+  const stepsRef = useRef<TxStep[]>([]);
+
+  const io = useMemo<TxIo>(
+    () => ({
+      walletChainId: async () => {
+        const { connector, chainId } = getConnection(config);
+        return connector ? await connector.getChainId() : chainId;
+      },
+      simulate: async (params, account, chainId) =>
+        (await simulateContract(config, { ...params, account, chainId } as never)).request,
+      // chainId makes viem check the wallet's chain once more as part of sending.
+      write: (request, chainId) => writeContract(config, { ...(request as object), chainId } as never),
+      // viem's action directly: wagmi's wrapper throws on a reverted receipt, which would be
+      // indistinguishable from a lost connection here.
+      waitForReceipt: async (hash, chainId, timeoutMs) => {
+        let replacement: ReplacementReason | undefined;
+        const receipt = await viemWaitForTransactionReceipt(config.getClient({ chainId }), {
+          hash,
+          timeout: timeoutMs,
+          onReplaced: ({ reason }) => {
+            replacement = reason;
+          },
+        });
+        return { ...receipt, replacement };
+      },
+      waitForIndexer,
+      invalidate: () => queryClient.invalidateQueries(),
+    }),
+    [config, queryClient],
+  );
 
   const run = useCallback(
     (steps: TxStep[]): Promise<boolean> => {
-      const io: TxIo = {
-        walletChainId: async () => {
-          const { connector, chainId: connected } = getConnection(config);
-          return connector ? await connector.getChainId() : connected;
-        },
-        simulate: async (params, account, chainId) =>
-          (await simulateContract(config, { ...params, account, chainId } as never)).request,
-        // chainId makes viem check the wallet's chain once more as part of sending.
-        write: (request, chainId) => writeContract(config, { ...(request as object), chainId } as never),
-        waitForReceipt: async (hash, chainId) => {
-          let replacement: ReplacementReason | undefined;
-          const receipt = await waitForTransactionReceipt(config, {
-            hash,
-            chainId,
-            onReplaced: ({ reason }: { reason: ReplacementReason }) => {
-              replacement = reason;
-            },
-          } as never);
-          return { ...receipt, replacement };
-        },
-        waitForIndexer,
-        invalidate: () => queryClient.invalidateQueries(),
-      };
-      return runTxSteps(io, { account: address, chainId }, steps, setState);
+      stepsRef.current = steps;
+      return runTxSteps(io, { account: address, chainId: appChainId }, steps, setState);
     },
-    [address, chainId, config, queryClient],
+    [address, appChainId, io],
   );
+
+  /** Continues an `unconfirmed` or `unindexed` run from its kept hash; false if there is none. */
+  const retry = useCallback(async (): Promise<boolean> => {
+    const { phase, hash, chainId, account, stepIndex, minedBlock } = state;
+    if ((phase !== "unconfirmed" && phase !== "unindexed") || !hash || chainId === undefined) return false;
+    return runTxSteps(io, { account, chainId }, stepsRef.current, setState, {
+      phase,
+      hash,
+      stepIndex,
+      minedBlock,
+    });
+  }, [io, state]);
 
   const reset = useCallback(() => setState({ phase: "idle", stepIndex: 0, stepCount: 0 }), []);
   const busy = ["simulating", "signing", "pending", "indexing"].includes(state.phase);
 
-  return { state, run, reset, busy };
+  return { state, run, retry, reset, busy };
 }

@@ -1,5 +1,14 @@
 /** Turns wallet/contract errors into short Turkish messages. */
-import { BaseError, ChainMismatchError, ContractFunctionRevertedError, UserRejectedRequestError } from "viem";
+import {
+  BaseError,
+  ChainMismatchError,
+  ContractFunctionRevertedError,
+  HttpRequestError,
+  UserRejectedRequestError,
+  WaitForTransactionReceiptTimeoutError,
+} from "viem";
+
+import type { ApiSessionStatus } from "./apiSession";
 
 /** The wallet is on another chain than the app's (GET /config). Raised before any signature. */
 export class WrongNetworkError extends Error {
@@ -22,6 +31,40 @@ export class TxReplacedError extends Error {
         : "İşlem cüzdanda başka bir işlemle değiştirildi: onaylanan işlem asıl çağrı değil, başarılı sayılmadı",
     );
   }
+}
+
+/** An API write whose SIWE session does not belong to the selected wallet. Raised before sending. */
+export class ApiSessionError extends Error {
+  override name = "ApiSessionError";
+  constructor(readonly status: Exclude<ApiSessionStatus, { kind: "ok" }>) {
+    super(apiSessionMessage(status));
+  }
+}
+
+const short = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`;
+
+export function apiSessionMessage(status: Exclude<ApiSessionStatus, { kind: "ok" }>): string {
+  switch (status.kind) {
+    case "no-wallet":
+      return "Önce bir hesap bağlayın";
+    case "none":
+      return "Bu kayıt API'ye yazılır: önce seçili hesapla giriş yapın (SIWE). İstek gönderilmedi";
+    case "stale":
+      return `Açık oturum başka bir hesaba ait (${short(status.session)}), seçili hesap ${short(status.wallet)}. İstek gönderilmedi: bu hesapla yeniden giriş yapın`;
+  }
+}
+
+/** The mined transaction is this call and it reverted. */
+export const TX_REVERTED_MESSAGE = "İşlem zincirde geri alındı (revert)";
+
+/** Sent, but the receipt could not be read: the transaction may well have gone through. */
+export function txUnconfirmedMessage(cause: string): string {
+  return `İşlem gönderildi ama sonucu öğrenilemedi (${cause}). Başarısız sayılmadı: "Yeniden dene" aynı işlemi zincirde sorgular, yeniden imza istemez`;
+}
+
+/** Mined, but the API/indexer could not be reached to refresh what the page shows. */
+export function txUnindexedMessage(cause: string): string {
+  return `İşlem zincirde gerçekleşti ama API'ye ulaşılamadı (${cause}); ekrandaki veri henüz güncel değil. "Yeniden dene" ile tekrar bakın`;
 }
 
 export function wrongNetworkMessage(
@@ -153,7 +196,11 @@ const MESSAGES: Record<string, string> = {
 export type DecodedError = { message: string; errorName?: string };
 
 export function explainError(error: unknown): DecodedError {
-  if (error instanceof WrongNetworkError || error instanceof TxReplacedError)
+  if (
+    error instanceof WrongNetworkError ||
+    error instanceof TxReplacedError ||
+    error instanceof ApiSessionError
+  )
     return { message: error.message };
   if (error instanceof BaseError) {
     // viem's last-moment check inside writeContract (chainId given, wallet elsewhere).
@@ -173,6 +220,12 @@ export function explainError(error: unknown): DecodedError {
     if (reverted instanceof ContractFunctionRevertedError) {
       const errorName = reverted.data?.errorName ?? reverted.reason;
       if (errorName) return { errorName, message: MESSAGES[errorName] ?? errorName };
+    }
+    if (error.walk((e) => e instanceof WaitForTransactionReceiptTimeoutError)) {
+      return { message: "zincirden zamanında yanıt alınamadı" };
+    }
+    if (error.walk((e) => e instanceof HttpRequestError)) {
+      return { message: "zincir düğümüne (RPC) ulaşılamadı" };
     }
     return { message: error.shortMessage };
   }

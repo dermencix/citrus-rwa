@@ -6,10 +6,13 @@
 import { execFileSync } from "node:child_process";
 
 import { type Page, expect, test } from "@playwright/test";
+import { keccak256, toHex } from "viem";
 
-import { BACKEND_DIR, BACKEND_ENV, uvBin } from "./env";
+import { ANVIL_PORT, BACKEND_DIR, BACKEND_ENV, foundryBin, uvBin } from "./env";
 
 const ADDR = {
+  admin: "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+  mehmet: "0x9965507d1a55bcc2695c58ba16fb37d819b0a4dc",
   producer: "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
   ayse: "0x15d34aaf54267db7d7c367839aaf71a00a2c6a65",
   buyer: "0x976ea74026e726554db657fa54763abd0c3a0aa9",
@@ -126,12 +129,43 @@ test("admin moves the clock past the plan deadline, starts harvest, then to day 
 
 test("producer signs in (SIWE) and reports 73.47 kg with evidence", async () => {
   await openAs("producer", "/producer");
-  await page.getByRole("button", { name: "Giriş yap (SIWE)" }).click();
+  await page.getByRole("banner").getByRole("button", { name: "Giriş yap (SIWE)" }).click();
   await expect(page.getByRole("button", { name: /Oturum açık/ })).toBeVisible();
   await page.getByPlaceholder("73,47").fill("73,47");
   await page.getByPlaceholder("K-2026-001").fill("K-E2E-001");
   await page.getByRole("button", { name: "Raporu gönder" }).click();
   await expect(page.getByText("Bu sezonda raporlanacak ağaç kalmadı.")).toBeVisible();
+});
+
+test("the producer's session does not write for Mehmet: blocked until Mehmet signs in", async () => {
+  // Mehmet gets the producer role too, so the only difference is whose API session is open.
+  const config = await api<{ contracts: Record<string, string> }>("/config");
+  execFileSync(foundryBin("cast"), [
+    "send",
+    config.contracts.CitrusSeasonManager ?? "",
+    "grantRole(bytes32,address)",
+    keccak256(toHex("PRODUCER_ROLE")),
+    ADDR.mehmet,
+    "--from",
+    ADDR.admin,
+    "--unlocked",
+    "--rpc-url",
+    `http://127.0.0.1:${ANVIL_PORT}`,
+  ]);
+  await openAs("mehmet", "/producer");
+  const notice = page.locator('[data-api-session="stale"]');
+  await expect(notice).toContainText("İstek gönderilmedi");
+  await expect(page.getByRole("banner").getByText(/Oturum başka hesapta/)).toBeVisible();
+  const save = page.getByRole("button", { name: "Kaydet" });
+  await expect(save).toBeDisabled();
+
+  await notice.getByRole("button", { name: "Bu hesapla yeniden giriş yap" }).click();
+  await expect(page.getByRole("button", { name: /Oturum açık/ })).toBeVisible();
+  await page.getByPlaceholder("40 L").fill("E2E-Mehmet");
+  await save.click();
+  await expect(page.getByText("Kaydedildi")).toBeVisible();
+  const ops = await api<{ quantity: string | null; created_by: string }[]>("/trees/1/farm-operations");
+  expect(ops.find((op) => op.quantity === "E2E-Mehmet")?.created_by).toBe(ADDR.mehmet);
 });
 
 test("a different auditor approves the report", async () => {

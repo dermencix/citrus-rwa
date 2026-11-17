@@ -1,9 +1,32 @@
-import { type Address, BaseError, ChainMismatchError, type Hash, defineChain } from "viem";
+import {
+  type Address,
+  BaseError,
+  ChainMismatchError,
+  type Hash,
+  HttpRequestError,
+  WaitForTransactionReceiptTimeoutError,
+  defineChain,
+} from "viem";
 import { describe, expect, it, vi } from "vitest";
 
 import { simClockAbi } from "../generated/contracts";
-import { TxReplacedError, explainError, wrongNetworkMessage } from "./errors";
-import { type TxIo, type TxReceipt, type TxState, runTxSteps, txStep } from "./useTx";
+import {
+  TX_REVERTED_MESSAGE,
+  TxReplacedError,
+  explainError,
+  txUnconfirmedMessage,
+  txUnindexedMessage,
+  wrongNetworkMessage,
+} from "./errors";
+import {
+  type TxIo,
+  type TxReceipt,
+  type TxResume,
+  type TxState,
+  isResumable,
+  runTxSteps,
+  txStep,
+} from "./useTx";
 
 const APP_CHAIN = 31337;
 const OTHER_CHAIN = 31338;
@@ -87,7 +110,7 @@ describe("runTxSteps network guard", () => {
       APP_CHAIN,
     );
     expect(io.write).toHaveBeenCalledWith({ request: "simulated" }, APP_CHAIN);
-    expect(io.waitForReceipt).toHaveBeenCalledWith(HASH, APP_CHAIN);
+    expect(io.waitForReceipt).toHaveBeenCalledWith(HASH, APP_CHAIN, expect.any(Number));
     expect(io.waitForIndexer).toHaveBeenCalledWith(42n);
     expect(last).toMatchObject({
       phase: "done",
@@ -139,7 +162,7 @@ describe("runTxSteps wallet replacements", () => {
     expect(ok).toBe(true);
     expect(states.map((s) => s.phase)).toEqual(["simulating", "signing", "pending", "indexing", "done"]);
     expect(states[2]?.hash).toBe(HASH);
-    expect(io.waitForReceipt).toHaveBeenCalledWith(HASH, APP_CHAIN);
+    expect(io.waitForReceipt).toHaveBeenCalledWith(HASH, APP_CHAIN, expect.any(Number));
     expect(io.waitForIndexer).toHaveBeenCalledWith(43n);
     expect(last).toMatchObject({ phase: "done", hash: NEW_HASH, minedBlock: 43n, asOfBlock: 43n });
   });
@@ -166,18 +189,208 @@ describe("runTxSteps wallet replacements", () => {
       });
     });
   }
-
-  it("keeps the sent hash on an error after sending", async () => {
-    const io = fakeIo([APP_CHAIN]);
-    io.waitForReceipt.mockRejectedValueOnce(new Error("rpc down"));
-    const { last } = await run(io);
-    expect(last).toMatchObject({ phase: "error", hash: HASH, error: "rpc down" });
-  });
 });
 
 describe("TxReplacedError", () => {
   it("has a Turkish message for each replacement that is not the original call", () => {
     expect(explainError(new TxReplacedError("cancelled")).message).toMatch(/iptal edildi/);
     expect(explainError(new TxReplacedError("replaced")).message).toMatch(/başka bir işlemle değiştirildi/);
+  });
+});
+
+/** What `useTx().retry` passes: the kept state of the stopped run. */
+const resumeFrom = (state: TxState): TxResume => {
+  if (!isResumable(state) || !state.hash) throw new Error(`not resumable: ${state.phase}`);
+  return {
+    phase: state.phase as TxResume["phase"],
+    hash: state.hash,
+    stepIndex: state.stepIndex,
+    minedBlock: state.minedBlock,
+  };
+};
+
+async function retry(io: TxIo, from: TxState, steps = [advance()]) {
+  const states: TxState[] = [];
+  const ok = await runTxSteps(
+    io,
+    { account: from.account, chainId: from.chainId ?? -1 },
+    steps,
+    (s) => states.push(s),
+    resumeFrom(from),
+  );
+  return { ok, states, last: states.at(-1) };
+}
+
+describe("runTxSteps after an API or RPC outage", () => {
+  it("keeps a mined transaction as mined-not-indexed when the API is unreachable", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    io.waitForIndexer.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    io.invalidate.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const { ok, last } = await run(io);
+    // The steps were mined: callers see success, and the state is neither stuck nor a failure.
+    expect(ok).toBe(true);
+    expect(last).toMatchObject({
+      phase: "unindexed",
+      hash: HASH,
+      chainId: APP_CHAIN,
+      account: ACCOUNT,
+      minedBlock: 42n,
+      asOfBlock: null,
+      indexerLagging: true,
+      error: txUnindexedMessage("Failed to fetch"),
+    });
+    expect(isResumable(last!)).toBe(true);
+    expect(["simulating", "signing", "pending", "indexing"]).not.toContain(last?.phase);
+  });
+
+  it("reports an indexer that is only behind as mined-not-indexed too", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    io.waitForIndexer.mockResolvedValueOnce({ indexed: false, asOfBlock: 40n });
+    const { ok, last } = await run(io);
+    expect(ok).toBe(true);
+    expect(last).toMatchObject({ phase: "unindexed", hash: HASH, minedBlock: 42n, asOfBlock: 40n });
+    expect(last?.error).toBeUndefined();
+  });
+
+  it("retries the indexer wait only: no simulation, signature or new transaction", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    io.waitForIndexer.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const first = await run(io);
+    io.simulate.mockClear();
+    io.write.mockClear();
+    io.waitForReceipt.mockClear();
+    const again = await retry(io, first.last!);
+    expect(again.ok).toBe(true);
+    expect(io.simulate).not.toHaveBeenCalled();
+    expect(io.write).not.toHaveBeenCalled();
+    expect(io.waitForReceipt).not.toHaveBeenCalled();
+    expect(io.waitForIndexer).toHaveBeenLastCalledWith(42n);
+    expect(again.states.map((s) => s.phase)).toEqual(["indexing", "done"]);
+    expect(again.last).toMatchObject({ phase: "done", hash: HASH, minedBlock: 42n, asOfBlock: 42n });
+    expect(again.last?.indexerLagging).toBe(false);
+  });
+
+  it("keeps hash, chain and account when the receipt cannot be read, and does not call it a failure", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    io.waitForReceipt.mockRejectedValueOnce(new Error("rpc down"));
+    const { ok, last } = await run(io);
+    expect(ok).toBe(false);
+    expect(last).toMatchObject({
+      phase: "unconfirmed",
+      hash: HASH,
+      chainId: APP_CHAIN,
+      account: ACCOUNT,
+      error: txUnconfirmedMessage("rpc down"),
+    });
+    expect(isResumable(last!)).toBe(true);
+    expect(io.waitForIndexer).not.toHaveBeenCalled();
+  });
+
+  it("retries an unconfirmed transaction by its hash, without signing again, then continues", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    const steps = [advance("Onay"), advance("İlan")];
+    io.waitForReceipt.mockRejectedValueOnce(new Error("rpc down"));
+    const first = await run(io, steps);
+    expect(first.last).toMatchObject({ phase: "unconfirmed", stepIndex: 0, hash: HASH });
+    expect(io.write).toHaveBeenCalledTimes(1);
+
+    const again = await retry(io, first.last!, steps);
+    expect(again.ok).toBe(true);
+    // Step 1 is looked up by its kept hash (with a timeout); only step 2 is signed.
+    expect(io.waitForReceipt).toHaveBeenNthCalledWith(2, HASH, APP_CHAIN, expect.any(Number));
+    expect(io.write).toHaveBeenCalledTimes(2);
+    expect(again.states[0]).toMatchObject({ phase: "pending", stepIndex: 0, hash: HASH });
+    expect(again.last).toMatchObject({ phase: "done", stepIndex: 1, hash: HASH, minedBlock: 42n });
+  });
+
+  it("stays unconfirmed when the retry still cannot read the receipt", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    io.waitForReceipt.mockRejectedValue(new Error("rpc down"));
+    const first = await run(io);
+    const again = await retry(io, first.last!);
+    expect(again.ok).toBe(false);
+    expect(again.last).toMatchObject({ phase: "unconfirmed", hash: HASH, account: ACCOUNT });
+    expect(io.write).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails only when the retry finds a revert or a cancel, with the mined hash", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    io.waitForReceipt.mockRejectedValueOnce(new Error("rpc down"));
+    const first = await run(io);
+    io.waitForReceipt.mockResolvedValueOnce({ status: "reverted", blockNumber: 43n, transactionHash: HASH });
+    const reverted = await retry(io, first.last!);
+    expect(reverted.ok).toBe(false);
+    expect(reverted.last).toMatchObject({
+      phase: "error",
+      hash: HASH,
+      minedBlock: 43n,
+      error: TX_REVERTED_MESSAGE,
+    });
+
+    io.waitForReceipt.mockResolvedValueOnce({
+      status: "success",
+      blockNumber: 43n,
+      transactionHash: NEW_HASH,
+      replacement: "cancelled",
+    });
+    const cancelled = await retry(io, first.last!);
+    expect(cancelled.ok).toBe(false);
+    expect(cancelled.last).toMatchObject({
+      phase: "error",
+      hash: NEW_HASH,
+      chainId: APP_CHAIN,
+      account: ACCOUNT,
+    });
+    expect(io.write).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the replacement's hash when the indexer is unreachable after a cancel", async () => {
+    const io = fakeIo([APP_CHAIN], {
+      status: "success",
+      blockNumber: 43n,
+      transactionHash: NEW_HASH,
+      replacement: "cancelled",
+    });
+    io.waitForIndexer.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const { ok, last } = await run(io);
+    expect(ok).toBe(false);
+    expect(last).toMatchObject({
+      phase: "error",
+      hash: NEW_HASH,
+      error: new TxReplacedError("cancelled").message,
+    });
+  });
+
+  it("keeps an earlier step's hash when a later step fails before sending", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    io.simulate
+      .mockResolvedValueOnce({ request: "simulated" })
+      .mockRejectedValueOnce(new Error("sim failed"));
+    const { last } = await run(io, [advance("Onay"), advance("İlan")]);
+    expect(last).toMatchObject({
+      phase: "error",
+      stepIndex: 1,
+      hash: HASH,
+      chainId: APP_CHAIN,
+      account: ACCOUNT,
+    });
+  });
+});
+
+describe("outage messages", () => {
+  it("explain an unreachable RPC and a receipt timeout in Turkish", () => {
+    const http = new HttpRequestError({ url: "http://127.0.0.1:8545", details: "Failed to fetch" });
+    expect(explainError(new BaseError("x", { cause: http })).message).toBe(
+      "zincir düğümüne (RPC) ulaşılamadı",
+    );
+    const timeout = new WaitForTransactionReceiptTimeoutError({ hash: HASH });
+    expect(explainError(timeout).message).toBe("zincirden zamanında yanıt alınamadı");
+  });
+
+  it("are Turkish and name the cause", () => {
+    expect(txUnconfirmedMessage("HTTP request failed.")).toMatch(
+      /sonucu öğrenilemedi \(HTTP request failed\.\)/,
+    );
+    expect(txUnindexedMessage("Failed to fetch")).toMatch(/API'ye ulaşılamadı \(Failed to fetch\)/);
   });
 });

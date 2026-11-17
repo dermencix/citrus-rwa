@@ -4,7 +4,7 @@ import { useConnection, useSwitchChain } from "wagmi";
 import { useAppConfig } from "../lib/config";
 import { explainError } from "../lib/errors";
 import { shortHash } from "../lib/units";
-import { type TxState, type TxStep, useTx } from "../lib/useTx";
+import { type TxState, type TxStep, isResumable, useTx } from "../lib/useTx";
 
 const PHASE_TEXT: Record<TxState["phase"], string> = {
   idle: "",
@@ -13,6 +13,8 @@ const PHASE_TEXT: Record<TxState["phase"], string> = {
   pending: "Zincire gönderildi, onay bekleniyor…",
   indexing: "Onaylandı, indexleniyor…",
   done: "Tamamlandı",
+  unconfirmed: "Gönderildi, sonucu bilinmiyor",
+  unindexed: "Zincirde gerçekleşti, görünüm henüz güncel değil",
   error: "Hata",
 };
 
@@ -29,19 +31,28 @@ export function TxStatus({ state }: { state: TxState }) {
   const tone =
     state.phase === "error"
       ? "text-red-700"
-      : state.phase === "done"
-        ? state.indexerLagging
-          ? "text-amber-700"
-          : "text-leaf-700"
-        : "text-stone-500";
+      : state.phase === "unconfirmed" || state.phase === "unindexed"
+        ? "text-amber-700"
+        : state.phase === "done"
+          ? "text-leaf-700"
+          : "text-stone-500";
+  const text =
+    state.phase === "error" || state.phase === "unconfirmed"
+      ? (state.error ?? PHASE_TEXT[state.phase])
+      : state.phase === "unindexed"
+        ? (state.error ?? `${PHASE_TEXT.unindexed} — ${lagText(state)}`)
+        : PHASE_TEXT[state.phase];
   return (
     <div className={`mt-2 text-xs ${tone}`} role="status">
       <span>
         {step}
-        {state.phase === "error" ? state.error : PHASE_TEXT[state.phase]}
-        {state.phase === "done" && state.indexerLagging && ` — ${lagText(state)}`}
+        {text}
       </span>
-      {state.hash && <span className="ml-2 font-mono text-stone-400">{shortHash(state.hash)}</span>}
+      {state.hash && (
+        <span className="ml-2 font-mono text-stone-400" title={state.hash} data-tx-hash={state.hash}>
+          {shortHash(state.hash)}
+        </span>
+      )}
     </div>
   );
 }
@@ -61,14 +72,17 @@ export function TxButton({
   variant?: "primary" | "secondary";
   onDone?: () => void;
 }) {
-  const { state, run, busy } = useTx();
+  const { state, run, retry, reset, busy } = useTx();
   const [prepError, setPrepError] = useState<string>();
   const [preparing, setPreparing] = useState(false);
   const expected = useAppConfig().config.chain_id;
   const { isConnected, chainId } = useConnection();
   const switchChain = useSwitchChain();
+  // A sent transaction with an unknown outcome must not be sent again by accident: its retry
+  // comes first (and only reads the chain).
+  const unconfirmed = state.phase === "unconfirmed";
   // Not while a write is running: useTx itself stops at the next step if the chain changes.
-  if (isConnected && chainId !== expected && !busy && !preparing) {
+  if (isConnected && chainId !== expected && !busy && !preparing && !unconfirmed) {
     return (
       <div>
         <button
@@ -91,7 +105,7 @@ export function TxButton({
       <button
         type="button"
         className={`btn ${variant === "primary" ? "btn-primary" : "btn-secondary"}`}
-        disabled={disabled || busy || preparing}
+        disabled={disabled || busy || preparing || unconfirmed}
         onClick={async () => {
           setPrepError(undefined);
           setPreparing(true);
@@ -110,6 +124,25 @@ export function TxButton({
         {busy || preparing ? "İşleniyor…" : children}
       </button>
       {prepError ? <div className="mt-2 text-xs text-red-700">{prepError}</div> : <TxStatus state={state} />}
+      {!prepError && isResumable(state) && (
+        <div className="mt-1 flex gap-3 text-xs">
+          <button
+            type="button"
+            className="underline text-stone-600 hover:text-stone-900"
+            onClick={async () => {
+              // onDone already ran when the steps were mined (`unindexed`), not when unconfirmed.
+              if ((await retry()) && unconfirmed) onDone?.();
+            }}
+          >
+            Yeniden dene
+          </button>
+          {unconfirmed && (
+            <button type="button" className="underline text-stone-500 hover:text-stone-900" onClick={reset}>
+              Kapat
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

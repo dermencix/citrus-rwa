@@ -16,15 +16,16 @@ export const useIndexerStatus = () =>
     refetchInterval: 3_000,
   });
 
-export const useMe = () =>
-  useQuery({
-    queryKey: [KEY, "me"],
-    queryFn: async () => {
-      const { data, response } = await api.GET("/auth/me");
-      if (response.status === 401) return null;
-      return data ?? null;
-    },
-  });
+export const ME_KEY = [KEY, "me"] as const;
+
+/** The SIWE session's account, or null when signed out. */
+export async function fetchMe() {
+  const { data, response } = await api.GET("/auth/me");
+  if (response.status === 401) return null;
+  return data ?? null;
+}
+
+export const useMe = () => useQuery({ queryKey: ME_KEY, queryFn: fetchMe });
 
 export const useTrees = () =>
   useQuery({
