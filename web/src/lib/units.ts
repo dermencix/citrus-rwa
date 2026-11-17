@@ -43,8 +43,12 @@ export function formatSim(wei: bigint | string, maxFractionDigits = 4): string {
   return `${localize(formatUnits(BigInt(wei), SIM_DECIMALS), maxFractionDigits)} SIM`;
 }
 
+/** Rejects more than 18 decimals instead of rounding (like grams in `parseKgToGrams`). */
 export function parseSim(sim: string): bigint {
-  return parseUnits(normalizeDecimal(sim), SIM_DECIMALS);
+  const value = normalizeDecimal(sim);
+  const [, frac = ""] = value.split(".");
+  if (frac.length > SIM_DECIMALS) throw new Error(`En fazla ${SIM_DECIMALS} ondalık (wei hassasiyeti)`);
+  return parseUnits(value, SIM_DECIMALS);
 }
 
 /** "25" SIM/kg -> 25e15 wei/g. Rejects prices that are not a whole number of wei per gram. */

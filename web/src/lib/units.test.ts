@@ -43,6 +43,12 @@ describe("SIM", () => {
     expect(parseSim("7,5")).toBe(75n * 10n ** 17n);
   });
 
+  it("keeps 18 decimals exactly and rejects more instead of rounding", () => {
+    expect(parseSim("0.000000000000000001")).toBe(1n);
+    expect(() => parseSim("0.0000000000000000019")).toThrow("En fazla 18 ondalık");
+    expect(() => simPerKgToWeiPerGram("1.0000000000000000001")).toThrow("En fazla 18 ondalık");
+  });
+
   it("converts SIM/kg to wei/g and back (M1 example: 25 SIM/kg)", () => {
     const perGram = simPerKgToWeiPerGram("25");
     expect(perGram).toBe(25_000_000_000_000_000n);
