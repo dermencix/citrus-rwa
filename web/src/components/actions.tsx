@@ -318,7 +318,16 @@ export function ClaimAll({ lots }: { lots: { lot_id: number; claimable: number }
   );
 }
 
-export function ClaimButton({ lotId, grams }: { lotId: number; grams: number }) {
+export function ClaimButton({
+  lotId,
+  grams,
+  blockedReason,
+}: {
+  lotId: number;
+  grams: number;
+  /** Why this share cannot be claimed now (see lib/claims.ts); the button stays disabled. */
+  blockedReason?: string;
+}) {
   const { address } = useConnection();
   const contracts = useContracts();
   const [recipient, setRecipient] = useState("");
@@ -334,8 +343,9 @@ export function ClaimButton({ lotId, grams }: { lotId: number; grams: number }) 
         aria-label="Alıcı adres"
       />
       {recipient && !valid && <p className="text-xs text-red-600">Geçersiz adres</p>}
+      {blockedReason && <p className="text-xs text-amber-700">{blockedReason}</p>}
       <TxButton
-        disabled={!valid}
+        disabled={!valid || blockedReason !== undefined}
         steps={() =>
           valid
             ? [

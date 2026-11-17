@@ -15,6 +15,7 @@ import {
   TableScroll,
 } from "../components/ui";
 import { devAccountFor } from "../lib/connectors";
+import { splitClaimables } from "../lib/claims";
 import { useLots, usePortfolio } from "../lib/queries";
 import { formatKg, formatSimPerKg } from "../lib/units";
 import { useSimCalendar } from "../lib/time";
@@ -23,8 +24,8 @@ export function Dashboard() {
   const { address } = useConnection();
   const portfolio = usePortfolio(address);
   const lots = useLots();
-  const lotStatus = new Map((lots.data ?? []).map((l) => [l.lot_id, l.status]));
-  const { formatDay } = useSimCalendar();
+  const lotExpiry = new Map((lots.data ?? []).map((l) => [l.lot_id, l.expiry_day]));
+  const { formatDay, today, ready: clockReady } = useSimCalendar();
 
   if (!address) {
     return (
@@ -44,7 +45,30 @@ export function Dashboard() {
       <QueryView query={portfolio}>
         {(p) => {
           const lotGrams = p.lots.reduce((sum, l) => sum + l.balance, 0);
-          const claimGrams = p.claimables.reduce((sum, c) => sum + c.claimable, 0);
+          // One rule for the total, "Hepsini al" and every single claim button (lib/claims.ts).
+          const claims = splitClaimables(
+            p.claimables,
+            (lotId) => lotExpiry.get(lotId),
+            clockReady ? today : undefined,
+          );
+          const blockedReason = (lotId: number): string | undefined => {
+            if (claims.claimable.some((c) => c.lot_id === lotId)) return undefined;
+            const expiry = lotExpiry.get(lotId);
+            return claims.expired.some((c) => c.lot_id === lotId) && expiry !== undefined
+              ? `Süresi doldu (son gün ${formatDay(expiry)}), talep edilemez.`
+              : "Parti bilgisi yükleniyor…";
+          };
+          const claimCard = (c: (typeof p.claimables)[number]) => (
+            <div key={c.lot_id} className="rounded-lg border border-stone-200 p-4">
+              <div className="mb-2 text-sm">
+                <Link className="font-medium text-brand-700" to={`/lots/${c.lot_id}`}>
+                  Parti #{c.lot_id}
+                </Link>{" "}
+                · {formatKg(c.claimable)}
+              </div>
+              <ClaimButton lotId={c.lot_id} grams={c.claimable} blockedReason={blockedReason(c.lot_id)} />
+            </div>
+          );
           return (
             <>
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -53,8 +77,12 @@ export function Dashboard() {
                 <Stat label="Elimdeki ürün" value={<Kg grams={lotGrams} />} hint={`${p.lots.length} parti`} />
                 <Stat
                   label="Talep edilebilir"
-                  value={<Kg grams={claimGrams} />}
-                  hint="Onaylı hasattan payınız"
+                  value={<Kg grams={claims.claimableGrams} />}
+                  hint={
+                    claims.expired.length > 0
+                      ? `Onaylı hasattan payınız · süresi dolan ${formatKg(claims.expiredGrams)} sayılmadı`
+                      : "Onaylı hasattan payınız"
+                  }
                 />
               </div>
 
@@ -64,28 +92,25 @@ export function Dashboard() {
                     Hasat onaylandı ama ürün tokenları henüz basılmadı. Talep ettiğinizde seçtiğiniz adrese
                     gönderilir.
                   </p>
-                  {(() => {
-                    // Only lots still active can be claimed; an expired one would revert the whole batch.
-                    const active = p.claimables.filter((c) => lotStatus.get(c.lot_id) === "Active");
-                    return active.length > 1 ? (
-                      <div className="mb-4">
-                        <ClaimAll lots={active} />
-                      </div>
-                    ) : null;
-                  })()}
-                  <div className="grid gap-4 md:grid-cols-2">
-                    {p.claimables.map((c) => (
-                      <div key={c.lot_id} className="rounded-lg border border-stone-200 p-4">
-                        <div className="mb-2 text-sm">
-                          <Link className="font-medium text-brand-700" to={`/lots/${c.lot_id}`}>
-                            Parti #{c.lot_id}
-                          </Link>{" "}
-                          · {formatKg(c.claimable)}
-                        </div>
-                        <ClaimButton lotId={c.lot_id} grams={c.claimable} />
-                      </div>
-                    ))}
-                  </div>
+                  {claims.claimable.length > 1 && (
+                    <div className="mb-4">
+                      <ClaimAll lots={claims.claimable} />
+                    </div>
+                  )}
+                  {[...claims.claimable, ...claims.unknown].length > 0 && (
+                    <div className="grid gap-4 md:grid-cols-2">
+                      {[...claims.claimable, ...claims.unknown].map(claimCard)}
+                    </div>
+                  )}
+                  {claims.expired.length > 0 && (
+                    <div className="mt-6" data-testid="expired-claims">
+                      <h3 className="mb-1 text-sm font-medium text-stone-700">Süresi dolan paylar</h3>
+                      <p className="mb-3 text-xs text-stone-500">
+                        Partinin raf ömrü bitti: zincir bu payı artık basmaz, toplamda da sayılmaz.
+                      </p>
+                      <div className="grid gap-4 md:grid-cols-2">{claims.expired.map(claimCard)}</div>
+                    </div>
+                  )}
                 </Card>
               )}
 
