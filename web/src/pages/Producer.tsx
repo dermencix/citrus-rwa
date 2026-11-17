@@ -5,6 +5,7 @@ import type { Hex } from "viem";
 import { useConnection } from "wagmi";
 
 import { ApiSessionNotice } from "../components/ApiSession";
+import { Replan } from "../components/Replan";
 import { RoleGate } from "../components/RoleGate";
 import { TxButton } from "../components/TxButton";
 import { Card, Empty, Field, QueryView, treeLabel } from "../components/ui";
@@ -330,6 +331,10 @@ function ProducerPanel() {
         {(rows) => {
           const harvesting = rows.filter((s) => s.state === "Harvesting");
           const planning = rows.filter((s) => s.state === "Locked" && today > s.plan_deadline_day);
+          // After the plan deadline the producer may move planned trees too (ADR-0011).
+          const replannable = rows.filter(
+            (s) => (s.state === "Locked" || s.state === "Harvesting") && today > s.plan_deadline_day,
+          );
           return (
             <>
               <Card title="Hasat raporu">
@@ -360,6 +365,22 @@ function ProducerPanel() {
                     <div key={s.season_id} className="space-y-2">
                       <h3 className="text-sm font-medium text-stone-700">Sezon #{s.season_id}</h3>
                       <DefaultDays season={s} />
+                    </div>
+                  ))}
+                </Card>
+              )}
+              {replannable.length > 0 && (
+                <Card title="Hasat günlerini toplu değiştir">
+                  <p className="mb-4 text-sm text-stone-600">
+                    Planlı ağaçları başka güne taşıyın (ör. yağmurlu günü erteleyin) ya da günleri dengeleyin.
+                    Önizleme sözleşmenin kurallarıyla hesaplanır; 50 ağaçta bir imza.
+                  </p>
+                  {replannable.map((s) => (
+                    <div key={s.season_id} className="space-y-2">
+                      <h3 className="text-sm font-medium text-stone-700">
+                        Sezon #{s.season_id} · {s.label} · {cropName(s.crop_id)}
+                      </h3>
+                      <Replan season={s} />
                     </div>
                   ))}
                 </Card>

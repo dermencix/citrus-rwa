@@ -167,6 +167,28 @@ test("admin moves the clock past the plan deadline, starts harvest, then to day 
   await expect(page.getByTitle("Simülasyon günü")).toContainText("100");
 });
 
+test("producer postpones day 100 to 101 with one signature, then moves it back", async () => {
+  await openAs("producer", "/producer");
+  const replan = page.getByTestId(/^replan-/).first();
+  const day = (d: number) => replan.getByRole("list", { name: "Günlük plan" }).locator(`[data-day="${d}"]`);
+  await expect(day(100)).toHaveAttribute("data-load", "1");
+
+  async function move(from: number, to: number) {
+    await replan.getByLabel("Taşınacak gün").selectOption(String(from));
+    await replan.getByLabel("Yeni gün").selectOption(String(to));
+    await expect(replan.getByLabel("Önizleme")).toContainText("1 ağaç taşınacak");
+    await replan.getByRole("button", { name: "Günleri değiştir (1 ağaç, tek imza)" }).click();
+    await expectDone(replan);
+    // The calendar shows the new plan once the change is indexed.
+    await expect(day(to)).toHaveAttribute("data-load", "1");
+    await expect(day(from)).toHaveAttribute("data-load", "0");
+  }
+  await move(100, 101);
+  const tree = await api<{ harvest_day: number }[]>("/seasons/1/trees");
+  expect(tree[0]?.harvest_day).toBe(101);
+  await move(101, 100); // back, so the harvest report below is due today
+});
+
 test("producer signs in (SIWE) and reports 73.47 kg with evidence", async () => {
   await openAs("producer", "/producer");
   await page.getByRole("banner").getByRole("button", { name: "Giriş yap (SIWE)" }).click();
