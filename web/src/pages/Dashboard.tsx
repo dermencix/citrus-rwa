@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { useConnection } from "wagmi";
 
+import { TodoPanel } from "../components/Todo";
 import { ClaimAll, ClaimButton, ListForSale, SellerControls, SellToHal } from "../components/actions";
 import {
   Badge,
@@ -42,6 +43,9 @@ export function Dashboard() {
   return (
     <>
       <h1>{who ? `${who.label} · Panel` : "Panel"}</h1>
+      <div className="mb-6">
+        <TodoPanel />
+      </div>
       <QueryView query={portfolio}>
         {(p) => {
           const lotGrams = p.lots.reduce((sum, l) => sum + l.balance, 0);
@@ -87,31 +91,33 @@ export function Dashboard() {
               </div>
 
               {p.claimables.length > 0 && (
-                <Card title="Talep edilebilir ürünler">
-                  <p className="mb-4 text-sm text-stone-600">
-                    Hasat onaylandı ama ürün tokenları henüz basılmadı. Talep ettiğinizde seçtiğiniz adrese
-                    gönderilir.
-                  </p>
-                  {claims.claimable.length > 1 && (
-                    <div className="mb-4">
-                      <ClaimAll lots={claims.claimable} />
-                    </div>
-                  )}
-                  {[...claims.claimable, ...claims.unknown].length > 0 && (
-                    <div className="grid gap-4 md:grid-cols-2">
-                      {[...claims.claimable, ...claims.unknown].map(claimCard)}
-                    </div>
-                  )}
-                  {claims.expired.length > 0 && (
-                    <div className="mt-6" data-testid="expired-claims">
-                      <h3 className="mb-1 text-sm font-medium text-stone-700">Süresi dolan paylar</h3>
-                      <p className="mb-3 text-xs text-stone-500">
-                        Partinin raf ömrü bitti: zincir bu payı artık basmaz, toplamda da sayılmaz.
-                      </p>
-                      <div className="grid gap-4 md:grid-cols-2">{claims.expired.map(claimCard)}</div>
-                    </div>
-                  )}
-                </Card>
+                <div id="talep" className="scroll-mt-20">
+                  <Card title="Talep edilebilir ürünler">
+                    <p className="mb-4 text-sm text-stone-600">
+                      Hasat onaylandı ama ürün tokenları henüz basılmadı. Talep ettiğinizde seçtiğiniz adrese
+                      gönderilir.
+                    </p>
+                    {claims.claimable.length > 1 && (
+                      <div className="mb-4">
+                        <ClaimAll lots={claims.claimable} />
+                      </div>
+                    )}
+                    {[...claims.claimable, ...claims.unknown].length > 0 && (
+                      <div className="grid gap-4 md:grid-cols-2">
+                        {[...claims.claimable, ...claims.unknown].map(claimCard)}
+                      </div>
+                    )}
+                    {claims.expired.length > 0 && (
+                      <div className="mt-6" data-testid="expired-claims">
+                        <h3 className="mb-1 text-sm font-medium text-stone-700">Süresi dolan paylar</h3>
+                        <p className="mb-3 text-xs text-stone-500">
+                          Partinin raf ömrü bitti: zincir bu payı artık basmaz, toplamda da sayılmaz.
+                        </p>
+                        <div className="grid gap-4 md:grid-cols-2">{claims.expired.map(claimCard)}</div>
+                      </div>
+                    )}
+                  </Card>
+                </div>
               )}
 
               <div className="grid gap-6 lg:grid-cols-2">

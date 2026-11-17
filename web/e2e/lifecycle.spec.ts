@@ -243,6 +243,20 @@ test("admin finalizes the season", async () => {
   await expect(page.getByText("Bütün sezonlar kapandı.")).toBeVisible();
 });
 
+test("the producer's to-do list shows the claimable share and leads to the claim", async () => {
+  await openAs("producer", "/");
+  const todo = page.getByRole("list", { name: "Yapılacak işler" });
+  const claim = todo.locator('[data-todo="claim"]');
+  await expect(claim).toContainText("Talep edilebilir ürün");
+  await expect(claim).toContainText("gün kaldı");
+  await expect(page.getByRole("link", { name: /^Yapılacak işler: \d+$/ })).toBeVisible(); // header badge
+  await claim.getByRole("link", { name: "Git →" }).click();
+  await expect(page).toHaveURL(/\/#talep$/);
+  await expect(
+    page.locator("#talep").getByRole("heading", { name: "Talep edilebilir ürünler" }),
+  ).toBeVisible();
+});
+
 test("claim to a contract that rejects ERC-1155 is caught before signing, then Ayşe claims", async () => {
   const config = await api<{ contracts: Record<string, string> }>("/config");
   await openAs("ayse", "/");

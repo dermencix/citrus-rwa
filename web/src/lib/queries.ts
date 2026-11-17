@@ -79,9 +79,13 @@ export const useSeasonCapacity = (seasonId: number) =>
       unwrap(api.GET("/seasons/{season_id}/capacity", { params: { path: { season_id: seasonId } } })),
   });
 
-export const useReports = (query: { season?: number; status?: "Pending" | "Approved" | "Rejected" } = {}) =>
+export const useReports = (
+  query: { season?: number; status?: "Pending" | "Approved" | "Rejected"; producer?: string } = {},
+  enabled = true,
+) =>
   useQuery({
     queryKey: [KEY, "reports", query],
+    enabled,
     queryFn: () =>
       allPages((after) => api.GET("/reports", { params: { query: { ...query, limit: PAGE_SIZE, after } } })),
   });
