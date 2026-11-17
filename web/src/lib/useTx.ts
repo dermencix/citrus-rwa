@@ -4,7 +4,7 @@
  * Multi-step flows (approve, then list) run their steps in order and skip finished ones.
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Abi, Address, ContractFunctionArgs, ContractFunctionName, Hash } from "viem";
 import { waitForTransactionReceipt as viemWaitForTransactionReceipt } from "viem/actions";
 import { useConfig, useConnection } from "wagmi";
@@ -21,6 +21,7 @@ import {
   simClockAbi,
 } from "../generated/contracts";
 import { api } from "./api";
+import { type ChainView, getChainView, subscribeChainView } from "./chainState";
 import { useAppConfig } from "./config";
 import {
   TX_REVERTED_MESSAGE,
@@ -315,6 +316,19 @@ export async function runTxSteps(
   return true;
 }
 
+/**
+ * Follow-up of an `unindexed` run: once any API response shows the read models at or past the
+ * mined block (the indexer status poll keeps them coming), the run is `done`. The queries are
+ * refreshed by the same advance (freshness.ts). Not across a chain reset: that block belongs to
+ * another chain.
+ */
+export function settleUnindexed(state: TxState, view: ChainView): TxState | null {
+  if (state.phase !== "unindexed" || state.minedBlock === undefined || view.chainReset) return null;
+  const block = view.latest?.asOfBlock ?? null;
+  if (block === null || block < state.minedBlock) return null;
+  return { ...state, phase: "done", indexerLagging: false, asOfBlock: block, error: undefined };
+}
+
 export function useTx() {
   const config = useConfig();
   const { address } = useConnection();
@@ -372,6 +386,16 @@ export function useTx() {
       minedBlock,
     });
   }, [io, state]);
+
+  useEffect(() => {
+    if (state.phase !== "unindexed") return;
+    const check = () => {
+      const settled = settleUnindexed(state, getChainView());
+      if (settled) setState(settled);
+    };
+    check();
+    return subscribeChainView(check);
+  }, [state]);
 
   const reset = useCallback(() => setState({ phase: "idle", stepIndex: 0, stepCount: 0 }), []);
   const busy = ["simulating", "signing", "pending", "indexing"].includes(state.phase);

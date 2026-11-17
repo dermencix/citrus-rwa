@@ -64,12 +64,14 @@ export function getChainView(): ChainView {
   return view;
 }
 
+/** Calls `listener` after every response that carried chain state; returns the unsubscribe. */
+export function subscribeChainView(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 export function useChainView(): ChainView {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => view,
-  );
+  return useSyncExternalStore(subscribeChainView, () => view);
 }

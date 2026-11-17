@@ -25,8 +25,10 @@ import {
   type TxState,
   isResumable,
   runTxSteps,
+  settleUnindexed,
   txStep,
 } from "./useTx";
+import type { ChainView } from "./chainState";
 
 const APP_CHAIN = 31337;
 const OTHER_CHAIN = 31338;
@@ -392,5 +394,39 @@ describe("outage messages", () => {
       /sonucu öğrenilemedi \(HTTP request failed\.\)/,
     );
     expect(txUnindexedMessage("Failed to fetch")).toMatch(/API'ye ulaşılamadı \(Failed to fetch\)/);
+  });
+});
+
+describe("settleUnindexed (follow-up after the indexer wait timed out)", () => {
+  const chain = (asOfBlock: bigint | null, chainReset = false): ChainView => ({
+    latest: { asOfBlock, asOfBlockHash: null, syncStatus: "synced", deploymentId: "31337:0x01" },
+    deploymentId: "31337:0x01",
+    chainReset,
+  });
+
+  it("turns an unindexed run into done once the read models reach its block", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    io.waitForIndexer.mockResolvedValueOnce({ indexed: false, asOfBlock: 40n });
+    const { last } = await run(io);
+    expect(last).toMatchObject({ phase: "unindexed", minedBlock: 42n });
+    expect(settleUnindexed(last!, chain(41n))).toBeNull();
+    expect(settleUnindexed(last!, chain(43n))).toMatchObject({
+      phase: "done",
+      hash: HASH,
+      minedBlock: 42n,
+      asOfBlock: 43n,
+      indexerLagging: false,
+      error: undefined,
+    });
+  });
+
+  it("also after the API was unreachable, but not across a chain reset or from other phases", async () => {
+    const io = fakeIo([APP_CHAIN]);
+    io.waitForIndexer.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const { last } = await run(io);
+    expect(settleUnindexed(last!, chain(42n))?.phase).toBe("done");
+    expect(settleUnindexed(last!, chain(42n, true))).toBeNull();
+    expect(settleUnindexed(last!, chain(null))).toBeNull();
+    expect(settleUnindexed({ ...last!, phase: "unconfirmed" }, chain(99n))).toBeNull();
   });
 });

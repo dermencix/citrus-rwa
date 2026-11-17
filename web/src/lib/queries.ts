@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { allPages, api, PAGE_SIZE, type S, unwrap } from "./api";
+import { INDEXER_STATUS_KEY } from "./freshness";
 
 const KEY = "api";
 
@@ -11,8 +12,9 @@ export const useClock = () =>
 
 export const useIndexerStatus = () =>
   useQuery({
-    queryKey: [KEY, "indexer"],
+    queryKey: INDEXER_STATUS_KEY,
     queryFn: () => unwrap(api.GET("/indexer/status")),
+    // The one poll: its chain-state headers also drive the refresh of everything else (freshness.ts).
     refetchInterval: 3_000,
   });
 

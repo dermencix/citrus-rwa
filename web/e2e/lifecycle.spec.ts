@@ -313,3 +313,25 @@ test("tree and lot pages show their chain history", async () => {
   await expect(lot.getByText("Hal'e satıldı", { exact: true })).toBeVisible();
   await expect(lot.getByRole("link", { name: "TREE-0001" })).toBeVisible();
 });
+
+test("the clock moved from outside shows up without a reload", async () => {
+  await page.goto("/");
+  const clock = page.getByTitle("Simülasyon günü");
+  await expect(clock).toContainText(/Gün \d+/);
+  const before = Number(/Gün (\d+)/.exec((await clock.textContent()) ?? "")?.[1]);
+  const config = await api<{ contracts: Record<string, string> }>("/config");
+  // Another actor (here: cast as the admin) advances the SimClock; this page sends nothing.
+  execFileSync(foundryBin("cast"), [
+    "send",
+    config.contracts.SimClock ?? "",
+    "advanceTo(uint32)",
+    String(before + 1),
+    "--from",
+    ADDR.admin,
+    "--unlocked",
+    "--rpc-url",
+    `http://127.0.0.1:${ANVIL_PORT}`,
+  ]);
+  // The indexer status poll sees the new block and the read models refetch: no reload needed.
+  await expect(clock).toContainText(`Gün ${before + 1}`, { timeout: 15_000 });
+});

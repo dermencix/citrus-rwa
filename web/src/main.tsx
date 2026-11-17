@@ -8,6 +8,7 @@ import { WagmiProvider } from "wagmi";
 
 import { App } from "./App";
 import { type AppConfig, ContractsContext, loadConfig, makeContracts, makeWagmiConfig } from "./lib/config";
+import { startFreshness } from "./lib/freshness";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 5_000, refetchOnWindowFocus: false, retry: 1 } },
@@ -16,6 +17,8 @@ const queryClient = new QueryClient({
 function Root() {
   const [config, setConfig] = useState<AppConfig>();
   const [error, setError] = useState<string>();
+  // Refetch the read models whenever the indexer moves past what the page shows.
+  useEffect(() => startFreshness(queryClient), []);
   useEffect(() => {
     loadConfig().then(setConfig, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   }, []);
