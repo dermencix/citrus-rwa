@@ -164,6 +164,28 @@ contract HalBuyerTest is HalTestBase {
         vm.stopPrank();
     }
 
+    /// The quota cannot drop below what was bought today; tomorrow it can.
+    function test_ConfigureProduct_CannotDropBelowBoughtToday() public {
+        _sell(lotA, 90_000);
+        vm.startPrank(admin);
+        vm.expectRevert(abi.encodeWithSelector(HalBuyer.LimitBelowBoughtToday.selector, 50_000, 90_000));
+        hal.configureProduct(WASHINGTON, GRADE_A, REF, 50_000, SLOPE);
+        hal.configureProduct(WASHINGTON, GRADE_A, REF, 90_000, SLOPE); // exactly what was bought
+        vm.stopPrank();
+        assertEq(hal.remainingToday(WASHINGTON, GRADE_A), 0);
+        vm.prank(ayse);
+        vm.expectRevert(abi.encodeWithSelector(HalBuyer.DailyLimitExceeded.selector, 1_000, 0));
+        hal.sellToHal(lotA, 1_000, 0);
+
+        // Other grades and the next day are not held back by today's grade A purchases.
+        vm.startPrank(admin);
+        hal.configureProduct(WASHINGTON, GRADE_B, REF, 50_000, SLOPE);
+        clock.advanceTo(clock.today() + 1);
+        hal.configureProduct(WASHINGTON, GRADE_A, REF, 50_000, SLOPE);
+        vm.stopPrank();
+        assertEq(hal.remainingToday(WASHINGTON, GRADE_A), 50_000);
+    }
+
     /// Splitting a sale never pays more than selling at once, and costs at most 1 wei of rounding.
     function testFuzz_SplittingDoesNotPay(uint256 already, uint256 g1, uint256 g2) public {
         already = bound(already, 0, LIMIT - 2);
@@ -199,6 +221,7 @@ contract HalHandler is Test {
     uint256 public ghostPaid;
     uint256 public ghostBurned;
     bool public limitBroken;
+    bool public lowerLimitAccepted;
 
     constructor(
         HalBuyer hal_,
@@ -227,6 +250,17 @@ contract HalHandler is Test {
         }
     }
 
+    /// The price setter changes a quota mid-day, sometimes below what was already bought.
+    function reconfigure(uint256 gradeSeed, uint256 limit) external {
+        uint8 grade = uint8(1 + gradeSeed % 2);
+        limit = bound(limit, 1, 120_000);
+        HalBuyer.Product memory p = hal.product(1, grade);
+        uint256 bought = hal.boughtOn(clock.today(), 1, grade);
+        try hal.configureProduct(1, grade, p.refPricePerGram, uint64(limit), p.slopeBps) {
+            if (limit < bought) lowerLimitAccepted = true;
+        } catch {}
+    }
+
     function advance(uint256 days_) external {
         clock.advanceTo(clock.today() + uint32(bound(days_, 1, 3)));
     }
@@ -241,16 +275,26 @@ contract HalBuyerInvariantTest is HalTestBase {
         uint256[] memory lots = new uint256[](2);
         (lots[0], lots[1]) = (lotA, lotB);
         handler = new HalHandler(hal, clock, harvest, lots, ayse);
-        vm.prank(admin);
+        vm.startPrank(admin);
         clock.grantRole(CLOCK_KEEPER_ROLE, address(handler));
+        hal.grantRole(PRICE_SETTER_ROLE, address(handler));
+        vm.stopPrank();
         initialSupply = harvest.totalSupply(lotA) + harvest.totalSupply(lotB);
         targetContract(address(handler));
     }
 
-    /// Invariant 15: the Hal only spends its budget and never exceeds a daily limit.
+    /// Invariant 15: the Hal only spends its budget and never exceeds a daily limit, also when the
+    /// limit is reconfigured during the day (it cannot drop below today's purchases).
     function invariant_HalSpendsOnlyItsBudget() public view {
         assertEq(sim.balanceOf(address(hal)) + handler.ghostPaid(), BUDGET);
         assertFalse(handler.limitBroken());
+        assertFalse(handler.lowerLimitAccepted());
+        for (uint8 grade = 1; grade <= 2; grade++) {
+            assertLe(
+                hal.boughtOn(clock.today(), WASHINGTON, grade), hal.product(WASHINGTON, grade).dailyLimitGrams
+            );
+            hal.remainingToday(WASHINGTON, grade); // never reverts
+        }
     }
 
     function invariant_EverythingBoughtIsBurned() public view {

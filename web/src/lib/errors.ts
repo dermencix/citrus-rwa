@@ -161,6 +161,7 @@ const MESSAGES: Record<string, string> = {
   ZeroAmount: "Miktar sıfır olamaz",
   LotNotActive: "Hal süresi dolmuş partiyi almaz",
   DailyLimitExceeded: "Hal'in bugünkü alım kotası yetmiyor",
+  LimitBelowBoughtToday: "Kota, Hal'in bugün zaten aldığı miktarın altına indirilemez",
   PriceBelowMin: "Hal fiyatı siz bakarken düştü",
   BudgetExceeded: "Hal'in bütçesi yetmiyor",
   PriceFeedNotSet: "Hal'e bağlı bir fiyat feed'i yok",

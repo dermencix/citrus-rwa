@@ -3666,6 +3666,14 @@ export const halBuyerAbi = [
   { type: "error", inputs: [], name: "InvalidProduct" },
   {
     type: "error",
+    inputs: [
+      { name: "dailyLimitGrams", internalType: "uint256", type: "uint256" },
+      { name: "boughtToday", internalType: "uint256", type: "uint256" },
+    ],
+    name: "LimitBelowBoughtToday",
+  },
+  {
+    type: "error",
     inputs: [{ name: "lotId", internalType: "uint256", type: "uint256" }],
     name: "LotNotActive",
   },

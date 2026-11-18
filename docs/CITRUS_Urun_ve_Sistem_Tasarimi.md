@@ -206,7 +206,7 @@ P&L raporları şu kalemleri ayırır: NFT alış-satış sonucu, üretici sözl
 Az kullanıcıyla bütün hasadı alacak bir talep tarafı olmadığından, simülasyona kontrollü bir **NPC Hal alıcısı** eklenir. Hal'in sınırsız para basıp her şeyi sabit fiyattan alması fiyat riskini ortadan kaldırır ve yapay, garantili gelir yaratır. Bu yüzden şu kurallara tabidir:
 
 - **Bütçesi vardır** ve bütçe tükenebilir. Yeniden doldurma yalnızca yöneticinin açık kararıyla ve event ile yapılır. Simülasyonda isteğe bağlı olarak her pazarlama yılının başında yapılır (`hal.budget_per_marketing_year_sim`, M6.3).
-- **Günlük alım limiti** ürün ve kalite başına tanımlıdır.
+- **Günlük alım limiti** ürün ve kalite başına tanımlıdır. Yönetici limiti gün içinde değiştirebilir ama o gün alınmış miktarın altına indiremez (`LimitBelowBoughtToday`); daha düşük bir limit ertesi gün verilir.
 - **Fiyatı referans piyasanın bir fonksiyonudur.** Gün içinde kota doldukça fiyat düşer (basit talep eğrisi):
 
 $$
@@ -529,7 +529,7 @@ Dolum: `Eşleşti → Gönderildi → Uzlaştı | Bozuldu`. Bir dolum zincirde u
 12. Yetkisiz adresler ağaç/SIM mint edemez, sezon geçişi yapamaz, rapor onaylayamaz, saati ilerletemez.
 13. Rapor gönderen adres aynı raporu onaylayamaz.
 14. `SimClock.today()` hiçbir zaman azalmaz.
-15. Hal'in harcadığı SIM bütçesini, günlük alımı da günlük limiti aşamaz. Bir satışı parçalara bölmek tek satıştan fazla ödeme getirmez (`HalBuyer.t.sol`: fuzz + invariant).
+15. Hal'in harcadığı SIM bütçesini, günlük alımı da günlük limiti aşamaz; limit gün içinde yeniden ayarlansa da bugün alınan ≤ güncel limit kalır. Bir satışı parçalara bölmek tek satıştan fazla ödeme getirmez (`HalBuyer.t.sol`: fuzz + invariant, handler gün içinde limiti de değiştirir).
 16. (M5) Fiyat feed'inde bir (ürün, kalite) için rapor günü kesin artar ve `SimClock.today()`'yi geçemez; yalnızca `FEEDER_ROLE` sahibinin imzaladığı rapor kabul edilir.
 17. (M5) `syncFromFeed` sonrası Hal referans fiyatı, o (ürün, kalite) için bayat olmayan son feed fiyatına eşittir.
 

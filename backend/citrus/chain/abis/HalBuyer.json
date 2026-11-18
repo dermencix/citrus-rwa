@@ -743,6 +743,22 @@
   },
   {
     "type": "error",
+    "name": "LimitBelowBoughtToday",
+    "inputs": [
+      {
+        "name": "dailyLimitGrams",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "boughtToday",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "LotNotActive",
     "inputs": [
       {

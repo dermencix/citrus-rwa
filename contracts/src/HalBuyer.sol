@@ -68,6 +68,7 @@ contract HalBuyer is AccessControl, ReentrancyGuardTransient {
     error ZeroAddress();
     error LotNotActive(uint256 lotId);
     error DailyLimitExceeded(uint256 requested, uint256 remaining);
+    error LimitBelowBoughtToday(uint256 dailyLimitGrams, uint256 boughtToday);
     error PriceBelowMin(uint256 totalPrice, uint256 minTotal);
     error BudgetExceeded(uint256 totalPrice, uint256 budget);
     error PriceFeedNotSet();
@@ -103,6 +104,9 @@ contract HalBuyer is AccessControl, ReentrancyGuardTransient {
     ) external onlyRole(PRICE_SETTER_ROLE) {
         if (cropId == 0 || grade == 0 || refPricePerGram == 0 || dailyLimitGrams == 0) revert InvalidProduct();
         if (slopeBps > BPS_DENOMINATOR) revert InvalidProduct();
+        // Today's purchases stay within today's limit: the quota cannot drop below what was bought.
+        uint256 boughtToday = boughtOn[clock.today()][cropId][grade];
+        if (dailyLimitGrams < boughtToday) revert LimitBelowBoughtToday(dailyLimitGrams, boughtToday);
         _products[cropId][grade] = Product(refPricePerGram, dailyLimitGrams, slopeBps);
         emit ProductConfigured(cropId, grade, refPricePerGram, dailyLimitGrams, slopeBps);
     }
@@ -204,7 +208,7 @@ contract HalBuyer is AccessControl, ReentrancyGuardTransient {
     ///      ref*g - ref*slope*g*(2b+g) / (2*limit*BPS). The discount rounds up, so the total rounds down.
     function _priceFor(Product memory p, uint256 bought, uint256 grams) private pure returns (uint256) {
         uint256 limit = p.dailyLimitGrams;
-        if (bought + grams > limit) revert DailyLimitExceeded(grams, limit - bought);
+        if (bought + grams > limit) revert DailyLimitExceeded(grams, limit > bought ? limit - bought : 0);
         uint256 gross = p.refPricePerGram * grams;
         uint256 discount = Math.mulDiv(
             p.refPricePerGram * p.slopeBps,
