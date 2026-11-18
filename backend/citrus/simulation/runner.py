@@ -117,8 +117,10 @@ class RunResult:
     scenario_hash: str
     summary: dict[str, Any]
     summary_hash: str
-    final_day: int
+    final_day: int  # the day the chain's clock reached
     transactions: int
+    requested_day: int | None = None  # `until`, None for a run to the end
+    complete: bool = True  # False: stopped on purpose at `requested_day`, continue in the web app
 
 
 class Simulator:
@@ -1143,15 +1145,58 @@ class Simulator:
         if problems:
             raise SimulationError("incomplete run: " + "; ".join(problems))
 
+    def preflight(self) -> None:
+        """Everything the run relies on, checked before its first transaction, so an unsupported setup
+        stops on a clean chain instead of leaving it half minted. The scenario itself (actors, ranges,
+        calendars) is validated when it is loaded (`ScenarioV2`)."""
+        c = self.c
+        problems: list[str] = []
+        # A freshly deployed, empty chain (deployed with SEED=false), its clock at day 0.
+        state = {
+            "SimClock.today": c["SimClock"].functions.today().call(),
+            "CitrusSeasonManager.seasonCount": c["CitrusSeasonManager"].functions.seasonCount().call(),
+            "CitrusMarketplace.listingCount": c["CitrusMarketplace"].functions.listingCount().call(),
+            "MockSIM.totalSupply": c["MockSIM"].functions.totalSupply().call(),
+            "CitrusTreeNFT.balanceOf(producer)": c["CitrusTreeNFT"]
+            .functions.balanceOf(self.addr["producer"])
+            .call(),
+        }
+        not_empty = [f"{k}={v}" for k, v in state.items() if v != 0]
+        if not_empty:
+            raise SimulationError(
+                "chain is not empty: deploy with SEED=false (dev-reset.ps1 -Scenario); "
+                + ", ".join(not_empty)
+            )
+        unlocked = {a.lower() for a in self.w3.eth.accounts}
+        for key, address in sorted(self.addr.items()):
+            if address.lower() not in unlocked:
+                problems.append(f"actor {key} ({address}) is not an unlocked Anvil account")
+        roles = [
+            ("admin", "SimClock", "CLOCK_KEEPER_ROLE"),
+            ("admin", "MockSIM", "MINTER_ROLE"),
+            ("admin", "CitrusTreeNFT", "MINTER_ROLE"),
+            ("admin", "CitrusSeasonManager", "DEFAULT_ADMIN_ROLE"),
+            ("admin", "HalBuyer", "PRICE_SETTER_ROLE"),
+            ("producer", "CitrusSeasonManager", "PRODUCER_ROLE"),
+            ("auditor", "CitrusSeasonManager", "AUDITOR_ROLE"),
+        ]
+        if self.feeder is not None:
+            roles.append(("feeder", "CitrusPriceFeed", "FEEDER_ROLE"))
+        for key, contract, role in roles:
+            fns = c[contract].functions
+            role_id = getattr(fns, role)().call()
+            if not fns.hasRole(role_id, self.addr[key]).call():
+                problems.append(f"{key} lacks {contract}.{role}")
+        if problems:
+            raise SimulationError("preflight failed: " + "; ".join(problems))
+
     # ------------------------------------------------------------------ main loop
 
     def run(self, *, until: int | None = None) -> RunResult:
-        if (
-            self.c["CitrusTreeNFT"].functions.balanceOf(self.addr["producer"]).call() > 0
-            or self.c["CitrusSeasonManager"].functions.seasonCount().call() > 0
-        ):
-            raise SimulationError("chain is not empty: deploy with SEED=false (dev-reset.ps1 -Scenario)")
-        self.today = self.c["SimClock"].functions.today().call()
+        if until is not None and until < 0:
+            raise SimulationError(f"until must be a SimClock day >= 0, got {until}")
+        self.preflight()
+        self.today = 0
         with session_scope(self.engine) as s:
             sim_run = SimulationRun(
                 seed=self.sc.seed, params_hash="0x" + scenario_hash(self.sc), summary=None
@@ -1217,8 +1262,12 @@ class Simulator:
             for r in finishing:
                 self.finalize(r)
 
-        if until is None or until >= end:
+        complete = until is None or until >= end
+        if complete:
             self.check_complete()
+        else:
+            assert until is not None
+            self.advance_to(until)  # the loop only moves the clock on days with work
         summary = {
             "scenario": self.sc.name,
             "seed": self.sc.seed,
@@ -1249,6 +1298,8 @@ class Simulator:
                 "transactions": self.tx_count,
                 **summary["totals"],
                 "final_day": self.today,
+                "requested_day": until,
+                "complete": complete,
             }
         return RunResult(
             run_id=run_id,
@@ -1258,4 +1309,6 @@ class Simulator:
             summary_hash=summary_hash,
             final_day=self.today,
             transactions=self.tx_count,
+            requested_day=until,
+            complete=complete,
         )

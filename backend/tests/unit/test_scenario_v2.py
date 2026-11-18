@@ -205,3 +205,47 @@ def test_rejects_unknown_season_crop() -> None:
     data["seasons"].append({"crop": 9, "marketing_year": 2026})
     with pytest.raises(ValidationError):
         ScenarioV2.model_validate(data)
+
+
+def _without_actors(
+    data: dict, *, kinds: frozenset[str] = frozenset(), keys: frozenset[str] = frozenset()
+) -> dict:
+    data["actors"] = [a for a in data["actors"] if a["kind"] not in kinds and a["key"] not in keys]
+    return data
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda d: _without_actors(d, kinds=frozenset({"investor"})), "has 0"),
+        (lambda d: _without_actors(d, keys=frozenset({"buyer"})), "needs 'buyer'"),
+        (lambda d: _without_actors(d, keys=frozenset({"auditor"})), "needs 'auditor'"),
+        (lambda d: {**d, "orchard": {**d["orchard"], "producer": "0x" + "11" * 20}}, "orchard.producer"),
+        (lambda d: {**d, "orchard": {**d["orchard"], "producer": "0x1234"}}, "String should match"),
+        (lambda d: {**d, "orchard": {**d["orchard"], "location_id": 2**32}}, "uint32"),
+    ],
+)
+def test_rejects_scenarios_the_runner_cannot_play(change, message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        ScenarioV2.model_validate(change(raw()))
+
+
+def test_a_crop_with_two_seasons_needs_two_investors() -> None:
+    data = raw()
+    investors = [a for a in data["actors"] if a["kind"] == "investor"]
+    data["actors"] = [a for a in data["actors"] if a["kind"] != "investor"] + investors[:1]
+    with pytest.raises(ValidationError, match="at least 2 investor"):
+        ScenarioV2.model_validate(data)
+    data["seasons"] = [s for s in data["seasons"] if s["marketing_year"] == 2026]
+    ScenarioV2.model_validate(data)
+
+
+def test_rejects_values_outside_the_contract_ranges() -> None:
+    data = raw()
+    data["crops"][0]["shelf_life_days"] = 2**32 - 10  # lot expiry overflows uint32
+    with pytest.raises(ValidationError, match="last lot expiry day"):
+        ScenarioV2.model_validate(data)
+    data = raw()
+    data["crops"][0]["daily_capacity"] = 2**16
+    with pytest.raises(ValidationError, match="daily_capacity"):
+        ScenarioV2.model_validate(data)

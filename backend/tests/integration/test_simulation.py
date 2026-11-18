@@ -89,6 +89,7 @@ def first_run(engine: Engine, settings: Settings) -> Iterator[RunResult]:
 
 
 def test_scenario_runs_end_to_end_with_consistent_reports(first_run: RunResult) -> None:
+    assert first_run.complete and first_run.requested_day is None
     totals = first_run.summary["totals"]
     assert totals["seasons"] == 3
     assert totals["harvested_grams"] > 0
@@ -368,5 +369,29 @@ def test_a_full_run_that_left_work_undone_fails(
             simulator.run()
     truncate_all(engine)
     with local_chain(8559, settings, seed=False) as lc:
-        stopped = Simulator(lc.registry, engine, SCENARIO, log=lambda _: None).run(until=100)
-    assert stopped.final_day <= 100
+        simulator = Simulator(lc.registry, engine, SCENARIO, log=lambda _: None)
+        with pytest.raises(SimulationError, match="until must be"):
+            simulator.run(until=-1)
+        # Day 5 has no work: the clock still ends there, and the run says it is partial.
+        stopped = simulator.run(until=5)
+        assert lc.registry.contract("SimClock").functions.today().call() == 5
+        with session_scope(engine) as s:
+            row = s.get(SimulationRun, stopped.run_id)
+            assert row is not None and row.summary is not None
+            assert (row.summary["requested_day"], row.summary["complete"]) == (5, False)
+    assert (stopped.final_day, stopped.requested_day, stopped.complete) == (5, 5, False)
+
+
+def test_preflight_refuses_a_chain_whose_clock_has_moved(engine: Engine, settings: Settings) -> None:
+    """Checked before the first transaction: nothing is minted on a chain the run cannot play."""
+    truncate_all(engine)
+    with local_chain(8560, settings, seed=False) as lc:
+        clock = lc.registry.contract("SimClock")
+        admin = lc.registry.w3.eth.accounts[0]
+        tx = clock.functions.advanceTo(20).transact({"from": admin})
+        lc.registry.w3.eth.wait_for_transaction_receipt(tx)
+        with pytest.raises(SimulationError, match=r"not empty.*SimClock\.today=20"):
+            Simulator(lc.registry, engine, SCENARIO, log=lambda _: None).run()
+        assert lc.registry.contract("MockSIM").functions.totalSupply().call() == 0
+        with session_scope(engine) as s:
+            assert s.scalar(select(func.count()).select_from(SimulationRun)) == 0

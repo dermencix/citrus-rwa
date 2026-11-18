@@ -22,6 +22,7 @@ from citrus.risk.params import PROFILES, RiskParams, profile
 WEI_PER_SIM = 10**18
 GRAMS_PER_KG = 1000
 BPS = 10_000
+ADDRESS = r"^0x[0-9a-fA-F]{40}$"
 
 # Independent random streams, so adding draws to one never shifts another (see `make_rng`).
 STREAM_TREES = 1
@@ -94,10 +95,17 @@ class OrchardSpecV2(_Model):
     name: str
     location_id: int
     region: str
-    producer: str
+    producer: str = Field(pattern=ADDRESS)
 
 
 ActorKind = Literal["admin", "producer", "auditor", "treasury", "investor", "trader", "oracle"]
+# Actor keys the simulation runner sends from, with their kind (`feeder` is optional, M5).
+REQUIRED_ACTORS: dict[str, ActorKind] = {
+    "admin": "admin",
+    "producer": "producer",
+    "auditor": "auditor",
+    "buyer": "trader",
+}
 
 
 class ActorSpecV2(_Model):
@@ -106,7 +114,7 @@ class ActorSpecV2(_Model):
     kind: ActorKind
     label: str
     hint: str
-    address: str
+    address: str = Field(pattern=ADDRESS)
     sim_genesis_sim: int = Field(default=0, ge=0)
 
     @property
@@ -270,7 +278,47 @@ class ScenarioV2(_Model):
             raise ValueError("harvest_policy=optimizer needs harvest_risk (so real prices and weather)")
         if self.valuation is not None and self.harvest_risk is None:
             raise ValueError("valuation needs harvest_risk (its value per kg comes from the M6.3 scenarios)")
+        self._check_actors()
+        self._check_contract_ranges()
         return self
+
+    def _check_actors(self) -> None:
+        """The runner's fixed roles, and enough investors for what the scenario makes them do."""
+        kinds = {a.key: a.kind for a in self.actors}
+        for key, kind in REQUIRED_ACTORS.items():
+            if kinds.get(key) != kind:
+                raise ValueError(f"actors: needs {key!r} of kind {kind!r}")
+        if "feeder" in kinds and kinds["feeder"] != "oracle":
+            raise ValueError("actors: 'feeder' must be of kind 'oracle'")
+        if self.orchard.producer.lower() != self.actor("producer").address.lower():
+            raise ValueError("orchard.producer must be the address of the 'producer' actor")
+        needed = 1
+        if any(sum(s.crop == c.id for s in self.seasons) > 1 for c in self.crops):
+            needed = 2  # resales before a later season's snapshot go from one investor to another
+        if len(self.investors) < needed:
+            raise ValueError(f"actors: needs at least {needed} investor(s), has {len(self.investors)}")
+
+    def _check_contract_ranges(self) -> None:
+        """Values the contracts store in fixed-size integers (SeasonConfig, lot expiry)."""
+
+        def within(name: str, value: int, bits: int) -> None:
+            if not 0 <= value < 2**bits:
+                raise ValueError(f"{name} = {value} does not fit uint{bits}")
+
+        within("orchard.location_id", self.orchard.location_id, 32)
+        for c in self.crops:
+            within(f"{c.code}: id", c.id, 16)
+            within(f"{c.code}: daily_capacity", c.daily_capacity, 16)
+            within(f"{c.code}: shelf_life_days", c.shelf_life_days, 32)
+        for s in self.seasons:
+            within(f"season {s.crop}/{s.marketing_year}: marketing_year", s.marketing_year, 16)
+            sched = season_schedule(self, s)
+            # The last lot of the season expires at the end of its harvest week plus shelf life.
+            within(
+                f"season {s.crop}/{s.marketing_year}: last lot expiry day",
+                sched.window_end_day + 7 + sched.shelf_life_days,
+                32,
+            )
 
     @property
     def policy(self) -> HarvestPolicySpec:

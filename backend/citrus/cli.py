@@ -180,7 +180,9 @@ def report(kind: str = typer.Argument("all", help="supply, stock or all")) -> No
 def simulate(
     scenario: Path = typer.Option(..., help="Scenario v2 YAML, e.g. ../scenarios/kumluca-100.yaml"),
     seed: int | None = typer.Option(None, help="Override the scenario seed."),
-    until: int | None = typer.Option(None, help="Stop after this SimClock day (continue in the web app)."),
+    until: int | None = typer.Option(
+        None, min=0, help="Stop on this SimClock day (the clock ends there; continue in the web app)."
+    ),
     policy: str | None = typer.Option(None, help="Override the harvest policy: naive | optimizer (M6.3)."),
 ) -> None:
     """Play a scenario on the local chain (deploy with SEED=false first), then index and check reports."""
@@ -208,9 +210,12 @@ def simulate(
     engine = get_engine()
     simulator = Simulator(registry, engine, spec, log=typer.echo)
     result = simulator.run(until=until)
-    typer.echo(f"simülasyon #{result.run_id}: gün {result.final_day}, {result.transactions} işlem")
+    kind = "tam koşu" if result.complete else f"kısmi koşu (istenen gün {result.requested_day})"
+    typer.echo(
+        f"simülasyon #{result.run_id}: {kind}, ulaşılan gün {result.final_day}, {result.transactions} işlem"
+    )
     typer.echo(f"özet hash: {result.summary_hash}")
-    if until is None:
+    if result.complete:
         out = settings.data_dir / "plan" / "runs"
         out.mkdir(parents=True, exist_ok=True)
         path = out / f"{spec.name}-{spec.policy.kind}-{spec.seed}.json"
