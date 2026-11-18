@@ -16,6 +16,7 @@ from citrus.api.paging import NEXT_CURSOR, PAGE_MAX
 from citrus.db.models import (
     Crop,
     CropFreeze,
+    HalPurchase,
     HarvestReport,
     Listing,
     Lot,
@@ -36,7 +37,16 @@ from citrus.db.models import (
 from tests.conftest import MARKETPLACE
 
 SELLERS = [f"0x{i:040x}" for i in range(0xA0, 0xA4)]
-LISTS = ["/trees", "/seasons", "/seasons/1/trees", "/reports", "/lots", "/listings", "/trades"]
+LISTS = [
+    "/trees",
+    "/seasons",
+    "/seasons/1/trees",
+    "/reports",
+    "/lots",
+    "/listings",
+    "/trades",
+    "/hal/purchases",
+]
 
 
 def world(db: Session, n: int) -> None:
@@ -126,6 +136,19 @@ def world(db: Session, n: int) -> None:
                 amount=1,
                 total_price=Decimal(10**18),
                 fee=Decimal(0),
+            )
+        )
+        db.add(
+            HalPurchase(
+                block_number=10 + i // 3,
+                log_index=i % 3,
+                seller=seller,
+                lot_id=i,
+                crop_id=1,
+                grade=1,
+                day=100,
+                grams=1_000 * i,
+                total_price=Decimal(10**18),
             )
         )
     db.commit()
@@ -241,6 +264,9 @@ def test_filters_combine_with_pages(client: TestClient, db: Session) -> None:
     assert [t["listing_id"] for t in trades] == [7]
     reports, _ = walk(client, "/reports", 4, season=1, status="Pending")
     assert len(reports) == 12
+    # Hal purchases: newest first, a seller's purchases over several pages.
+    purchases, pages = walk(client, "/hal/purchases", 2, seller=SELLERS[1].upper().replace("0X", "0x"))
+    assert [p["lot_id"] for p in purchases] == [9, 5, 1] and pages == 2
 
 
 @pytest.mark.parametrize(
@@ -254,6 +280,10 @@ def test_filters_combine_with_pages(client: TestClient, db: Session) -> None:
         ("/trees", {"after": str(2**256)}),
         ("/trades", {"after": "12"}),  # id cursor on an event list
         ("/trades", {"after": f"{2**64}-0"}),
+        ("/hal/purchases", {"limit": -1}),
+        ("/hal/purchases", {"limit": 0}),
+        ("/hal/purchases", {"after": "12"}),
+        ("/hal/purchases", {"seller": "abc"}),
     ],
 )
 def test_invalid_page_parameters_are_422(client: TestClient, path: str, params: dict[str, Any]) -> None:

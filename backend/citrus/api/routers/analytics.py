@@ -2,11 +2,12 @@ from collections import defaultdict
 from dataclasses import asdict
 
 from fastapi import APIRouter
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 
 from citrus.api import schemas
 from citrus.api.deps import Db, DeploymentDep, today
-from citrus.api.views import wei
+from citrus.api.paging import PageDep
+from citrus.api.views import normalize_address, wei
 from citrus.db.models import HalDailyFill, HalProduct, HalPurchase, PriceObservation
 from citrus.domain import reports
 
@@ -99,10 +100,15 @@ def hal_products(db: Db) -> list[schemas.HalProductOut]:
 
 
 @router.get("/hal/purchases")
-def hal_purchases(db: Db, seller: str | None = None, limit: int = 200) -> list[schemas.HalPurchaseOut]:
-    query = select(HalPurchase).order_by(HalPurchase.block_number.desc(), HalPurchase.log_index.desc())
+def hal_purchases(db: Db, page: PageDep, seller: str | None = None) -> list[schemas.HalPurchaseOut]:
+    """Newest first, keyset paged (`limit`, `after`, `X-Next-Cursor`); the cursor is `block-logIndex`."""
+    query = select(HalPurchase)
     if seller:
-        query = query.where(HalPurchase.seller == seller.lower())
+        query = query.where(HalPurchase.seller == normalize_address(seller))
+    if (after := page.after_event()) is not None:
+        query = query.where(tuple_(HalPurchase.block_number, HalPurchase.log_index) < after)
+    order = (HalPurchase.block_number.desc(), HalPurchase.log_index.desc())
+    rows = db.scalars(query.order_by(*order).limit(page.fetch)).all()
     return [
         schemas.HalPurchaseOut(
             seller=p.seller,
@@ -114,5 +120,5 @@ def hal_purchases(db: Db, seller: str | None = None, limit: int = 200) -> list[s
             total_price=wei(p.total_price),
             block_number=p.block_number,
         )
-        for p in db.scalars(query.limit(min(limit, 1000)))
+        for p in page.take(rows, lambda p: f"{p.block_number}-{p.log_index}")
     ]

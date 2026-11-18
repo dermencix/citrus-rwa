@@ -592,7 +592,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Hal Purchases */
+    /**
+     * Hal Purchases
+     * @description Newest first, keyset paged (`limit`, `after`, `X-Next-Cursor`); the cursor is `block-logIndex`.
+     */
     get: operations["hal_purchases_hal_purchases_get"];
     put?: never;
     post?: never;
@@ -2983,6 +2986,7 @@ export interface operations {
       query?: {
         seller?: string | null;
         limit?: number;
+        after?: string | null;
       };
       header?: never;
       path?: never;

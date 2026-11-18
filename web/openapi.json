@@ -1800,6 +1800,7 @@
           "analytics"
         ],
         "summary": "Hal Purchases",
+        "description": "Newest first, keyset paged (`limit`, `after`, `X-Next-Cursor`); the cursor is `block-logIndex`.",
         "operationId": "hal_purchases_hal_purchases_get",
         "parameters": [
           {
@@ -1824,8 +1825,27 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
               "default": 200,
               "title": "Limit"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,78}(-[0-9]{1,10})?$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
             }
           }
         ],
