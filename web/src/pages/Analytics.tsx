@@ -14,19 +14,12 @@ import {
   useRiskCalendar,
   useStock,
 } from "../lib/queries";
+import { HOLDER_GROUPS, holderBalances } from "../lib/money";
 import { useSimCalendar } from "../lib/time";
 import { formatKg, formatMilliSim, weiToMilliSim } from "../lib/units";
 import { useCropName } from "./Seasons";
 
 const GRADE_LABEL: Record<number, string> = { 1: "A", 2: "B", 3: "C" };
-
-const HOLDER_GROUPS = [
-  { key: "participants", label: "Yatırımcılar" },
-  { key: "producer", label: "Üretici" },
-  { key: "hal", label: "Hal bütçesi" },
-  { key: "treasury", label: "Hazine (komisyon)" },
-  { key: "other", label: "Diğer" },
-];
 
 // Where approved produce ended up. Order fixes the color of each outcome on every row.
 const STOCK_OUTCOMES = [
@@ -60,15 +53,18 @@ function Checks({ checks }: { checks: S["CheckOut"][] }) {
 }
 
 function MoneySection({ money }: { money: S["MoneySupplyOut"] }) {
-  const values = Object.fromEntries(
-    HOLDER_GROUPS.map((g) => [g.key, weiToMilliSim(money.held_by_group[g.key] ?? "0")]),
-  );
+  const held = holderBalances(money.held_by_group);
+  const values = Object.fromEntries(HOLDER_GROUPS.map((g) => [g.key, weiToMilliSim(held[g.key])]));
   return (
     <Card title="SIM para arzı">
       <p className="mb-4 text-sm text-stone-600">
         SIM yalnızca gerekçeli mint ile oluşur ve sistemden çıkmaz; satışlar sadece el değiştirir.
       </p>
-      <StackedBars rows={[{ label: "Kimde", values }]} segments={HOLDER_GROUPS} format={formatMilliSim} />
+      <StackedBars
+        rows={[{ label: "Kimde", values }]}
+        segments={[...HOLDER_GROUPS]}
+        format={formatMilliSim}
+      />
       <TableScroll>
         <table className="table mt-4">
           <thead>
@@ -86,11 +82,11 @@ function MoneySection({ money }: { money: S["MoneySupplyOut"] }) {
                 </td>
               </tr>
             ))}
-            {HOLDER_GROUPS.filter((g) => money.held_by_group[g.key]).map((g) => (
+            {HOLDER_GROUPS.filter((g) => held[g.key] > 0n).map((g) => (
               <tr key={g.key} className="text-stone-600">
                 <td>Elde · {g.label}</td>
                 <td className="text-right">
-                  <Sim wei={money.held_by_group[g.key] ?? "0"} />
+                  <Sim wei={held[g.key]} />
                 </td>
               </tr>
             ))}
