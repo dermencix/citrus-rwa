@@ -56,6 +56,7 @@ from citrus.simulation import harvest_risk, model, real
 from citrus.simulation.scenario import (
     STREAM_BEHAVIOR,
     STREAM_GRADE,
+    STREAM_HAL_ORDER,
     STREAM_PRICE,
     STREAM_WEATHER,
     STREAM_YIELD,
@@ -90,6 +91,24 @@ SEASON_FINALIZED = 5  # CitrusSeasonManager.SeasonState.Finalized
 
 class SimulationError(RuntimeError):
     pass
+
+
+def seller_order(
+    waiting: list[tuple[str, int]],
+    since: dict[tuple[str, int], tuple[int, int]],
+    mode: str,
+    seed: int,
+    day: int,
+) -> list[tuple[str, int]]:
+    """Order of (actor, lot) sellers at the Hal on `day`. "key": by actor key, then lot (M4);
+    "fifo": who began waiting first; "shuffled": a seeded permutation, new every day."""
+    ordered = sorted(waiting)
+    if mode == "fifo":
+        return sorted(ordered, key=lambda k: since[k])
+    if mode == "shuffled":
+        rng = make_rng(seed, STREAM_HAL_ORDER, day)
+        return [ordered[int(i)] for i in rng.permutation(len(ordered))]
+    return ordered
 
 
 @dataclass
@@ -147,6 +166,8 @@ class Simulator:
         self.lots: dict[int, dict[str, int]] = {}  # lot -> crop, grade, expiry
         self.no_claim: dict[tuple[str, int], bool] = {}
         self.hal_queue: dict[tuple[str, int], int] = defaultdict(int)  # (actor, lot) -> grams
+        self.queued_since: dict[tuple[str, int], tuple[int, int]] = {}  # -> (day, seq) it began waiting
+        self.queue_seq = 0
         self.cleaned_lots: set[int] = set()
         self.records: dict[str, list[Any]] = defaultdict(list)
         self.report_seq = 0
@@ -909,7 +930,7 @@ class Simulator:
         b = self.sc.behavior
         to_hal = math.floor(grams * b.sell_to_hal_share)
         to_market = math.floor(grams * b.list_on_market_share)
-        self.hal_queue[key] += to_hal
+        self.enqueue_hal(key, to_hal)
         if to_market > 0:
             lot = self.lots[lot_id]
             price = math.floor(self.ref_price(lot["crop"], lot["grade"], self.today) * b.listing_markup)
@@ -992,8 +1013,10 @@ class Simulator:
         start = {a.key: a.sim_genesis_wei for a in self.sc.actors}
         investors = {k: self.sim_balance(k) - start[k] for k in self.investors}
         hal_by_account: dict[str, int] = defaultdict(int)
-        for _, account, _, _, total in self.records["hal_sales"]:
+        hal_grams: dict[str, int] = defaultdict(int)
+        for _, account, _, grams, total in self.records["hal_sales"]:
             hal_by_account[account] += total
+            hal_grams[account] += grams
         crop_of = {r.season_id: r.spec.crop_id for r in self.seasons}
         by_crop: dict[str, dict[str, int]] = {}
         for season_id, _, _, grams, grade, _ in self.records["harvests"]:
@@ -1005,10 +1028,15 @@ class Simulator:
             "scenario": self.sc.name,
             "seed": self.sc.seed,
             "policy": self.sc.policy.model_dump(),
+            "sale_order": self.sc.hal.sale_order or "key",
             "investor_sim_change_wei": {k: str(v) for k, v in investors.items()},
             "investors_total_wei": str(sum(investors.values())),
             "investor_hal_revenue_wei": str(sum(v for k, v in hal_by_account.items() if k in self.investors)),
             "hal_paid_wei": str(sum(hal_by_account.values())),
+            # Who got the Hal's quota and at what price (sale order comparison).
+            "hal_sales_by_account": {
+                k: {"grams": hal_grams[k], "paid_wei": str(hal_by_account[k])} for k in sorted(hal_grams)
+            },
             "harvested_grams": sum(r[3] for r in self.records["harvests"]),
             "wasted_grams": sum(r[3] for r in self.records["waste"]),
             "postponements": len(self.records["postponements"]),
@@ -1042,7 +1070,8 @@ class Simulator:
 
     def sell_to_hal(self) -> None:
         hal = self.c["HalBuyer"]
-        for (account, lot_id), grams in sorted(self.hal_queue.items()):
+        for account, lot_id in self.hal_order():
+            grams = self.hal_queue[(account, lot_id)]
             lot = self.lots[lot_id]
             if grams <= 0 or lot["expiry"] < self.today:
                 continue
@@ -1064,6 +1093,19 @@ class Simulator:
             self.send(hal.functions.sellToHal(lot_id, amount, total * 99 // 100 // amount), account)
             self.hal_queue[(account, lot_id)] -= amount
             self.records["hal_sales"].append([self.today, account, lot_id, amount, total])
+
+    def enqueue_hal(self, key: tuple[str, int], grams: int) -> None:
+        if grams > 0 and self.hal_queue[key] <= 0:
+            self.queue_seq += 1
+            self.queued_since[key] = (self.today, self.queue_seq)
+        self.hal_queue[key] += grams
+
+    def hal_order(self) -> list[tuple[str, int]]:
+        """Today's order of the sellers waiting for the Hal (`hal.sale_order`)."""
+        waiting = [k for k, g in self.hal_queue.items() if g > 0]
+        return seller_order(
+            waiting, self.queued_since, self.sc.hal.sale_order or "key", self.sc.seed, self.today
+        )
 
     def grams_within_budget(self, lot_id: int, grams: int, budget: int) -> int:
         """The most grams (<= `grams`) whose Hal quote fits `budget`: a binary search on the
@@ -1099,7 +1141,7 @@ class Simulator:
             if amount <= 0:
                 continue
             self.send(market.functions.buy(listing_id, amount, price, 0), "buyer")
-            self.hal_queue[("buyer", lot_id)] += amount  # the trader resells to the Hal
+            self.enqueue_hal(("buyer", lot_id), amount)  # the trader resells to the Hal
             self.records["trades"].append([self.today, listing_id, amount, price])
 
     def clear_expired(self) -> None:

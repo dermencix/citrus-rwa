@@ -47,7 +47,11 @@ class Pair:
 
 
 def pairs(outcomes: Sequence[Mapping[str, Any]], base: str = "naive", other: str = "optimizer") -> list[Pair]:
-    by: dict[tuple[int, str], Mapping[str, Any]] = {(o["seed"], o["policy"]["kind"]): o for o in outcomes}
+    by: dict[tuple[int, str], Mapping[str, Any]] = {
+        (o["seed"], o["policy"]["kind"]): o
+        for o in outcomes
+        if o.get("sale_order", "key") == "key"  # the M6.3 pairs differ only in the policy
+    }
     seeds = sorted({seed for seed, kind in by if kind == base} & {seed for seed, kind in by if kind == other})
     return [Pair(seed, metrics(by[(seed, base)]), metrics(by[(seed, other)])) for seed in seeds]
 

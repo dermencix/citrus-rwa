@@ -31,6 +31,7 @@ STREAM_YIELD = 3
 STREAM_GRADE = 4
 STREAM_PRICE = 5
 STREAM_BEHAVIOR = 6
+STREAM_HAL_ORDER = 7  # daily seller order at the Hal (`hal.sale_order: shuffled`)
 
 
 class Grade(IntEnum):
@@ -130,6 +131,10 @@ class HalSpec(_Model):
     # M6.3 (ADR-0006): the admin tops the Hal's balance up to this at the start of every marketing
     # year it buys in, with an explicit "hal budget" mint. None = one budget for the whole run.
     budget_per_marketing_year_sim: int | None = Field(default=None, gt=0)
+    # In which order queued sellers reach the Hal each day; the first ones get the quota and the
+    # better prices. None = "key" (by actor key, then lot: the M4 order, same hashes). "fifo": who
+    # has waited longest first. "shuffled": a new seeded order every day.
+    sale_order: Literal["key", "fifo", "shuffled"] | None = None
 
     @model_validator(mode="after")
     def _check(self) -> HalSpec:
@@ -447,7 +452,8 @@ def scenario_hash(scenario: ScenarioV2) -> str:
     for key in ("harvest_risk", "harvest_policy", "valuation"):  # M6.2, M6.3, §11.3
         if data.get(key) is None:
             data.pop(key, None)
-    if data["hal"].get("budget_per_marketing_year_sim") is None:  # M6.3
-        data["hal"].pop("budget_per_marketing_year_sim", None)
+    for key in ("budget_per_marketing_year_sim", "sale_order"):  # M6.3, M4 review
+        if data["hal"].get(key) is None:
+            data["hal"].pop(key, None)
     canonical = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

@@ -101,7 +101,7 @@ uv run citrus index [--follow]       # zincir event'lerini al ve projekte et
 uv run citrus verify [--json]        # projeksiyonları indexlenen blokta zincirle karşılaştır; gruplu farklar, kayıt + son event (fark varsa exit 1)
 uv run citrus index-rebuild          # projeksiyonları ham event'lerden yeniden üret
 uv run citrus sync-abis              # forge build sonrası ABI'leri kopyala
-uv run citrus simulate --scenario ../scenarios/kumluca-100.yaml [--seed N] [--until GÜN] [--policy naive|optimizer]  # boş yerel zincirde; bitince data/plan/runs/ sonucu
+uv run citrus simulate --scenario ../scenarios/kumluca-100.yaml [--seed N] [--until GÜN] [--policy naive|optimizer] [--sale-order key|fifo|shuffled]  # boş yerel zincirde; bitince data/plan/runs/ sonucu
 uv run citrus report [supply|stock|all]   # para arzı / stok raporu (tutarsızlıkta exit 1)
 uv run citrus openapi                # OpenAPI şemasını yazdır (web `npm run gen` kullanır)
 uv run citrus data fetch {halgov|antalya|weather|weather-hourly|cpi|fx|supply|all} [--from --to]   # ham veri -> data/raw/ (yalnızca eksikler)

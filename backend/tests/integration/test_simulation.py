@@ -408,3 +408,22 @@ def test_hal_buys_what_its_budget_still_pays_for(engine: Engine, settings: Setti
     paid = sum(r[4] for r in result.summary["records"]["hal_sales"])
     assert paid + left == 1_500 * 10**18
     assert left < 10**17  # under 0.1 SIM: about the price of a few grams
+
+
+def test_fifo_sale_order_plays_to_the_end(engine: Engine, settings: Settings) -> None:
+    """`hal.sale_order: fifo` changes who reaches the Hal first, not the books."""
+    truncate_all(engine)
+    scenario = SCENARIO.model_copy(update={"hal": SCENARIO.hal.model_copy(update={"sale_order": "fifo"})})
+    with local_chain(8562, settings, seed=False) as lc:
+        simulator = Simulator(lc.registry, engine, scenario, log=lambda _: None)
+        result = simulator.run()
+        outcome = simulator.outcome()
+        index_once(engine, lc.registry, lc.settings)
+        with session_scope(engine) as s:
+            assert verify(s, lc.registry) == []
+            money = reports.money_supply(s, lc.registry.deployment.addresses["HalBuyer"].lower())
+            assert all(c.ok for c in money.checks)
+    assert outcome["sale_order"] == "fifo"
+    by_account = outcome["hal_sales_by_account"]
+    assert sum(int(v["paid_wei"]) for v in by_account.values()) == int(outcome["hal_paid_wei"])
+    assert result.summary["totals"]["hal_grams"] > 0

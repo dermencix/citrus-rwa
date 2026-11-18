@@ -184,6 +184,9 @@ def simulate(
         None, min=0, help="Stop on this SimClock day (the clock ends there; continue in the web app)."
     ),
     policy: str | None = typer.Option(None, help="Override the harvest policy: naive | optimizer (M6.3)."),
+    sale_order: str | None = typer.Option(
+        None, help="Override the order sellers reach the Hal each day: key | fifo | shuffled."
+    ),
 ) -> None:
     """Play a scenario on the local chain (deploy with SEED=false first), then index and check reports."""
     import json
@@ -206,6 +209,11 @@ def simulate(
         data = spec.model_dump()
         data["harvest_policy"] = {**spec.policy.model_dump(), "kind": policy}
         spec = ScenarioV2.model_validate(data)
+    if sale_order is not None:
+        if sale_order not in ("key", "fifo", "shuffled"):
+            typer.echo("--sale-order must be key, fifo or shuffled", err=True)
+            raise typer.Exit(2)
+        spec = spec.model_copy(update={"hal": spec.hal.model_copy(update={"sale_order": sale_order})})
     registry = make_registry(settings)
     engine = get_engine()
     simulator = Simulator(registry, engine, spec, log=typer.echo)
@@ -218,7 +226,9 @@ def simulate(
     if result.complete:
         out = settings.data_dir / "plan" / "runs"
         out.mkdir(parents=True, exist_ok=True)
-        path = out / f"{spec.name}-{spec.policy.kind}-{spec.seed}.json"
+        order = spec.hal.sale_order or "key"
+        suffix = "" if order == "key" else f"-{order}"  # key-order runs keep their M6.3 names
+        path = out / f"{spec.name}-{spec.policy.kind}-{spec.seed}{suffix}.json"
         outcome = {**simulator.outcome(), "summary_hash": result.summary_hash, "run_id": result.run_id}
         path.write_text(json.dumps(outcome, indent=2, ensure_ascii=False), encoding="utf-8")
         typer.echo(f"sonuç: {path}")
