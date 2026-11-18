@@ -54,6 +54,11 @@ from citrus.risk.store import load_archive
 from citrus.risk.weather import Archive
 from citrus.simulation import harvest_risk, model, real
 from citrus.simulation.scenario import (
+    DRAW_NO_CLAIM,
+    DRAW_NO_PLAN,
+    DRAW_REPORT_REJECTED,
+    DRAW_TREE_BUY,
+    DRAW_TREE_ORDER,
     STREAM_BEHAVIOR,
     STREAM_GRADE,
     STREAM_HAL_ORDER,
@@ -111,6 +116,11 @@ def seller_order(
     return ordered
 
 
+def keyed_draw(seed: int, kind: int, *key: int) -> float:
+    """`behavior.draws: keyed`: the uniform draw of one behaviour decision, fixed by what it is about."""
+    return float(make_rng(seed, STREAM_BEHAVIOR, kind, *key).random())
+
+
 @dataclass
 class SeasonRun:
     spec: SeasonSchedule
@@ -127,6 +137,7 @@ class SeasonRun:
     started: bool = False
     finalized: bool = False
     approved: int = 0
+    forgot: set[int] = field(default_factory=set)  # trees left to the producer's default day
 
 
 @dataclass
@@ -163,7 +174,7 @@ class Simulator:
         self.tx_count = 0
         self.seasons: list[SeasonRun] = []
         self.prices: dict[int, dict[tuple[int, int], int]] = {}
-        self.lots: dict[int, dict[str, int]] = {}  # lot -> crop, grade, expiry
+        self.lots: dict[int, dict[str, Any]] = {}  # lot -> crop, grade, expiry, year, spec
         self.no_claim: dict[tuple[str, int], bool] = {}
         self.hal_queue: dict[tuple[str, int], int] = defaultdict(int)  # (actor, lot) -> grams
         self.queued_since: dict[tuple[str, int], tuple[int, int]] = {}  # -> (day, seq) it began waiting
@@ -222,6 +233,13 @@ class Simulator:
 
     def random(self) -> float:
         return float(self.behavior_rng.random())
+
+    def draw(self, kind: int, *key: int) -> float:
+        """One behaviour decision's draw: the next number of the shared stream (default, M4), or
+        under `behavior.draws: keyed` a draw of its own, so event order cannot shift it."""
+        if self.sc.behavior.draws == "keyed":
+            return keyed_draw(self.sc.seed, kind, *key)
+        return self.random()
 
     # ------------------------------------------------------------------ setup
 
@@ -635,7 +653,12 @@ class Simulator:
     def sell_trees(self) -> None:
         """The producer lists every tree; investors buy some, the rest stays with the producer."""
         market = self.c["CitrusMarketplace"]
-        order = [int(i) for i in self.behavior_rng.permutation([t.tree_id for t in self.trees])]
+        rng = (
+            make_rng(self.sc.seed, STREAM_BEHAVIOR, DRAW_TREE_ORDER)
+            if self.sc.behavior.draws == "keyed"
+            else self.behavior_rng
+        )
+        order = [int(i) for i in rng.permutation([t.tree_id for t in self.trees])]
         budget = {k: int(self.sim_balance(k) * INVESTOR_SPEND_CAP) for k in self.investors}
         listing: dict[int, int] = {}
         for tree_id in order:
@@ -646,7 +669,7 @@ class Simulator:
         for i, tree_id in enumerate(order):
             price = self.sc.crop(self.tree_by_id[tree_id].crop_id).list_price_sim * WEI_PER_SIM
             buyer = self.investors[i % len(self.investors)]
-            if budget[buyer] >= price and self.random() < TREE_BUY_PROBABILITY:
+            if budget[buyer] >= price and self.draw(DRAW_TREE_BUY, tree_id) < TREE_BUY_PROBABILITY:
                 snapshots = (
                     self.c["CitrusTreeNFT"].functions.snapshotCount(self.tree_by_id[tree_id].crop_id).call()
                 )
@@ -715,7 +738,10 @@ class Simulator:
         window = range(spec.window_start_day, spec.window_end_day + 1)
         # One draw per tree, in tree order, whatever the policy: the same trees "forget" (the
         # producer assigns them a default day after the deadline) under both policies.
-        planning = [t for t in run.trees if not self.random() < self.sc.behavior.no_plan_probability]
+        p = self.sc.behavior.no_plan_probability
+        year = spec.marketing_year
+        run.forgot = {t for t in run.trees if self.draw(DRAW_NO_PLAN, spec.crop_id, year, t) < p}
+        planning = [t for t in run.trees if t not in run.forgot]
         if run.plan_set is not None and self.sc.policy.kind == "optimizer":
             self.choose_by_plan(run, planning)
         else:
@@ -830,7 +856,9 @@ class Simulator:
                 grams = max(1, grams * run.risk.survival_ppm(self.today) // model.PPM)
                 grade = model.grade_from_probs(grade_rng, run.risk.grades(self.today, wet=wet))
                 self.risk_evidence[(run.season_id, tree_id)] = run.risk.evidence(self.today, wet=wet)
-            rejected_first = self.random() < self.sc.behavior.report_rejected_probability
+            rejected_first = (
+                self.draw(DRAW_REPORT_REJECTED, *stream) < self.sc.behavior.report_rejected_probability
+            )
             if rejected_first:
                 # A miskeyed scale reading (+10%), caught by the auditor and corrected.
                 self.submit(run, tree, grams * 11 // 10, grade, run_id, reject=True)
@@ -844,6 +872,7 @@ class Simulator:
                     "crop": spec_onchain[0],
                     "grade": spec_onchain[1],
                     "expiry": spec_onchain[5],
+                    "spec": list(spec_onchain),  # the lot's identity, whatever id the chain gave it
                     "year": spec.marketing_year,  # the lot's own season, never a later one
                 }
                 touched.add((run.beneficiaries[tree_id], lot_id))
@@ -920,7 +949,10 @@ class Simulator:
         seasons = self.c["CitrusSeasonManager"]
         key = (account, lot_id)
         if account != "producer" and key not in self.no_claim:
-            self.no_claim[key] = self.random() < self.sc.behavior.no_claim_probability
+            index = next(a.index for a in self.sc.actors if a.key == account)
+            crop, grade, location, week, storage, _ = self.lots[lot_id]["spec"]
+            draw = self.draw(DRAW_NO_CLAIM, index, crop, grade, location, week, storage)
+            self.no_claim[key] = draw < self.sc.behavior.no_claim_probability
         if self.no_claim.get(key):
             return
         grams = seasons.functions.claimable(lot_id, self.addr[account]).call()

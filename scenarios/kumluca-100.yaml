@@ -211,3 +211,4 @@ behavior:
   sell_to_hal_share: 0.6 # claim edilen ürünün Hal'e satılan payı
   list_on_market_share: 0.3 # pazarda ilana çıkan payı (geri kalanı elde tutulur)
   listing_markup: 1.1 # ilan fiyatı = o günün referans fiyatı × markup
+  draws: keyed # her karar kendi anahtarından çeker: politika veya sıra değişince kararlar kaymaz (ADR-0002)

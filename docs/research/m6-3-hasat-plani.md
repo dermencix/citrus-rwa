@@ -71,21 +71,27 @@ Washington 2024/25'te ise λ = 0 tek gün seçiyor. λ ≥ 0,25 iken iki güne b
 
 Kurulum:
 - **Ortak:** kumluca-100; gerçek 2024/25 ve 2025/26 fiyatı ve havası; `harvest_risk` açık; yıllık Hal bütçesi 200.000 SIM.
-- **Seed başına iki koşu:** bütün yatırımcılar `naive`, sonra bütün yatırımcılar `optimizer` (λ = 0,5, α = 0,9). Verim, kalite ve davranış çekilişleri aynı.
+- **Seed başına iki koşu:** bütün yatırımcılar `naive`, sonra bütün yatırımcılar `optimizer` (λ = 0,5, α = 0,9). Verim ve kalite çekilişleri aynı.
+- **Davranış çekilişleri** (`behavior.draws: keyed`, 18 Kasım 2026'dan beri) karar başına anahtarlı:
+  - aynı seed'de ağaç alımı, plan yapmama ve rapor reddi iki politikada aynı;
+  - claim etmeme partinin kimliğine (hasat haftası dahil) bağlı, bu yüzden politika başka haftaya hasat ettirirse o karar da değişebilir.
+  - İlk koşuda bütün kararlar tek bir akışı olay sırasıyla tüketiyordu. Optimizer hasat günlerini değiştirince sonraki ret ve claim çekilişleri kayıyordu, yani eşleme tam değildi.
 - **Seed'ler:** 42, 7 ve 99.
-- **Kontroller:** 6 koşunun hepsinde `verify` ve üç rapor kontrolü temiz.
+- **Kontroller:** 6 koşunun hepsi tam koşu; `verify` ve üç rapor kontrolü temiz.
 
-| Ölçü (optimizer − naive) | Ortalama | En kötü | En iyi |
-|---|---:|---:|---:|
-| Yatırımcıların SIM değişimi | **+7.993** | +3.289 | +14.714 |
-| Yatırımcıların Hal geliri (SIM) | +3.626 | −894 | +8.051 |
-| Hal'in toplam ödemesi (SIM) | +13.469 | +6.750 | +21.195 |
-| Hasat (kg) | −641 | −665 | −611 |
-| A kalite payı (puan) | −3,7 | −5,3 | −2,8 |
-| İmha (kg) | −339 | −449 | −226 |
-| Yağıştan erteleme (ağaç) | −12 | −13 | −9 |
+| Ölçü (optimizer − naive) | Ortalama | En kötü | En iyi | İlk koşu (ortak akış), ortalama |
+|---|---:|---:|---:|---:|
+| Yatırımcıların SIM değişimi | **+9.466** | +5.219 | +16.740 | +7.993 |
+| Yatırımcıların Hal geliri (SIM) | +5.114 | +990 | +10.236 | +3.626 |
+| Hal'in toplam ödemesi (SIM) | +17.733 | +14.721 | +19.272 | +13.469 |
+| Hasat (kg) | −637 | −669 | −620 | −641 |
+| A kalite payı (puan) | −3,0 | −4,3 | −2,0 | −3,7 |
+| İmha (kg) | −336 | −489 | −97 | −339 |
+| Yağıştan erteleme (ağaç) | −11 | −11 | −10 | −12 |
 
-Naive koşularda yatırımcıların toplam SIM değişimi 1.334–11.393 arasında. Üç seed'in üçünde de optimizer önde.
+Naive koşularda yatırımcıların toplam SIM değişimi 4.770–20.220 arasında. Seed'ler arasındaki bu fark çoğunlukla ağaç alımı çekilişlerinden geliyor. Üç seed'in üçünde de optimizer önde.
+
+Anahtarlı çekilişlerle sonuç yönü değişmedi; ortalamalar ilk koşuya yakın. Yatırımcıların Hal geliri artık her seed'de artıyor: ilk koşuda seed 99'da −894 idi. Bu eksi değer kısmen kayan çekilişlerden geliyordu.
 
 ### 4.1 Okuma
 

@@ -32,6 +32,13 @@ STREAM_GRADE = 4
 STREAM_PRICE = 5
 STREAM_BEHAVIOR = 6
 STREAM_HAL_ORDER = 7  # daily seller order at the Hal (`hal.sale_order: shuffled`)
+# Behaviour decisions under `behavior.draws: keyed`: each one has its own sub-stream of STREAM_BEHAVIOR,
+# keyed by what it decides about, so a change in event order never shifts another decision's draw.
+DRAW_TREE_ORDER = 1  # order the producer lists the trees in
+DRAW_TREE_BUY = 2  # (tree)
+DRAW_NO_PLAN = 3  # (crop, marketing year, tree)
+DRAW_REPORT_REJECTED = 4  # (crop, marketing year, tree)
+DRAW_NO_CLAIM = 5  # (actor index, crop, grade, location, harvest week, storage class)
 
 
 class Grade(IntEnum):
@@ -172,6 +179,10 @@ class BehaviorSpec(_Model):
     sell_to_hal_share: float = Field(ge=0, le=1)
     list_on_market_share: float = Field(ge=0, le=1)
     listing_markup: float = Field(gt=0)
+    # How behaviour decisions draw their random numbers. `shared` (default, unset): one stream in
+    # event order (M4; hashes unchanged). `keyed`: one draw per decision from `make_rng(seed,
+    # STREAM_BEHAVIOR, DRAW_*, ...key)`, independent of the order events happen in.
+    draws: Literal["shared", "keyed"] | None = None
 
     @model_validator(mode="after")
     def _check(self) -> BehaviorSpec:
@@ -455,5 +466,7 @@ def scenario_hash(scenario: ScenarioV2) -> str:
     for key in ("budget_per_marketing_year_sim", "sale_order"):  # M6.3, M4 review
         if data["hal"].get(key) is None:
             data["hal"].pop(key, None)
+    if data["behavior"].get("draws") is None:  # M4 review
+        data["behavior"].pop("draws", None)
     canonical = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

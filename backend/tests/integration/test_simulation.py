@@ -36,8 +36,12 @@ from citrus.db.session import session_scope
 from citrus.domain import reports
 from citrus.indexer.service import index_once
 from citrus.indexer.verify import verify
-from citrus.simulation.runner import RunResult, SimulationError, Simulator
+from citrus.simulation.runner import TREE_BUY_PROBABILITY, RunResult, SimulationError, Simulator, keyed_draw
 from citrus.simulation.scenario import (
+    DRAW_NO_CLAIM,
+    DRAW_NO_PLAN,
+    DRAW_REPORT_REJECTED,
+    DRAW_TREE_BUY,
     HarvestPolicySpec,
     HarvestRiskSpec,
     ValuationSpec,
@@ -427,3 +431,52 @@ def test_fifo_sale_order_plays_to_the_end(engine: Engine, settings: Settings) ->
     by_account = outcome["hal_sales_by_account"]
     assert sum(int(v["paid_wei"]) for v in by_account.values()) == int(outcome["hal_paid_wei"])
     assert result.summary["totals"]["hal_grams"] > 0
+
+
+def test_keyed_draws_decide_by_what_they_are_about(engine: Engine, settings: Settings) -> None:
+    """Under `behavior.draws: keyed` every behaviour decision is the draw of its own key, not the next
+    number of a shared stream: the run's decisions are exactly the ones the keys predict."""
+    truncate_all(engine)
+    b = SCENARIO.behavior.model_copy(update={"draws": "keyed"})
+    scenario = SCENARIO.model_copy(update={"behavior": b})
+    seed = scenario.seed
+    with local_chain(8563, settings, seed=False) as lc:
+        simulator = Simulator(lc.registry, engine, scenario, log=lambda _: None)
+        result = simulator.run()
+        index_once(engine, lc.registry, lc.settings)
+        with session_scope(engine) as s:
+            assert verify(s, lc.registry) == []
+            stock = reports.stock(s)
+            assert all(c.ok for c in stock.checks), stock.checks
+    assert result.complete
+    records = result.summary["records"]
+
+    crop_of = {r.season_id: r.spec for r in simulator.seasons}
+    rejected = {(sid, tree): bool(flag) for sid, tree, _, _, _, flag in records["harvests"]}
+    expected = {
+        (sid, tree): keyed_draw(
+            seed, DRAW_REPORT_REJECTED, crop_of[sid].crop_id, crop_of[sid].marketing_year, tree
+        )
+        < b.report_rejected_probability
+        for sid, tree in rejected
+    }
+    assert rejected == expected
+
+    for r in simulator.seasons:
+        assert r.forgot == {
+            t
+            for t in r.trees
+            if keyed_draw(seed, DRAW_NO_PLAN, r.spec.crop_id, r.spec.marketing_year, t)
+            < b.no_plan_probability
+        }
+    assert any(r.forgot for r in simulator.seasons)  # the scenario exercises the decision
+
+    index = {a.key: a.index for a in scenario.actors}
+    assert simulator.no_claim
+    for (account, lot_id), skipped in simulator.no_claim.items():
+        crop, grade, location, week, storage, _ = simulator.lots[lot_id]["spec"]
+        draw = keyed_draw(seed, DRAW_NO_CLAIM, index[account], crop, grade, location, week, storage)
+        assert skipped == (draw < b.no_claim_probability)
+
+    for tree_id, _, _ in records["tree_sales"]:
+        assert keyed_draw(seed, DRAW_TREE_BUY, tree_id) < TREE_BUY_PROBABILITY

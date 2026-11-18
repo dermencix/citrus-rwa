@@ -33,6 +33,6 @@ Tasarım dokümanı §11.3'teki ölçüt `E[R(t)] − λ·CVaR_α(−R(t))`. M6.
 ## Sonuçlar
 
 - Geri testte CVaR politikaları, bugünkü kurala göre ortalama pişmanlığı azaltıyor. Fark tutarlı değil: kesim-yılların yaklaşık yarısında naive daha iyi. Fiyat senaryolarının %10–90 bandı, gerçekleşen fiyatın yalnızca yaklaşık yarısını kapsıyor; birkaç fiyat yılı belirsizliği küçük gösteriyor. Ayrıntılar araştırma notunda.
-- Kapalı döngüde (kumluca-100, 3 seed, eşli) optimizer yatırımcıların SIM'ini her seed'de artırdı (ortalama +8.000 SIM). Hasat %6 azaldı, A payı düştü, ama Hal geliri arttı ve imha azaldı. Bu sonuç simülasyonun içinde geçerli: fiyat iki gerçek yılın tekrarı, kayıp kuralları doğrulanmamış.
+- Kapalı döngüde (kumluca-100, 3 seed, eşli) optimizer yatırımcıların SIM'ini her seed'de artırdı: ortalama +9.500 SIM. Bu, davranış çekilişleri karar başına anahtarlandıktan (`behavior.draws: keyed`, ADR-0002) sonraki sonuç. İlk koşuda çekilişler olay sırasıyla kayıyordu ve ortalama +8.000 SIM çıkmıştı. Hasat %6 azaldı, A payı düştü, ama Hal geliri arttı ve imha azaldı. Bu sonuç simülasyonun içinde geçerli: fiyat iki gerçek yılın tekrarı, kayıp kuralları doğrulanmamış.
 - Kötü fiyat yılı penceredeki bütün günleri birlikte düşürdüğü için bölme, kuyruğu az iyileştiriyor. LP çoğu zaman tek güne ya da birkaç güne yığılıyor.
 - Panel (λ kaydırıcısı, gün başına E ve kuyruk, öneri kaydı) M6.4'ün işi.
