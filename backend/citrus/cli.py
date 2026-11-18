@@ -195,6 +195,7 @@ def simulate(
     from citrus.domain import reports
     from citrus.indexer.service import index_once, make_registry
     from citrus.indexer.verify import verify as verify_db
+    from citrus.simulation import operations
     from citrus.simulation.runner import Simulator
     from citrus.simulation.scenario import ScenarioV2, load_scenario_v2
 
@@ -223,6 +224,8 @@ def simulate(
         f"simülasyon #{result.run_id}: {kind}, ulaşılan gün {result.final_day}, {result.transactions} işlem"
     )
     typer.echo(f"özet hash: {result.summary_hash}")
+    for line in operations.summary_lines(result.operations):
+        typer.echo(line)
     if result.complete:
         out = settings.data_dir / "plan" / "runs"
         out.mkdir(parents=True, exist_ok=True)

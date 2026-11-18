@@ -62,6 +62,9 @@ PINNED_SMALL_SUMMARY = "0bbc56b291e340b44cb9468833518012202bbd5f42f530102e094f75
 PINNED_REPLAY_SUMMARY = "c5300d7df152d9d944c4cad4c26404347fdbff7ce73c25613ad2985492eec31c"
 
 
+FIRST_RUN_STOCK: list[reports.StockRow] = []  # the chain's stock books after `first_run`
+
+
 @pytest.fixture(scope="module")
 def first_run(engine: Engine, settings: Settings) -> Iterator[RunResult]:
     truncate_all(engine)
@@ -74,6 +77,7 @@ def first_run(engine: Engine, settings: Settings) -> Iterator[RunResult]:
             stock = reports.stock(s)
             assert all(c.ok for c in money.checks), money.checks
             assert all(c.ok for c in stock.checks), stock.checks
+            FIRST_RUN_STOCK.append(stock.total)
             assert [x.state for x in s.scalars(select(Season))] == ["Finalized"] * 3
             assert s.scalar(select(func.count()).select_from(TreeSeason)) == 4 + 6 + 6
             assert (s.scalar(select(func.count()).select_from(HalPurchase)) or 0) > 0
@@ -98,6 +102,28 @@ def test_scenario_runs_end_to_end_with_consistent_reports(first_run: RunResult) 
     assert totals["seasons"] == 3
     assert totals["harvested_grams"] > 0
     assert totals["hal_grams"] > 0
+
+
+def test_run_reports_operational_measures(first_run: RunResult, engine: Engine) -> None:
+    """The operational report agrees with the hashed totals and the chain's stock books."""
+    ops, totals = first_run.operations, first_run.summary["totals"]
+    assert ops["seasons"] == {"planned": 3, "opened": 3, "started": 3, "finalized": 3}
+    hal, loss = ops["hal"], ops["losses"]
+    assert hal["sold_grams"] == totals["hal_grams"]
+    assert hal["wait_days"]["mean"] is not None and hal["wait_days"]["max"] >= hal["wait_days"]["p90"] >= 0
+    assert loss["harvested_grams"] == totals["harvested_grams"]
+    assert loss["expired_waiting_for_hal_grams"] + loss["expired_other_grams"] == totals["wasted_grams"]
+    assert sum(hal["unsold_grams"].values()) == loss["expired_waiting_for_hal_grams"]
+    # The same amounts as the indexed chain's stock books.
+    [books] = FIRST_RUN_STOCK
+    assert books.approved == loss["harvested_grams"]
+    assert books.claimable + books.lost == loss["unclaimed_grams"]
+    assert books.wasted == loss["expired_waiting_for_hal_grams"] + loss["expired_other_grams"]
+    assert books.consumed == hal["sold_grams"]
+    with session_scope(engine) as s:
+        row = s.get(SimulationRun, first_run.run_id)
+        assert row is not None and row.summary is not None
+        assert row.summary["operations"] == ops
 
 
 def test_summary_is_unchanged_since_m5(first_run: RunResult) -> None:
@@ -412,6 +438,8 @@ def test_hal_buys_what_its_budget_still_pays_for(engine: Engine, settings: Setti
     paid = sum(r[4] for r in result.summary["records"]["hal_sales"])
     assert paid + left == 1_500 * 10**18
     assert left < 10**17  # under 0.1 SIM: about the price of a few grams
+    # What waited for the Hal after the money ran out expired, and the report says why.
+    assert result.operations["hal"]["unsold_grams"]["budget"] > 0
 
 
 def test_fifo_sale_order_plays_to_the_end(engine: Engine, settings: Settings) -> None:

@@ -52,7 +52,7 @@ from citrus.plan import allocate, cvar, recommend, track, valuation
 from citrus.plan import scenarios as plan_scenarios
 from citrus.risk.store import load_archive
 from citrus.risk.weather import Archive
-from citrus.simulation import harvest_risk, model, real
+from citrus.simulation import harvest_risk, model, operations, real
 from citrus.simulation.scenario import (
     DRAW_NO_CLAIM,
     DRAW_NO_PLAN,
@@ -151,6 +151,7 @@ class RunResult:
     transactions: int
     requested_day: int | None = None  # `until`, None for a run to the end
     complete: bool = True  # False: stopped on purpose at `requested_day`, continue in the web app
+    operations: dict[str, Any] = field(default_factory=dict)  # operations.build(); off the hash
 
 
 class Simulator:
@@ -179,6 +180,13 @@ class Simulator:
         self.hal_queue: dict[tuple[str, int], int] = defaultdict(int)  # (actor, lot) -> grams
         self.queued_since: dict[tuple[str, int], tuple[int, int]] = {}  # -> (day, seq) it began waiting
         self.queue_seq = 0
+        # Operational measures (operations.py); off the summary hash.
+        self.claimed_grams = 0
+        self.hal_block: dict[tuple[str, int], str] = {}  # last reason the Hal turned a seller away
+        self.hal_unsold: dict[str, int] = defaultdict(int)  # reason -> grams expired in the queue
+        self.hal_waits: list[tuple[int, int]] = []  # (days waited, grams sold)
+        self.expired_waiting = 0
+        self.expired_other = 0
         self.cleaned_lots: set[int] = set()
         self.records: dict[str, list[Any]] = defaultdict(list)
         self.report_seq = 0
@@ -959,6 +967,7 @@ class Simulator:
         if grams == 0:
             return
         self.send(seasons.functions.claim(lot_id, self.addr[account]), account)
+        self.claimed_grams += grams
         b = self.sc.behavior
         to_hal = math.floor(grams * b.sell_to_hal_share)
         to_market = math.floor(grams * b.list_on_market_share)
@@ -1040,6 +1049,24 @@ class Simulator:
             self.records["hal_refills"].append([self.today, marketing_year, str(top_up)])
             self.log(f"Hal bütçesi {marketing_year}: +{top_up // WEI_PER_SIM} SIM")
 
+    def operations(self) -> dict[str, Any]:
+        """Operational measures of the run so far (operations.py). Not part of the summary hash."""
+        return operations.build(
+            seasons={
+                "planned": len(self.seasons),
+                "opened": sum(1 for r in self.seasons if r.season_id),
+                "started": sum(1 for r in self.seasons if r.started),
+                "finalized": sum(1 for r in self.seasons if r.finalized),
+            },
+            harvested=sum(r[3] for r in self.records["harvests"]),
+            claimed=self.claimed_grams,
+            hal_sold=sum(r[3] for r in self.records["hal_sales"]),
+            hal_unsold=self.hal_unsold,
+            expired_waiting=self.expired_waiting,
+            expired_other=self.expired_other,
+            waits=self.hal_waits,
+        )
+
     def outcome(self) -> dict[str, Any]:
         """What each investor ended with (policy comparison, M6.3). Not part of the summary hash."""
         start = {a.key: a.sim_genesis_wei for a in self.sc.actors}
@@ -1073,6 +1100,7 @@ class Simulator:
             "wasted_grams": sum(r[3] for r in self.records["waste"]),
             "postponements": len(self.records["postponements"]),
             "by_crop": by_crop,
+            "operations": self.operations(),
         }
 
     def price_evidence(self, crop: CropSpecV2, day: int, prices: dict[int, int]) -> dict[str, Any]:
@@ -1103,28 +1131,35 @@ class Simulator:
     def sell_to_hal(self) -> None:
         hal = self.c["HalBuyer"]
         for account, lot_id in self.hal_order():
-            grams = self.hal_queue[(account, lot_id)]
+            key = (account, lot_id)
+            grams = self.hal_queue[key]
             lot = self.lots[lot_id]
             if grams <= 0 or lot["expiry"] < self.today:
                 continue
             product = hal.functions.product(lot["crop"], lot["grade"]).call()
             if product[1] == 0:
+                self.hal_block[key] = "not_buying"
                 continue  # Hal not buying this product yet
             room = hal.functions.remainingToday(lot["crop"], lot["grade"]).call()
-            amount = min(grams, room, self.balance(account, lot_id))
+            wanted = min(grams, self.balance(account, lot_id))
+            amount = min(wanted, room)
+            if amount < wanted:
+                self.hal_block[key] = "quota"
             if amount <= 0:
                 continue
             total = hal.functions.quote(lot_id, amount).call()
             budget = hal.functions.budget().call()
             if total > budget:
                 # Sell what the budget still pays for instead of nothing; the rest waits in the queue.
+                self.hal_block[key] = "budget"
                 amount = self.grams_within_budget(lot_id, amount, budget)
                 if amount <= 0:
                     continue
                 total = hal.functions.quote(lot_id, amount).call()
             self.send(hal.functions.sellToHal(lot_id, amount, total * 99 // 100 // amount), account)
-            self.hal_queue[(account, lot_id)] -= amount
+            self.hal_queue[key] -= amount
             self.records["hal_sales"].append([self.today, account, lot_id, amount, total])
+            self.hal_waits.append((self.today - self.queued_since[key][0], amount))
 
     def enqueue_hal(self, key: tuple[str, int], grams: int) -> None:
         if grams > 0 and self.hal_queue[key] <= 0:
@@ -1195,6 +1230,11 @@ class Simulator:
                 if grams > 0:
                     self.send(harvest.functions.burn(self.addr[key], lot_id, grams), key)
                     self.records["waste"].append([self.today, key, lot_id, grams])
+                    waiting = min(grams, self.hal_queue.get((key, lot_id), 0))
+                    if waiting > 0:
+                        self.hal_unsold[self.hal_block.get((key, lot_id), "other")] += waiting
+                    self.expired_waiting += waiting
+                    self.expired_other += grams - waiting
             self.cleaned_lots.add(lot_id)
 
     def finalize(self, run: SeasonRun) -> None:
@@ -1378,6 +1418,7 @@ class Simulator:
         }
         canonical = json.dumps(summary, sort_keys=True, separators=(",", ":"), default=str)
         summary_hash = hashlib.sha256(canonical.encode()).hexdigest()
+        ops = self.operations()
         with session_scope(self.engine) as s:
             row = s.get(SimulationRun, run_id)
             assert row is not None
@@ -1392,6 +1433,7 @@ class Simulator:
                 "final_day": self.today,
                 "requested_day": until,
                 "complete": complete,
+                "operations": ops,
             }
         return RunResult(
             run_id=run_id,
@@ -1403,4 +1445,5 @@ class Simulator:
             transactions=self.tx_count,
             requested_day=until,
             complete=complete,
+            operations=ops,
         )
