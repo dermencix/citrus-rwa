@@ -28,6 +28,9 @@
 .PARAMETER Seed
   With -Scenario: override the scenario seed.
 
+.PARAMETER SaleOrder
+  With -Scenario: order sellers reach the Hal each day, key | fifo | shuffled (citrus simulate --sale-order).
+
 .PARAMETER Policy
   With -Scenario: override the harvest policy, naive or optimizer (M6.3). A finished run writes its
   outcome to data/plan/runs/ for `citrus plan compare`.
@@ -35,7 +38,7 @@
 .PARAMETER Stop
   Only stop the background Anvil node and exit.
 #>
-param([switch]$Play, [string]$Scenario, [int]$Until = -1, [int]$Seed = -1, [string]$Policy, [switch]$Stop)
+param([switch]$Play, [string]$Scenario, [int]$Until = -1, [int]$Seed = -1, [string]$Policy, [string]$SaleOrder, [switch]$Stop)
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -114,6 +117,7 @@ try {
     if ($Until -ge 0) { $simArgs += @("--until", "$Until") }
     if ($Seed -ge 0) { $simArgs += @("--seed", "$Seed") }
     if ($Policy) { $simArgs += @("--policy", $Policy) }
+    if ($SaleOrder) { $simArgs += @("--sale-order", $SaleOrder) }
     # simulate also indexes, verifies and checks the money/stock reports.
     Invoke-Step "Simulate $(Split-Path -Leaf $scenarioFile)" { & uv @simArgs }
   } else {
