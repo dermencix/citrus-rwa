@@ -395,3 +395,16 @@ def test_preflight_refuses_a_chain_whose_clock_has_moved(engine: Engine, setting
         assert lc.registry.contract("MockSIM").functions.totalSupply().call() == 0
         with session_scope(engine) as s:
             assert s.scalar(select(func.count()).select_from(SimulationRun)) == 0
+
+
+def test_hal_buys_what_its_budget_still_pays_for(engine: Engine, settings: Settings) -> None:
+    """A sale larger than the Hal's remaining budget is cut to what the budget pays for, so the
+    budget is spent down to less than a gram's price instead of leaving a whole sale unsold."""
+    truncate_all(engine)
+    scenario = SCENARIO.model_copy(update={"hal": SCENARIO.hal.model_copy(update={"budget_sim": 1_500})})
+    with local_chain(8561, settings, seed=False) as lc:
+        result = Simulator(lc.registry, engine, scenario, log=lambda _: None).run()
+        left = lc.registry.contract("HalBuyer").functions.budget().call()
+    paid = sum(r[4] for r in result.summary["records"]["hal_sales"])
+    assert paid + left == 1_500 * 10**18
+    assert left < 10**17  # under 0.1 SIM: about the price of a few grams

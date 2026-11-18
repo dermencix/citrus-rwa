@@ -1054,11 +1054,29 @@ class Simulator:
             if amount <= 0:
                 continue
             total = hal.functions.quote(lot_id, amount).call()
-            if total > hal.functions.budget().call():
-                continue
+            budget = hal.functions.budget().call()
+            if total > budget:
+                # Sell what the budget still pays for instead of nothing; the rest waits in the queue.
+                amount = self.grams_within_budget(lot_id, amount, budget)
+                if amount <= 0:
+                    continue
+                total = hal.functions.quote(lot_id, amount).call()
             self.send(hal.functions.sellToHal(lot_id, amount, total * 99 // 100 // amount), account)
             self.hal_queue[(account, lot_id)] -= amount
             self.records["hal_sales"].append([self.today, account, lot_id, amount, total])
+
+    def grams_within_budget(self, lot_id: int, grams: int, budget: int) -> int:
+        """The most grams (<= `grams`) whose Hal quote fits `budget`: a binary search on the
+        contract's own `quote` (it grows with the amount), so rounding matches the sale exactly."""
+        quote = self.c["HalBuyer"].functions.quote
+        lo, hi = 0, grams  # quote(lo) fits, quote(hi) does not
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            if quote(lot_id, mid).call() <= budget:
+                lo = mid
+            else:
+                hi = mid
+        return lo
 
     def trader_buys(self) -> None:
         market = self.c["CitrusMarketplace"]

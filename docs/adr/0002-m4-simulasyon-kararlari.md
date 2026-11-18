@@ -20,7 +20,7 @@ Tasarım dokümanı §19'da M1 ve M4'e bırakılmış açık kararlar vardı. M4
 | Varsayılan hasat günü | Plan son tarihinden sonra üretici, hasat penceresinde kapasitesi olan **ilk günü** atar |
 | SIM başlangıç dağıtımı | Senaryoda kişi başı tanımlanır (yatırımcılar 5.000–20.000 SIM). Üretici sıfırla başlar ve geliri ağaç ve ürün satışından gelir |
 | Ağaç başlangıç fiyatı | Üretici belirler: senaryoda ürün başına liste fiyatı. Model tabanlı değerleme v0.3'e kalır |
-| Hal bütçesi | Hal kontratının SIM bakiyesidir. Yalnızca yöneticinin `"hal budget"` gerekçeli açık mint'iyle artar |
+| Hal bütçesi | Hal kontratının SIM bakiyesidir. Yalnızca yöneticinin `"hal budget"` gerekçeli açık mint'iyle artar. Simülasyonda bir satışın teklifi kalan bütçeyi aşarsa satış atlanmaz; kontratın `quote`'u üzerinde ikili aramayla bütçenin ödediği en büyük miktar satılır, kalanı kuyrukta bekler |
 | Hal fiyatı | `p(x) = p_ref(ürün, kalite) × (1 − k · x / L)`; x o gün alınmış miktar, L günlük limit. Bir satışın tutarı, eğrinin `[b, b+g]` aralığındaki alanıdır (aşağı yuvarlanır). Böylece satışı parçalara bölmek kazandırmaz. Varsayılanlar: `k = 0,4`; kalite çarpanı A 1,0 / B 0,8 / C 0,55; L ≈ ortalama günlük hasadın 1,5 katı |
 | Hal'in aldığı ürün | Satıcıdan doğrudan yakılır (tüketim). Hal stok tutmaz |
 | Rastgelelik | Senaryo `seed`'i + NumPy `PCG64`. `simulation_runs` tablosuna seed, senaryo hash'i ve sonuç özeti yazılır. Hasat raporunun kanıt belgesi run id ve model girdilerini içerir; böylece zincirdeki `reportHash` simülasyon çalıştırmasına bağlanır |
