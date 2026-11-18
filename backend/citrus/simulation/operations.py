@@ -51,10 +51,13 @@ def build(
     hal_unsold: Mapping[str, int],
     expired_waiting: int,
     expired_other: int,
+    kept_consumed: int,
     waits: Iterable[tuple[int, int]],
 ) -> dict[str, Any]:
     """The run's operational report. `claimed` <= `harvested`; what was never claimed is lost once
-    its lot expires (or still claimable in a run stopped with `--until`)."""
+    its lot expires (or still claimable in a run stopped with `--until`). The kept share (neither
+    sold to the Hal nor listed) counts as the holder's own consumption, not a loss, although the
+    chain burns it at expiry and its stock books show it as waste."""
     unclaimed = harvested - claimed
     lost = unclaimed + expired_waiting + expired_other
     return {
@@ -65,11 +68,16 @@ def build(
             "unsold_grams": {r: int(hal_unsold.get(r, 0)) for r in HAL_BLOCK_REASONS},
             "wait_days": wait_stats(waits),
         },
+        "consumed": {
+            "hal_grams": hal_sold,
+            "kept_grams": kept_consumed,  # the holder's own consumption (report only)
+            "share": share(hal_sold + kept_consumed, harvested),
+        },
         "losses": {
             "harvested_grams": harvested,
             "unclaimed_grams": unclaimed,
             "expired_waiting_for_hal_grams": expired_waiting,
-            "expired_other_grams": expired_other,  # listed on the market or kept, then expired
+            "expired_other_grams": expired_other,  # listed on the market, unsold, then expired
             "lost_grams": lost,
             "lost_share": share(lost, harvested),
             "unclaimed_share": share(unclaimed, harvested),
@@ -95,6 +103,8 @@ def summary_lines(ops: Mapping[str, Any]) -> list[str]:
         f"almıyor {unsold['not_buying'] / 1000:,.1f} kg, diğer {unsold['other'] / 1000:,.1f} kg",
         f"Hal'de bekleme (gün, grama göre): ortalama {wait['mean']}, p50 {wait['p50']}, "
         f"p90 {wait['p90']}, en çok {wait['max']}",
+        f"tüketim: {pct(ops['consumed']['share'])} (Hal {hal['sold_grams'] / 1000:,.1f} kg, elde tüketilen "
+        f"{ops['consumed']['kept_grams'] / 1000:,.1f} kg)",
         f"kayıp: {pct(loss['lost_share'])} (claim edilmeyen {pct(loss['unclaimed_share'])}, "
         f"süresi dolan {pct(loss['expired_share'])})",
     ]

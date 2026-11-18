@@ -112,13 +112,15 @@ def test_run_reports_operational_measures(first_run: RunResult, engine: Engine) 
     assert hal["sold_grams"] == totals["hal_grams"]
     assert hal["wait_days"]["mean"] is not None and hal["wait_days"]["max"] >= hal["wait_days"]["p90"] >= 0
     assert loss["harvested_grams"] == totals["harvested_grams"]
-    assert loss["expired_waiting_for_hal_grams"] + loss["expired_other_grams"] == totals["wasted_grams"]
+    expired = loss["expired_waiting_for_hal_grams"] + loss["expired_other_grams"]
+    assert expired + ops["consumed"]["kept_grams"] == totals["wasted_grams"]  # all burned at expiry
+    assert ops["consumed"]["kept_grams"] > 0
     assert sum(hal["unsold_grams"].values()) == loss["expired_waiting_for_hal_grams"]
     # The same amounts as the indexed chain's stock books.
     [books] = FIRST_RUN_STOCK
     assert books.approved == loss["harvested_grams"]
     assert books.claimable + books.lost == loss["unclaimed_grams"]
-    assert books.wasted == loss["expired_waiting_for_hal_grams"] + loss["expired_other_grams"]
+    assert books.wasted == expired + ops["consumed"]["kept_grams"]  # the chain calls the kept share waste
     assert books.consumed == hal["sold_grams"]
     with session_scope(engine) as s:
         row = s.get(SimulationRun, first_run.run_id)

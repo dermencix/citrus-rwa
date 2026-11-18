@@ -28,6 +28,7 @@ def test_losses_add_up() -> None:
         hal_unsold={"quota": 300, "budget": 200},
         expired_waiting=500,
         expired_other=700,
+        kept_consumed=900,
         waits=[(2, 5_000)],
     )
     loss = ops["losses"]
@@ -37,6 +38,7 @@ def test_losses_add_up() -> None:
     assert loss["unclaimed_share"] == 0.1
     assert loss["expired_share"] == 0.12
     assert ops["hal"]["unsold_grams"] == {"quota": 300, "budget": 200, "not_buying": 0, "other": 0}
+    assert ops["consumed"] == {"hal_grams": 5_000, "kept_grams": 900, "share": 0.59}  # not a loss
     assert ops["seasons"]["finalized"] == 2
     lines = operations.summary_lines(ops)
     assert lines[0].startswith("sezonlar: planlanan 3, açılan 3")
@@ -52,6 +54,7 @@ def test_empty_run_has_no_shares() -> None:
         hal_unsold={},
         expired_waiting=0,
         expired_other=0,
+        kept_consumed=0,
         waits=[],
     )
     assert ops["losses"]["lost_share"] is None

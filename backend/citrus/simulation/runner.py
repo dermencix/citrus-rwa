@@ -187,6 +187,10 @@ class Simulator:
         self.hal_waits: list[tuple[int, int]] = []  # (days waited, grams sold)
         self.expired_waiting = 0
         self.expired_other = 0
+        # The share a holder neither sells to the Hal nor lists (1 - sell_to_hal - list_on_market):
+        # counted as the holder's own consumption in the report, though the chain burns it as waste.
+        self.kept: dict[tuple[str, int], int] = defaultdict(int)
+        self.kept_consumed = 0
         self.cleaned_lots: set[int] = set()
         self.records: dict[str, list[Any]] = defaultdict(list)
         self.report_seq = 0
@@ -971,6 +975,7 @@ class Simulator:
         b = self.sc.behavior
         to_hal = math.floor(grams * b.sell_to_hal_share)
         to_market = math.floor(grams * b.list_on_market_share)
+        self.kept[key] += grams - to_hal - to_market
         self.enqueue_hal(key, to_hal)
         if to_market > 0:
             lot = self.lots[lot_id]
@@ -1064,6 +1069,7 @@ class Simulator:
             hal_unsold=self.hal_unsold,
             expired_waiting=self.expired_waiting,
             expired_other=self.expired_other,
+            kept_consumed=self.kept_consumed,
             waits=self.hal_waits,
         )
 
@@ -1230,11 +1236,15 @@ class Simulator:
                 if grams > 0:
                     self.send(harvest.functions.burn(self.addr[key], lot_id, grams), key)
                     self.records["waste"].append([self.today, key, lot_id, grams])
+                    # What is left splits into the Hal queue's part, the kept share, then unsold
+                    # listings (the trader's buys come out of listings, Hal sales out of the queue).
                     waiting = min(grams, self.hal_queue.get((key, lot_id), 0))
                     if waiting > 0:
                         self.hal_unsold[self.hal_block.get((key, lot_id), "other")] += waiting
+                    kept = min(grams - waiting, self.kept.get((key, lot_id), 0))
                     self.expired_waiting += waiting
-                    self.expired_other += grams - waiting
+                    self.kept_consumed += kept
+                    self.expired_other += grams - waiting - kept
             self.cleaned_lots.add(lot_id)
 
     def finalize(self, run: SeasonRun) -> None:
