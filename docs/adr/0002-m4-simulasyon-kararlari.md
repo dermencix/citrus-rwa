@@ -37,11 +37,12 @@ Tasarım dokümanı §19'da M1 ve M4'e bırakılmış açık kararlar vardı. M4
   - **Fiyat dağılımı.** Hal'in ortalama ödediği fiyat sıradan bağımsız (~26 SIM/kg). `key` alfabede öndekilere küçük bir avantaj veriyor: ali, ayse ve burak `fifo`'dakinden 0,7–2,1 SIM/kg fazla alıyor. Sondakiler (selin, zeynep) `fifo` ve `shuffled`'da kazanıyor; örneğin selin `key`'de 27,8, `shuffled`'da 30,1 alıyor.
   - **Satış ve imha.** Her seed'de `fifo` Hal'e %2–10 daha az satıyor ve %6–22 daha fazla ürünü çürütüyor. `shuffled` %1–6 daha az satıyor ve %3–13 daha fazla çürütüyor.
   - **Yatırımcı toplamı.** Her seed'de en yüksek `key`'de, en düşük `fifo`'da.
-  - **Neden: aracının (`buyer`) nakdi.** Seed 42'nin kayıtlarıyla, keyed'e geçmeden önceki koşuda doğrulandı.
+  - **Neden: aracının (`buyer`) nakdi.** Seed 42'nin keyed koşu kayıtlarıyla doğrulandı; ortak akışlı koşu da aynı sonucu vermişti.
     - Aracı nakitle sınırlı: pazardan parti alır, Hal'e satıp parasını geri alınca yeniden alır.
-    - `fifo`'da yeni aldığı parti kuyrukta uzun bekleyenlerin arkasına düşüyor. Satışı geç geliyor (alımdan ortalama 3,1 gün sonra; `key`'de 2,0), daha ucuza gidiyor (23,5 SIM/kg; `key`'de 24,7) ve bir kısmı elinde çürüyor (150 kg; `key`'de 12).
-    - Gün 59'da nakdi 3.451 SIM (`key`'de 7.373). Gün 80'den sonra pazardan alımı parasıyla kısılıyor ve toplam 725 kg alıyor (`key`'de 1.217).
-    - Alınmayan ilanlar üreticinin ve yatırımcıların elinde çürüyor. Fazladan çürüyen 478 kg'ın 255'i üreticide, 138'i aracıda, 84'ü yatırımcılarda.
+    - `fifo`'da yeni aldığı parti kuyrukta uzun bekleyenlerin arkasına düşüyor. Satışı geç geliyor (alımdan ortalama 2,4 gün sonra; `key`'de 1,9), daha ucuza gidiyor (22,4 SIM/kg; `key`'de 24,9) ve bir kısmı elinde çürüyor (182 kg; `key`'de 8).
+    - Gün 59'da nakdi 2.420 SIM (`key`'de 7.291). Gün 73'ten sonra pazardan alımı parasıyla kısılıyor, gün 157'den sonra hiç alamıyor. Toplam 575 kg alıyor (`key`'de 1.221).
+    - Alınmayan ilanlar üreticinin ve yatırımcıların elinde çürüyor. Fazladan çürüyen 656 kg'ın 294'ü yatırımcılarda, 189'u üreticide, 174'ü aracıda.
+    - (Ortak akışlı koşuda: 3,1 / 2,0 gün; 23,5 / 24,7 SIM/kg; 150 / 12 kg; 725 / 1.217 kg alım; fazladan 478 kg.)
   - **Ne gösteriyor.** `key` sırasında aracı alfabede önde olduğu için hızlı dönüyor ve stoku eritiyor; bu da herkese yarıyor. Sıranın adilliği ile aracının hızı burada birbirine karşı çalışıyor.
   - Varsayılan `key` kalıyor, çünkü hash'ler buna sabitli.
 - Senaryo parametreleri değiştirilerek farklı ekonomiler (bolluk, kıtlık, yüksek komisyon) karşılaştırılabilir; her çalıştırma seed'i sayesinde tekrar üretilebilir.
