@@ -15,7 +15,7 @@ import hashlib
 import json
 import math
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -25,6 +25,7 @@ from sqlalchemy import Engine, delete
 from sqlalchemy.dialects.postgresql import insert
 from web3 import Web3
 from web3.contract.contract import ContractFunction
+from web3.types import RPCEndpoint
 
 from citrus.chain.registry import Registry
 from citrus.config import get_settings
@@ -160,6 +161,11 @@ class Simulator:
     ):
         if registry.deployment.chain_id != ANVIL_CHAIN_ID or registry.w3.eth.chain_id != ANVIL_CHAIN_ID:
             raise SimulationError("citrus simulate only runs on a local Anvil chain (31337)")
+        # web3's validation middleware asks the node for its chain id around every call and
+        # transaction (about 11 eth_chainId per transaction, over half of all requests). The chain
+        # was checked just above and cannot change under a run, so the provider caches that answer.
+        registry.w3.provider.cache_allowed_requests = True
+        registry.w3.provider.cacheable_requests = {RPCEndpoint("eth_chainId")}
         self.registry = registry
         self.w3: Web3 = registry.w3
         self.engine = engine
@@ -192,6 +198,8 @@ class Simulator:
         self.kept: dict[tuple[str, int], int] = defaultdict(int)
         self.kept_consumed = 0
         self.cleaned_lots: set[int] = set()
+        self.listing_kind: dict[int, tuple[int, int]] = {}  # listing -> (asset type, token id)
+        self.closed_listings: set[int] = set()  # filled or cancelled: never active again
         self.records: dict[str, list[Any]] = defaultdict(list)
         self.report_seq = 0
         self.price_source: dict[int, dict[int, str]] = {}  # crop -> day -> source
@@ -1193,18 +1201,39 @@ class Simulator:
                 hi = mid
         return lo
 
+    def active_listings(self, wanted: Callable[[int, int], bool]) -> Iterator[tuple[int, Any]]:
+        """Active listings whose (asset type, token id) `wanted` accepts, in id order.
+
+        Reads each listing from the chain, but skips the ones known to be closed (filled or
+        cancelled: never active again) and, without a call, the ones whose kind `wanted` rejects
+        (a listing's asset and token never change). Same listings as reading every one."""
+        market = self.c["CitrusMarketplace"]
+        for listing_id in range(1, market.functions.listingCount().call() + 1):
+            if listing_id in self.closed_listings:
+                continue
+            kind = self.listing_kind.get(listing_id)
+            if kind is not None and not wanted(*kind):
+                continue
+            listing = market.functions.getListing(listing_id).call()
+            self.listing_kind[listing_id] = (listing[1], listing[2])
+            if not listing[5]:
+                self.closed_listings.add(listing_id)
+                continue
+            if wanted(listing[1], listing[2]):
+                yield listing_id, listing
+
     def trader_buys(self) -> None:
         market = self.c["CitrusMarketplace"]
-        count = market.functions.listingCount().call()
-        for listing_id in range(1, count + 1):
-            seller, asset_type, lot_id, remaining, price, active, *_ = market.functions.getListing(
-                listing_id
-            ).call()
-            if not active or asset_type != ASSET_HARVEST or lot_id not in self.lots:
-                continue
+
+        def buyable(asset_type: int, lot_id: int) -> bool:
+            return (
+                asset_type == ASSET_HARVEST
+                and lot_id in self.lots
+                and self.lots[lot_id]["expiry"] >= self.today
+            )
+
+        for listing_id, (seller, _, lot_id, remaining, price, *_) in self.active_listings(buyable):
             lot = self.lots[lot_id]
-            if lot["expiry"] < self.today:
-                continue
             if price > self.ref_price(lot["crop"], lot["grade"], self.today) * TRADER_PRICE_TOLERANCE:
                 continue
             available = min(
@@ -1225,11 +1254,11 @@ class Simulator:
         )
         if not expired:
             return
-        count = market.functions.listingCount().call()
-        for listing_id in range(1, count + 1):
-            seller, asset_type, lot_id, _, _, active, *_ = market.functions.getListing(listing_id).call()
-            if active and asset_type == ASSET_HARVEST and lot_id in expired:
-                self.send(market.functions.cancel(listing_id), self.actor_of(seller))
+        gone = set(expired)
+        for listing_id, (seller, *_) in self.active_listings(
+            lambda asset_type, lot_id: asset_type == ASSET_HARVEST and lot_id in gone
+        ):
+            self.send(market.functions.cancel(listing_id), self.actor_of(seller))
         for lot_id in expired:
             for key in sorted(self.addr):
                 grams = self.balance(key, lot_id)
