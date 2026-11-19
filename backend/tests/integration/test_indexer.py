@@ -400,7 +400,7 @@ def test_reorg_during_ingest_never_stores_orphaned_events(
 
     # "senders" is the batched sender lookup: it completes on the old block, so only the hash check
     # after the scan can notice the replacement.
-    owner, name = (ingest_module, "batched") if hook == "senders" else (w3.eth, hook)
+    owner, name = (ingest_module, "_senders" if hook == "senders" else "_get_logs")
     real = getattr(owner, name)
     calls = {"n": 0}
 

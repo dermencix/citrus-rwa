@@ -55,9 +55,7 @@ def test_unknown_event_stops_the_ingest(chain: LocalChain, engine: Engine) -> No
     # A stale ABI: MockSIM's Transfer is unknown to this registry.
     known = registry._events  # pyright: ignore[reportPrivateUsage]
     registry._events = {  # pyright: ignore[reportPrivateUsage]
-        key: (contract, abi)
-        for key, (contract, abi) in known.items()
-        if (contract, abi["name"]) != ("MockSIM", "Transfer")
+        key: codec for key, codec in known.items() if (codec.contract, codec.name) != ("MockSIM", "Transfer")
     }
     with pytest.raises(UnknownEvent, match="sync-abis"):
         index_once(engine, registry, chain.settings)

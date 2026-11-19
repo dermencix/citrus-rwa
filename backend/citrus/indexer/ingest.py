@@ -7,13 +7,14 @@ rolled back (savepoint) and the scan is retried, so events of an orphaned block 
 next to a tip hash of the new chain."""
 
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from web3.exceptions import BlockNotFound, TransactionNotFound
 
-from citrus.chain.registry import Registry, batched, hex0x
+from citrus.chain.registry import Registry, hex0x, raw_int, rpc, rpc_batch
 from citrus.db.models import ChainEvent, IndexerState
 
 MAX_SCAN_ATTEMPTS = 3
@@ -60,15 +61,30 @@ def _chain_hash(registry: Registry, block_number: int) -> str | None:
 
 def _chain_hashes(registry: Registry, block_numbers: list[int]) -> dict[int, str | None]:
     """The canonical hash of each block (None if it no longer exists), fetched in batches."""
-    w3 = registry.w3
-    try:
-        blocks = batched(w3, [lambda n=n: w3.eth.get_block(n) for n in block_numbers])
-    except BlockNotFound:
-        return {n: _chain_hash(registry, n) for n in block_numbers}  # rare: the chain shrank
+    blocks = rpc_batch(registry.w3, "eth_getBlockByNumber", [[hex(n), False] for n in block_numbers])
     return {
-        n: hex0x(b["hash"]) if b.get("hash") is not None else None
+        n: hex0x(b["hash"]) if b and b.get("hash") is not None else None
         for n, b in zip(block_numbers, blocks, strict=True)
     }
+
+
+def _get_logs(registry: Registry, lo: int, hi: int) -> list[dict[str, Any]]:
+    """Raw logs of our contracts in blocks lo..hi (hex strings; `Registry.decode` reads them)."""
+    return rpc(
+        registry.w3,
+        "eth_getLogs",
+        [{"fromBlock": hex(lo), "toBlock": hex(hi), "address": registry.addresses}],
+    )
+
+
+def _senders(registry: Registry, tx_hashes: list[str]) -> list[str]:
+    """Each transaction's sender, lowercase. A transaction the node no longer knows was in a block
+    that has been replaced: TransactionNotFound, and the scan is retried."""
+    txs = rpc_batch(registry.w3, "eth_getTransactionByHash", [[h] for h in tx_hashes])
+    for h, tx in zip(tx_hashes, txs, strict=True):
+        if tx is None:
+            raise TransactionNotFound(f"transaction {h} is no longer known")
+    return [tx["from"].lower() for tx in txs]
 
 
 def find_reorg_ancestor(s: Session, registry: Registry, state: IndexerState) -> int | None:
@@ -166,22 +182,20 @@ def _scan(
     s: Session, registry: Registry, chain_id: int, start: int, target: int, chunk_size: int
 ) -> tuple[int, dict[int, str]]:
     """Inserts the logs of blocks start..target; returns the new rows and each log block's hash."""
-    w3 = registry.w3
     inserted = 0
     log_blocks: dict[int, str] = {}
     tx_from: dict[str, str] = {}
     for lo in range(start, target + 1, chunk_size):
         hi = min(lo + chunk_size - 1, target)
-        logs = w3.eth.get_logs({"fromBlock": lo, "toBlock": hi, "address": registry.addresses})  # type: ignore[typeddict-item]
         decoded_logs = []
-        for log in logs:
+        for log in _get_logs(registry, lo, hi):
             decoded = registry.decode(log)
             if decoded is None:
                 # Only our contracts' logs are requested, so this is an event missing from the ABI
                 # (stale `citrus sync-abis`, or a deployment that doesn't match the ABIs). Skipping
                 # it would lose it for good once the cursor moves on.
                 raise UnknownEvent(
-                    f"unknown event from {log['address']} at block {log['blockNumber']} "
+                    f"unknown event from {log['address']} at block {raw_int(log['blockNumber'])} "
                     f"(topic {hex0x(log['topics'][0]) if log['topics'] else 'none'}); "
                     "run `forge build` and `citrus sync-abis`, or check the deployments file"
                 )
@@ -189,8 +203,7 @@ def _scan(
             decoded_logs.append(decoded)
         # Senders are not in the logs: look up every new transaction of the chunk in batches.
         new_txs = list(dict.fromkeys(d.tx_hash for d in decoded_logs if d.tx_hash not in tx_from))
-        txs = batched(w3, [lambda h=h: w3.eth.get_transaction(h) for h in new_txs])  # type: ignore[arg-type]
-        tx_from.update((h, str(tx["from"]).lower()) for h, tx in zip(new_txs, txs, strict=True))
+        tx_from.update(zip(new_txs, _senders(registry, new_txs), strict=True))
         rows = []
         for decoded in decoded_logs:
             rows.append(
