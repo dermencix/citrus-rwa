@@ -27,7 +27,7 @@ from web3 import Web3
 from web3.contract.contract import ContractFunction
 from web3.types import RPCEndpoint
 
-from citrus.chain.registry import Registry
+from citrus.chain.registry import Registry, call, transact
 from citrus.config import get_settings
 from citrus.data.series import WeekPoint, content_hash, week_rows
 from citrus.db.models import (
@@ -223,13 +223,17 @@ class Simulator:
 
     # ------------------------------------------------------------------ chain helpers
 
-    def send(self, fn: ContractFunction, sender: str) -> Any:
-        tx = fn.transact({"from": self.addr[sender]})
-        receipt = self.w3.eth.wait_for_transaction_receipt(tx)
-        if receipt["status"] != 1:
+    def send(self, fn: ContractFunction, sender: str) -> None:
+        # Raw JSON-RPC with ABI encoding worked out once per function (citrus.chain.registry):
+        # web3's own transact/call spent more time encoding, validating and looking up gas and fees
+        # than Anvil spent executing.
+        if not transact(self.w3, fn, self.addr[sender]):
             raise SimulationError(f"tx reverted: {fn.fn_name} from {sender}")
         self.tx_count += 1
-        return receipt
+
+    def read(self, fn: ContractFunction) -> Any:
+        """`fn.call()`, same values, see `send`."""
+        return call(self.w3, fn)
 
     def advance_to(self, day: int) -> None:
         if day > self.today:
@@ -237,10 +241,10 @@ class Simulator:
             self.today = day
 
     def balance(self, actor: str, lot: int) -> int:
-        return self.c["CitrusHarvestToken"].functions.balanceOf(self.addr[actor], lot).call()
+        return self.read(self.c["CitrusHarvestToken"].functions.balanceOf(self.addr[actor], lot))
 
     def sim_balance(self, actor: str) -> int:
-        return self.c["MockSIM"].functions.balanceOf(self.addr[actor]).call()
+        return self.read(self.c["MockSIM"].functions.balanceOf(self.addr[actor]))
 
     def actor_of(self, address: str) -> str:
         for key, a in self.addr.items():
@@ -684,14 +688,14 @@ class Simulator:
         for tree_id in order:
             price = self.sc.crop(self.tree_by_id[tree_id].crop_id).list_price_sim * WEI_PER_SIM
             self.send(market.functions.list(ASSET_TREE, tree_id, 1, price, NO_EXPIRY), "producer")
-            listing[tree_id] = market.functions.listingCount().call()
+            listing[tree_id] = self.read(market.functions.listingCount())
         sold = 0
         for i, tree_id in enumerate(order):
             price = self.sc.crop(self.tree_by_id[tree_id].crop_id).list_price_sim * WEI_PER_SIM
             buyer = self.investors[i % len(self.investors)]
             if budget[buyer] >= price and self.draw(DRAW_TREE_BUY, tree_id) < TREE_BUY_PROBABILITY:
-                snapshots = (
-                    self.c["CitrusTreeNFT"].functions.snapshotCount(self.tree_by_id[tree_id].crop_id).call()
+                snapshots = self.read(
+                    self.c["CitrusTreeNFT"].functions.snapshotCount(self.tree_by_id[tree_id].crop_id)
                 )
                 self.send(market.functions.buy(listing[tree_id], 1, price, snapshots), buyer)
                 budget[buyer] -= price
@@ -705,7 +709,7 @@ class Simulator:
         """A few trees change hands before a later season's snapshot (§4.4: rights follow the snapshot)."""
         market, trees_c = self.c["CitrusMarketplace"], self.c["CitrusTreeNFT"]
         owned = [
-            (t, self.actor_of(trees_c.functions.ownerOf(t).call()))
+            (t, self.actor_of(self.read(trees_c.functions.ownerOf(t))))
             for t in sorted(x.tree_id for x in self.trees if x.crop_id == crop_id)
         ]
         candidates = [(t, o) for t, o in owned if o in self.investors]
@@ -715,9 +719,9 @@ class Simulator:
             if self.sim_balance(buyer) < price:
                 continue
             self.send(market.functions.list(ASSET_TREE, tree_id, 1, price, NO_EXPIRY), seller)
-            snapshots = trees_c.functions.snapshotCount(crop_id).call()
+            snapshots = self.read(trees_c.functions.snapshotCount(crop_id))
             self.send(
-                market.functions.buy(market.functions.listingCount().call(), 1, price, snapshots), buyer
+                market.functions.buy(self.read(market.functions.listingCount()), 1, price, snapshots), buyer
             )
             self.records["tree_resales"].append([self.today, tree_id, seller, buyer])
 
@@ -745,13 +749,13 @@ class Simulator:
             (AGREEMENT_HARVEST_SHARE, spec.beneficiary_share_bps, 0),
         )
         self.send(seasons.functions.openSeason(cfg), "admin")
-        run.season_id = seasons.functions.seasonCount().call()
+        run.season_id = self.read(seasons.functions.seasonCount())
         self.send(seasons.functions.beginSnapshot(run.season_id), "admin")
         self.send(seasons.functions.snapshotBatch(run.season_id, run.trees), "admin")
         self.send(seasons.functions.finalizeSnapshot(run.season_id), "admin")
         for tree_id in run.trees:
             run.beneficiaries[tree_id] = self.actor_of(
-                seasons.functions.getTreeSeason(run.season_id, tree_id).call()[0]
+                self.read(seasons.functions.getTreeSeason(run.season_id, tree_id))[0]
             )
 
         crop = self.sc.crop(spec.crop_id)
@@ -885,9 +889,9 @@ class Simulator:
             report_id = self.submit(run, tree, grams, grade, run_id, reject=False)
             self.send(seasons.functions.approveReport(report_id), "auditor")
             run.approved += 1
-            lot_id = seasons.functions.getReport(report_id).call()[8]
+            lot_id = self.read(seasons.functions.getReport(report_id))[8]
             if lot_id:
-                spec_onchain = self.c["CitrusHarvestToken"].functions.lotSpec(lot_id).call()
+                spec_onchain = self.read(self.c["CitrusHarvestToken"].functions.lotSpec(lot_id))
                 self.lots[lot_id] = {
                     "crop": spec_onchain[0],
                     "grade": spec_onchain[1],
@@ -959,7 +963,7 @@ class Simulator:
             ),
             "producer",
         )
-        report_id = seasons.functions.reportCount().call()
+        report_id = self.read(seasons.functions.reportCount())
         if reject:
             reason = Web3.keccak(text="tartı kaydı düzeltildi")
             self.send(seasons.functions.rejectReport(report_id, reason), "auditor")
@@ -975,7 +979,7 @@ class Simulator:
             self.no_claim[key] = draw < self.sc.behavior.no_claim_probability
         if self.no_claim.get(key):
             return
-        grams = seasons.functions.claimable(lot_id, self.addr[account]).call()
+        grams = self.read(seasons.functions.claimable(lot_id, self.addr[account]))
         if grams == 0:
             return
         self.send(seasons.functions.claim(lot_id, self.addr[account]), account)
@@ -1056,7 +1060,7 @@ class Simulator:
             return
         self.hal_refilled.add(marketing_year)
         hal = self.c["HalBuyer"]
-        top_up = target - hal.functions.budget().call()
+        top_up = target - self.read(hal.functions.budget())
         if top_up > 0:
             self.send(self.c["MockSIM"].functions.mint(hal.address, top_up, "hal budget"), "admin")
             self.records["hal_refills"].append([self.today, marketing_year, str(top_up)])
@@ -1150,26 +1154,26 @@ class Simulator:
             lot = self.lots[lot_id]
             if grams <= 0 or lot["expiry"] < self.today:
                 continue
-            product = hal.functions.product(lot["crop"], lot["grade"]).call()
+            product = self.read(hal.functions.product(lot["crop"], lot["grade"]))
             if product[1] == 0:
                 self.hal_block[key] = "not_buying"
                 continue  # Hal not buying this product yet
-            room = hal.functions.remainingToday(lot["crop"], lot["grade"]).call()
+            room = self.read(hal.functions.remainingToday(lot["crop"], lot["grade"]))
             wanted = min(grams, self.balance(account, lot_id))
             amount = min(wanted, room)
             if amount < wanted:
                 self.hal_block[key] = "quota"
             if amount <= 0:
                 continue
-            total = hal.functions.quote(lot_id, amount).call()
-            budget = hal.functions.budget().call()
+            total = self.read(hal.functions.quote(lot_id, amount))
+            budget = self.read(hal.functions.budget())
             if total > budget:
                 # Sell what the budget still pays for instead of nothing; the rest waits in the queue.
                 self.hal_block[key] = "budget"
                 amount = self.grams_within_budget(lot_id, amount, budget)
                 if amount <= 0:
                     continue
-                total = hal.functions.quote(lot_id, amount).call()
+                total = self.read(hal.functions.quote(lot_id, amount))
             self.send(hal.functions.sellToHal(lot_id, amount, total * 99 // 100 // amount), account)
             self.hal_queue[key] -= amount
             self.records["hal_sales"].append([self.today, account, lot_id, amount, total])
@@ -1195,7 +1199,7 @@ class Simulator:
         lo, hi = 0, grams  # quote(lo) fits, quote(hi) does not
         while hi - lo > 1:
             mid = (lo + hi) // 2
-            if quote(lot_id, mid).call() <= budget:
+            if self.read(quote(lot_id, mid)) <= budget:
                 lo = mid
             else:
                 hi = mid
@@ -1208,13 +1212,13 @@ class Simulator:
         cancelled: never active again) and, without a call, the ones whose kind `wanted` rejects
         (a listing's asset and token never change). Same listings as reading every one."""
         market = self.c["CitrusMarketplace"]
-        for listing_id in range(1, market.functions.listingCount().call() + 1):
+        for listing_id in range(1, self.read(market.functions.listingCount()) + 1):
             if listing_id in self.closed_listings:
                 continue
             kind = self.listing_kind.get(listing_id)
             if kind is not None and not wanted(*kind):
                 continue
-            listing = market.functions.getListing(listing_id).call()
+            listing = self.read(market.functions.getListing(listing_id))
             self.listing_kind[listing_id] = (listing[1], listing[2])
             if not listing[5]:
                 self.closed_listings.add(listing_id)
@@ -1237,7 +1241,7 @@ class Simulator:
             if price > self.ref_price(lot["crop"], lot["grade"], self.today) * TRADER_PRICE_TOLERANCE:
                 continue
             available = min(
-                remaining, self.c["CitrusHarvestToken"].functions.balanceOf(seller, lot_id).call()
+                remaining, self.read(self.c["CitrusHarvestToken"].functions.balanceOf(seller, lot_id))
             )
             amount = min(math.floor(available * TRADER_MAX_SHARE), self.sim_balance("buyer") // price)
             if amount <= 0:
@@ -1304,7 +1308,7 @@ class Simulator:
             if not r.season_id:
                 problems.append(f"{name}: never opened")
                 continue
-            season = seasons.functions.getSeason(r.season_id).call()
+            season = self.read(seasons.functions.getSeason(r.season_id))
             state, tree_count, approved = season[1], season[2], season[5]
             if state != SEASON_FINALIZED:
                 problems.append(f"{name} (season {r.season_id}): state {state}, not Finalized")
@@ -1324,13 +1328,13 @@ class Simulator:
         problems: list[str] = []
         # A freshly deployed, empty chain (deployed with SEED=false), its clock at day 0.
         state = {
-            "SimClock.today": c["SimClock"].functions.today().call(),
-            "CitrusSeasonManager.seasonCount": c["CitrusSeasonManager"].functions.seasonCount().call(),
-            "CitrusMarketplace.listingCount": c["CitrusMarketplace"].functions.listingCount().call(),
-            "MockSIM.totalSupply": c["MockSIM"].functions.totalSupply().call(),
-            "CitrusTreeNFT.balanceOf(producer)": c["CitrusTreeNFT"]
-            .functions.balanceOf(self.addr["producer"])
-            .call(),
+            "SimClock.today": self.read(c["SimClock"].functions.today()),
+            "CitrusSeasonManager.seasonCount": self.read(c["CitrusSeasonManager"].functions.seasonCount()),
+            "CitrusMarketplace.listingCount": self.read(c["CitrusMarketplace"].functions.listingCount()),
+            "MockSIM.totalSupply": self.read(c["MockSIM"].functions.totalSupply()),
+            "CitrusTreeNFT.balanceOf(producer)": self.read(
+                c["CitrusTreeNFT"].functions.balanceOf(self.addr["producer"])
+            ),
         }
         not_empty = [f"{k}={v}" for k, v in state.items() if v != 0]
         if not_empty:
@@ -1355,8 +1359,8 @@ class Simulator:
             roles.append(("feeder", "CitrusPriceFeed", "FEEDER_ROLE"))
         for key, contract, role in roles:
             fns = c[contract].functions
-            role_id = getattr(fns, role)().call()
-            if not fns.hasRole(role_id, self.addr[key]).call():
+            role_id = self.read(getattr(fns, role)())
+            if not self.read(fns.hasRole(role_id, self.addr[key])):
                 problems.append(f"{key} lacks {contract}.{role}")
         if problems:
             raise SimulationError("preflight failed: " + "; ".join(problems))

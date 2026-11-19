@@ -1,6 +1,7 @@
 """Contract addresses, ABIs and log decoding."""
 
 import json
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -289,45 +290,107 @@ def rpc_batch(w3: Web3, method: str, params: Sequence[list[Any]], *, size: int =
 @dataclass(frozen=True)
 class _Codec:
     selector: bytes
-    inputs: tuple[str, ...]
-    outputs: tuple[str, ...]
+    inputs: tuple[Mapping[str, Any], ...]
+    input_types: tuple[str, ...]
+    outputs: tuple[Mapping[str, Any], ...]
+    output_types: tuple[str, ...]
 
 
 _CODECS: dict[tuple[str, str], _Codec] = {}
 
 
 def _codec(fn: ContractFunction) -> _Codec:
+    """A function's selector and ABI types, worked out once per contract function. web3 resolves
+    the ABI entry from the whole contract ABI on every call (thousands of keccaks per call), which
+    costs more than the node answering it."""
     key = (str(fn.address), str(fn.abi_element_identifier))
     codec = _CODECS.get(key)
     if codec is None:
         inputs, outputs = get_abi_input_types(fn.abi), get_abi_output_types(fn.abi)
         selector = function_signature_to_4byte_selector(f"{fn.abi['name']}({','.join(inputs)})")
-        codec = _CODECS[key] = _Codec(selector, tuple(inputs), tuple(outputs))
+        codec = _CODECS[key] = _Codec(
+            selector,
+            tuple(fn.abi.get("inputs", ())),
+            tuple(inputs),
+            tuple(fn.abi.get("outputs", ())),
+            tuple(outputs),
+        )
     return codec
 
 
-def _abi_arg(abi_type: str, value: Any) -> Any:
+def _to_abi(abi_input: Mapping[str, Any], value: Any) -> Any:
+    """A Python argument as eth_abi takes it (web3 accepts more): hex strings for bytes, dicts or
+    lists for structs."""
+    abi_type: str = abi_input["type"]
+    if abi_type.endswith("]"):
+        item = {**abi_input, "type": abi_type[: abi_type.rindex("[")]}
+        return [_to_abi(item, v) for v in value]
+    if abi_type == "tuple":
+        components = abi_input["components"]
+        if isinstance(value, Mapping):
+            value = [value[c["name"]] for c in components]
+        return tuple(_to_abi(c, v) for c, v in zip(components, value, strict=True))
     if abi_type.startswith("bytes") and isinstance(value, str):
         return bytes.fromhex(value.removeprefix("0x"))
     return value
 
 
+def _from_abi(abi_output: Mapping[str, Any], value: Any) -> Any:
+    """An eth_abi result as web3 returns it: checksum addresses, lists for arrays, tuples for
+    structs."""
+    abi_type: str = abi_output["type"]
+    if abi_type.endswith("]"):
+        item = {**abi_output, "type": abi_type[: abi_type.rindex("[")]}
+        return [_from_abi(item, v) for v in value]
+    if abi_type == "tuple":
+        return tuple(_from_abi(c, v) for c, v in zip(abi_output["components"], value, strict=True))
+    if abi_type == "address":
+        return Web3.to_checksum_address(value)
+    return value
+
+
+def encode_call(fn: ContractFunction) -> str:
+    """The calldata of a contract function call, 0x-hex."""
+    if fn.kwargs:
+        raise TypeError(f"{fn.fn_name}: pass arguments positionally")
+    codec = _codec(fn)
+    args = [_to_abi(i, a) for i, a in zip(codec.inputs, fn.args, strict=True)]
+    return hex0x(codec.selector + abi_encode(codec.input_types, args))
+
+
+def decode_result(fn: ContractFunction, raw: bytes | str) -> Any:
+    """A call's return data decoded the way `fn.call()` returns it: the value itself for one
+    output, a list for several."""
+    codec = _codec(fn)
+    values = abi_decode(codec.output_types, raw_bytes(raw))
+    decoded = [_from_abi(o, v) for o, v in zip(codec.outputs, values, strict=True)]
+    return decoded[0] if len(decoded) == 1 else decoded
+
+
+def call(w3: Web3, fn: ContractFunction, block: int | str = "latest") -> Any:
+    """`fn.call()` as one raw eth_call (see `_codec`); a revert raises RpcError."""
+    block_id = hex(block) if isinstance(block, int) else block
+    return decode_result(fn, rpc(w3, "eth_call", [{"to": fn.address, "data": encode_call(fn)}, block_id]))
+
+
+def transact(w3: Web3, fn: ContractFunction, sender: str) -> bool:
+    """Sends `fn` from an unlocked node account (local Anvil) as a raw eth_sendTransaction and
+    returns whether it succeeded. The node fills in gas and fees itself, so the estimate and fee
+    lookups web3 makes first (three requests per transaction) are not needed; a call that would
+    revert is refused by the node's own estimate (RpcError), as web3's would."""
+    tx_hash = rpc(w3, "eth_sendTransaction", [{"from": sender, "to": fn.address, "data": encode_call(fn)}])
+    receipt = rpc(w3, "eth_getTransactionReceipt", [tx_hash])
+    while receipt is None:  # not mined yet (automine answers at once; interval mining does not)
+        time.sleep(0.05)
+        receipt = rpc(w3, "eth_getTransactionReceipt", [tx_hash])
+    return raw_int(receipt["status"]) == 1
+
+
 def call_batched(w3: Web3, fns: Sequence[ContractFunction], block: int) -> list[Any]:
-    """Calls view functions at `block` in JSON-RPC batches. Same values as `fn.call(...)`, except
-    addresses come back lowercase. web3 resolves each call's ABI entry from the whole contract ABI
-    (thousands of keccaks per call), which costs more than the node; here each function is
-    encoded once and its calls are plain abi encode/decode. A revert raises ContractLogicError for
-    the whole batch, as with `batched`."""
-    requests = []
-    codecs = []
-    for fn in fns:
-        codec = _codec(fn)
-        args = [_abi_arg(t, a) for t, a in zip(codec.inputs, fn.args, strict=True)]
-        data = codec.selector + abi_encode(codec.inputs, args)
-        requests.append(lambda to=fn.address, data=data: w3.eth.call({"to": to, "data": data}, block))
-        codecs.append(codec)
-    out = []
-    for codec, raw in zip(codecs, batched(w3, requests), strict=True):
-        values = abi_decode(codec.outputs, raw)
-        out.append(values[0] if len(values) == 1 else values)
-    return out
+    """Calls view functions at `block` in JSON-RPC batches, encoded as in `call`. A revert raises
+    ContractLogicError for the whole batch, as with `batched`."""
+    requests = [
+        lambda f=f: w3.eth.call({"to": f.address, "data": encode_call(f)}, block)  # type: ignore[typeddict-item]
+        for f in fns
+    ]
+    return [decode_result(fn, raw) for fn, raw in zip(fns, batched(w3, requests), strict=True)]
