@@ -33,3 +33,27 @@ def test_pairs_match_seeds_and_report_differences() -> None:
     row = next(line for line in lines if line.startswith("| Yatırımcıların SIM değişimi"))
     assert "+10" in row and "-10" in row and "+30" in row
     assert compare.report_lines("test", [])[-1].startswith("Eşleşen koşu yok")
+    assert not any(line.startswith("| Kayıp payı") for line in lines)  # old run files: no column
+
+
+def operations(lost: float, consumed: float, quota_kg: int, wait: float | None) -> dict:
+    return {
+        "hal": {"unsold_grams": {"quota": quota_kg * 1000}, "wait_days": {"mean": wait}},
+        "consumed": {"share": consumed},
+        "losses": {"lost_share": lost},
+    }
+
+
+def test_operational_measures_are_compared_when_every_run_has_them() -> None:
+    naive = outcome(1, "naive", 100, 10_000) | {"operations": operations(0.3, 0.7, 200, 6.5)}
+    opt = outcome(1, "optimizer", 130, 12_000) | {"operations": operations(0.25, 0.75, 150, 4.0)}
+    ps = compare.pairs([naive, opt])
+    assert round(ps[0].diff("lost_share"), 4) == -0.05
+    assert ps[0].diff("hal_quota_unsold_kg") == -50
+    lines = compare.report_lines("test", ps)
+    assert next(line for line in lines if line.startswith("| Kayıp payı")).count("-5.0%") == 4
+    assert any(line.startswith("| Hal'de ortalama bekleme (gün) | -2.5 |") for line in lines)
+    assert any(line.startswith("| 1 | naive |") and "30.0%" in line for line in lines)
+    # One run without them: the columns are left out rather than compared with zeros.
+    mixed = compare.pairs([naive, outcome(1, "optimizer", 130, 12_000)])
+    assert not any(line.startswith("| Kayıp payı") for line in compare.report_lines("test", mixed))

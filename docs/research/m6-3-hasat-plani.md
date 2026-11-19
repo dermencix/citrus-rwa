@@ -88,6 +88,14 @@ Kurulum:
 | A kalite payı (puan) | −3,0 | −4,3 | −2,0 | −3,7 |
 | İmha (kg) | −336 | −489 | −97 | −339 |
 | Yağıştan erteleme (ağaç) | −11 | −11 | −10 | −12 |
+| Kayıp payı (puan) | −2,7 | −3,2 | −2,2 | — |
+| Hal kotası yüzünden çürüyen (kg) | −186 | −352 | +3 | — |
+| Hal'de ortalama bekleme (gün) | −1,2 | −1,8 | −0,8 | — |
+
+Son üç satır koşu raporunun operasyonel ölçüleri (ADR-0002); 19 Kasım 2026'da aynı koşular yeniden yapılarak eklendi, öteki sonuçlar birebir aynı çıktı.
+- **Kayıp payı:** claim edilmeyen + süresi dolan, hasada oranla. Naive'de %21,5–24,8, optimizer'da %19,3–22,2. Elde tutulan pay kayıp değil, sahibin tüketimi sayılıyor.
+- **"İmha (kg)" satırı farklı bir şey ölçüyor:** zincirde süresi dolunca yakılan her şey. Elde tutulan pay da bunun içinde.
+- **Okuma:** optimizer'ın sattığı ürün Hal kotasına daha az takılıyor ve kuyrukta daha kısa bekliyor. Satışları kalabalık günlerden uzağa yayması, imhadaki düşüşü açıklıyor.
 
 Naive koşularda yatırımcıların toplam SIM değişimi 4.770–20.220 arasında. Seed'ler arasındaki bu fark çoğunlukla ağaç alımı çekilişlerinden geliyor. Üç seed'in üçünde de optimizer önde.
 
