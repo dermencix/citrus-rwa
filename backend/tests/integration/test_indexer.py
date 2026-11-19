@@ -577,6 +577,29 @@ def test_verify_finds_missing_and_wrong_rows(
         session.close()
 
 
+def test_verify_reports_a_tree_the_chain_does_not_have(
+    chain: tuple[Registry, Settings], engine: Engine
+) -> None:
+    """ownerOf reverts for a tree that was never minted. Chain reads go out in batches and one revert
+    fails its whole batch; that batch is read again call by call, so the phantom row is the only
+    difference and every real tree in the same batch is still compared."""
+    registry, settings = chain
+    index_once(engine, registry, settings)
+    session = make_sessionmaker(engine)()
+    try:
+        trees_checked = verify_report(session, registry).groups["ownership"].checked
+        session.add(TreeOwnership(tree_id=999_999, crop_id=1, owner=AYSE, updated_block=0))
+        session.flush()
+        report = verify_report(session, registry)
+        assert [(d.subject, d.fields) for d in report.differences] == [
+            ("tree 999999", {"exists": (True, False)})
+        ]
+        assert report.groups["ownership"].checked == trees_checked + 1
+    finally:
+        session.rollback()
+        session.close()
+
+
 def test_verify_report_points_at_the_row_and_its_last_event(
     chain: tuple[Registry, Settings], engine: Engine
 ) -> None:

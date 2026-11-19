@@ -7,10 +7,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from eth_utils.abi import event_abi_to_log_topic
+from eth_abi.abi import decode as abi_decode
+from eth_abi.abi import encode as abi_encode
+from eth_utils.abi import (
+    event_abi_to_log_topic,
+    function_signature_to_4byte_selector,
+    get_abi_input_types,
+    get_abi_output_types,
+)
 from web3 import Web3
 from web3._utils.events import get_event_data
 from web3.contract import Contract
+from web3.contract.contract import ContractFunction
 from web3.types import LogReceipt, RPCEndpoint
 
 CONTRACT_NAMES = (
@@ -184,4 +192,51 @@ def batched(w3: Web3, requests: Sequence[Callable[[], Any]], *, size: int = 500)
             for request in requests[lo : lo + size]:
                 batch.add(request())
             out.extend(batch.execute())
+    return out
+
+
+@dataclass(frozen=True)
+class _Codec:
+    selector: bytes
+    inputs: tuple[str, ...]
+    outputs: tuple[str, ...]
+
+
+_CODECS: dict[tuple[str, str], _Codec] = {}
+
+
+def _codec(fn: ContractFunction) -> _Codec:
+    key = (str(fn.address), str(fn.abi_element_identifier))
+    codec = _CODECS.get(key)
+    if codec is None:
+        inputs, outputs = get_abi_input_types(fn.abi), get_abi_output_types(fn.abi)
+        selector = function_signature_to_4byte_selector(f"{fn.abi['name']}({','.join(inputs)})")
+        codec = _CODECS[key] = _Codec(selector, tuple(inputs), tuple(outputs))
+    return codec
+
+
+def _abi_arg(abi_type: str, value: Any) -> Any:
+    if abi_type.startswith("bytes") and isinstance(value, str):
+        return bytes.fromhex(value.removeprefix("0x"))
+    return value
+
+
+def call_batched(w3: Web3, fns: Sequence[ContractFunction], block: int) -> list[Any]:
+    """Calls view functions at `block` in JSON-RPC batches. Same values as `fn.call(...)`, except
+    addresses come back lowercase. web3 resolves each call's ABI entry from the whole contract ABI
+    (thousands of keccaks per call), which costs more than the node; here each function is
+    encoded once and its calls are plain abi encode/decode. A revert raises ContractLogicError for
+    the whole batch, as with `batched`."""
+    requests = []
+    codecs = []
+    for fn in fns:
+        codec = _codec(fn)
+        args = [_abi_arg(t, a) for t, a in zip(codec.inputs, fn.args, strict=True)]
+        data = codec.selector + abi_encode(codec.inputs, args)
+        requests.append(lambda to=fn.address, data=data: w3.eth.call({"to": to, "data": data}, block))
+        codecs.append(codec)
+    out = []
+    for codec, raw in zip(codecs, batched(w3, requests), strict=True):
+        values = abi_decode(codec.outputs, raw)
+        out.append(values[0] if len(values) == 1 else values)
     return out

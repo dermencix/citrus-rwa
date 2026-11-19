@@ -16,7 +16,7 @@ API path) and the last stored event touching that object, so the next step is on
 search through tables. Nothing is written.
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Literal
@@ -25,9 +25,10 @@ from sqlalchemy import ColumnElement, and_, func, or_, select, tuple_, type_coer
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 from web3 import Web3
+from web3.exceptions import ContractLogicError
 
 from citrus.api.history import lot_filter, tree_filter
-from citrus.chain.registry import CONTRACT_NAMES, Registry, chain_id_cached
+from citrus.chain.registry import CONTRACT_NAMES, Registry, call_batched, chain_id_cached
 from citrus.db.models import (
     ChainEvent,
     Claimable,
@@ -59,6 +60,7 @@ from citrus.indexer.ingest import _chain_hash
 
 REPORT_STATUSES = ["None", "Pending", "Approved", "Rejected"]
 TOKEN_CONTRACTS = {"tree": "CitrusTreeNFT", "harvest": "CitrusHarvestToken"}
+MISSING = object()  # a chain read that reverted (e.g. ownerOf of a burned tree)
 
 # Report order. A check belongs to exactly one group; a row whose fields span groups (a tree's owner
 # and its approval) is checked once per group.
@@ -297,6 +299,24 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
     def at(fn: Any) -> Any:
         return fn.call(block_identifier=pinned)
 
+    def at_all(fns: Sequence[Any]) -> list[Any]:
+        """Reads many contract functions at the pinned block in JSON-RPC batches, in order."""
+        return call_batched(registry.w3, fns, pinned)
+
+    def at_each(fns: Sequence[Any]) -> list[Any]:
+        """Like at_all, but a call that reverts gives MISSING instead of failing: one revert fails
+        the whole batch, so such a batch is read again call by call (rare: burned trees)."""
+        try:
+            return at_all(fns)
+        except ContractLogicError:
+            out: list[Any] = []
+            for fn in fns:
+                try:
+                    out.append(at(fn))
+                except ContractLogicError:
+                    out.append(MISSING)
+            return out
+
     def events(contract: str, *names: str) -> Iterable[dict[str, Any]]:
         rows = s.scalars(
             select(ChainEvent.args).where(
@@ -332,8 +352,9 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
     for contract in CONTRACT_NAMES:
         for a in events(contract, "RoleGranted", "RoleRevoked"):
             candidates.add((contract, a["role"], a["account"]))
-    for contract, role, account in sorted(candidates):
-        has = at(registry.contract(contract).functions.hasRole(role, cs(account)))
+    role_keys = sorted(candidates)
+    granted = at_all([registry.contract(c).functions.hasRole(r, cs(a)) for c, r, a in role_keys])
+    for (contract, role, account), has in zip(role_keys, granted, strict=True):
         check(
             "authority",
             f"role {contract} {role} {account}",
@@ -350,11 +371,13 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
     for a in events("MockSIM", "Transfer"):
         accounts.update({a["from"], a["to"]})
     accounts.discard(ZERO_ADDRESS)
-    for account in sorted(accounts):
+    account_list = sorted(accounts)
+    sim_chain = at_all([sim.functions.balanceOf(cs(a)) for a in account_list])
+    for account, sim_balance in zip(account_list, sim_chain, strict=True):
         check(
             "balance",
             f"SIM balance {account}",
-            {"balance": (sim_rows.get(account, 0), at(sim.functions.balanceOf(cs(account))))},
+            {"balance": (sim_rows.get(account, 0), sim_balance)},
             Record("sim_balances", {"account": account}, f"/accounts/{account}/portfolio"),
             lambda a=account: and_(_event("MockSIM", "Transfer"), or_(_has(**{"from": a}), _has(to=a))),
         )
@@ -372,25 +395,40 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
     for a in events("CitrusTreeNFT", "Transfer", "TreeMinted"):
         tree_ids.add(int(a.get("tokenId", a.get("treeId", 0))))
     tree_ids.discard(0)
-    for tree_id in sorted(tree_ids):
+    tree_list = sorted(tree_ids)
+    owners = dict(zip(tree_list, at_each([trees.functions.ownerOf(t) for t in tree_list]), strict=True))
+    tree_detail_ids = [t for t in tree_list if owners[t] is not MISSING and t in tree_rows]
+    tree_detail = at_all(
+        [
+            fn
+            for t in tree_detail_ids
+            for fn in (
+                trees.functions.cropOf(t),
+                trees.functions.transferCount(t),
+                trees.functions.getApproved(t),
+            )
+        ]
+    )
+    tree_chain = {t: tree_detail[3 * i : 3 * i + 3] for i, t in enumerate(tree_detail_ids)}
+    for tree_id in tree_list:
         row = tree_rows.get(tree_id)
         record = Record("tree_ownership", {"tree_id": tree_id}, f"/trees/{tree_id}")
         tree_events: EventFilter = lambda t=tree_id: tree_filter(s, t)  # noqa: E731
-        try:
-            owner = at(trees.functions.ownerOf(tree_id)).lower()
-        except Exception:  # burned or never minted: no row expected
+        if owners[tree_id] is MISSING:  # burned or never minted: no row expected
             check("ownership", f"tree {tree_id}", {"exists": (row is not None, False)}, record, tree_events)
             continue
+        owner = owners[tree_id].lower()
         if row is None:
             check("ownership", f"tree {tree_id}", {"owner": (None, owner)}, record, tree_events)
             continue
+        crop_of, transfer_count, approved = tree_chain[tree_id]
         check(
             "ownership",
             f"tree {tree_id}",
             {
                 "owner": (row.owner, owner),
-                "crop_id": (row.crop_id, at(trees.functions.cropOf(tree_id))),
-                "transfer_count": (row.transfer_count, at(trees.functions.transferCount(tree_id))),
+                "crop_id": (row.crop_id, crop_of),
+                "transfer_count": (row.transfer_count, transfer_count),
             },
             record,
             tree_events,
@@ -398,7 +436,7 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
         check(
             "authority",
             f"tree {tree_id} approval",
-            {"approved": (row.approved or ZERO_ADDRESS, at(trees.functions.getApproved(tree_id)).lower())},
+            {"approved": (row.approved or ZERO_ADDRESS, approved.lower())},
             record,
             lambda t=tree_id: or_(
                 and_(_event("CitrusTreeNFT", "Approval"), _has(tokenId=t)),
@@ -407,17 +445,19 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
         )
     freezes = {r.crop_id: r for r in s.scalars(select(CropFreeze))}
     crops = set(freezes) | {int(a["cropId"]) for a in events("CitrusTreeNFT", "CropFrozenSet")}
-    for crop_id in sorted(crops):
+    crop_list = sorted(crops)
+    crop_chain = at_all(
+        [fn for c in crop_list for fn in (trees.functions.cropFrozen(c), trees.functions.snapshotCount(c))]
+    )
+    for i, crop_id in enumerate(crop_list):
         row = freezes.get(crop_id)
+        frozen, snapshot_count = crop_chain[2 * i : 2 * i + 2]
         check(
             "ownership",
             f"crop {crop_id} freeze",
             {
-                "frozen": (row.frozen if row else False, at(trees.functions.cropFrozen(crop_id))),
-                "snapshot_count": (
-                    row.snapshot_count if row else 0,
-                    at(trees.functions.snapshotCount(crop_id)),
-                ),
+                "frozen": (row.frozen if row else False, frozen),
+                "snapshot_count": (row.snapshot_count if row else 0, snapshot_count),
             },
             Record("crop_freezes", {"crop_id": crop_id}),
             lambda c=crop_id: and_(_event("CitrusTreeNFT", "CropFrozenSet"), _has(cropId=c)),
@@ -429,9 +469,14 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
     for token, contract in TOKEN_CONTRACTS.items():
         for a in events(contract, "ApprovalForAll"):
             pairs.add((token, a.get("owner") or a["account"], a["operator"]))
-    for token, owner, operator in sorted(pairs):
-        token_contract = registry.contract(TOKEN_CONTRACTS[token])
-        chain = at(token_contract.functions.isApprovedForAll(cs(owner), cs(operator)))
+    pair_list = sorted(pairs)
+    pair_chain = at_all(
+        [
+            registry.contract(TOKEN_CONTRACTS[t]).functions.isApprovedForAll(cs(o), cs(op))
+            for t, o, op in pair_list
+        ]
+    )
+    for (token, owner, operator), chain in zip(pair_list, pair_chain, strict=True):
         check(
             "authority",
             f"{token} approval {owner} -> {operator}",
@@ -455,14 +500,33 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
         lambda: _event("CitrusHarvestToken", "LotCreated"),
     )
     lot_supply = harvest.get_function_by_signature("totalSupply(uint256)")
-    for lot_id in range(1, lot_count + 1):
+    lot_ids = range(1, lot_count + 1)
+    lot_reads = at_all(
+        [
+            fn
+            for lid in lot_ids
+            for fn in (
+                seasons.functions.lotApprovedGrams(lid),
+                seasons.functions.lotClaimedGrams(lid),
+            )
+        ]
+    )
+    lot_approved = {lid: lot_reads[2 * i] for i, lid in enumerate(lot_ids)}
+    lot_claimed = {lid: lot_reads[2 * i + 1] for i, lid in enumerate(lot_ids)}
+    known_lots = [lid for lid in lot_ids if lid in lot_rows]
+    lot_detail = at_all(
+        [fn for lid in known_lots for fn in (harvest.functions.lotSpec(lid), lot_supply(lid))]
+    )
+    lot_spec = {lid: tuple(lot_detail[2 * i]) for i, lid in enumerate(known_lots)}
+    lot_total = {lid: lot_detail[2 * i + 1] for i, lid in enumerate(known_lots)}
+    for lot_id in lot_ids:
         lot = lot_rows.get(lot_id)
         record = Record("lots", {"lot_id": lot_id}, f"/lots/{lot_id}")
         lot_events: EventFilter = lambda lid=lot_id: lot_filter(s, lid)  # noqa: E731
         if lot is None:
             check("lot", f"lot {lot_id}", {"row": (None, "exists")}, record, lot_events)
             continue
-        spec = tuple(at(harvest.functions.lotSpec(lot_id)))
+        spec = lot_spec[lot_id]
         names = ("crop_id", "grade", "location_id", "harvest_week", "storage_class", "expiry_day")
         check(
             "lot",
@@ -475,9 +539,9 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
             "balance",
             f"lot {lot_id} amounts",
             {
-                "total_supply": (lot.total_supply, at(lot_supply(lot_id))),
-                "approved_grams": (lot.approved_grams, at(seasons.functions.lotApprovedGrams(lot_id))),
-                "claimed_grams": (lot.claimed_grams, at(seasons.functions.lotClaimedGrams(lot_id))),
+                "total_supply": (lot.total_supply, lot_total[lot_id]),
+                "approved_grams": (lot.approved_grams, lot_approved[lot_id]),
+                "claimed_grams": (lot.claimed_grams, lot_claimed[lot_id]),
             },
             record,
             lot_events,
@@ -490,8 +554,9 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
             for account in (a["from"], a["to"]):
                 if account != ZERO_ADDRESS:
                     holders.add((int(lot_id), account))
-    for lot_id, account in sorted(holders):
-        chain = at(harvest.functions.balanceOf(cs(account), lot_id))
+    holder_list = sorted(holders)
+    holder_chain = at_all([harvest.functions.balanceOf(cs(a), lid) for lid, a in holder_list])
+    for (lot_id, account), chain in zip(holder_list, holder_chain, strict=True):
         check(
             "balance",
             f"lot {lot_id} balance {account}",
@@ -508,8 +573,8 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
 
     claimables = list(s.scalars(select(Claimable)))
     open_by_lot: dict[int, int] = {}
-    for row in claimables:
-        chain = at(seasons.functions.claimable(row.lot_id, cs(row.account)))
+    claimable_chain = at_all([seasons.functions.claimable(r.lot_id, cs(r.account)) for r in claimables])
+    for row, chain in zip(claimables, claimable_chain, strict=True):
         check(
             "balance",
             f"lot {row.lot_id} claimable {row.account}",
@@ -520,10 +585,9 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
             ),
         )
         open_by_lot[row.lot_id] = open_by_lot.get(row.lot_id, 0) + row.claimable
-    for lot_id in range(1, lot_count + 1):
+    for lot_id in lot_ids:
         # A missing claimable row shows up here: approved = still claimable + claimed.
-        approved_chain = at(seasons.functions.lotApprovedGrams(lot_id))
-        open_chain = approved_chain - at(seasons.functions.lotClaimedGrams(lot_id))
+        open_chain = lot_approved[lot_id] - lot_claimed[lot_id]
         check(
             "balance",
             f"lot {lot_id} open claimable total",
@@ -549,6 +613,23 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
         tree_seasons.setdefault(ts.season_id, []).append(ts)
     capacity_rows = {(r.season_id, r.day): r.planned for r in s.scalars(select(SeasonDayCapacity))}
     planning = ("HarvestDayChosen", "HarvestDaySetByProducer")
+    known_seasons = [sid for sid in range(1, season_count + 1) if sid in season_rows]
+    season_chain = dict(
+        zip(known_seasons, at_all([seasons.functions.getSeason(sid) for sid in known_seasons]), strict=True)
+    )
+    # Second round, now that each season's window is known: every tree season and window day.
+    tree_season_keys = [(sid, ts.tree_id) for sid in known_seasons for ts in tree_seasons.get(sid, [])]
+    day_keys = [
+        (sid, day)
+        for sid in known_seasons
+        for day in range(season_chain[sid][0][4], season_chain[sid][0][5] + 1)
+    ]
+    second = at_all(
+        [seasons.functions.getTreeSeason(sid, t) for sid, t in tree_season_keys]
+        + [seasons.functions.plannedOnDay(sid, day) for sid, day in day_keys]
+    )
+    tree_season_chain = dict(zip(tree_season_keys, second[: len(tree_season_keys)], strict=True))
+    planned_chain = dict(zip(day_keys, second[len(tree_season_keys) :], strict=True))
     for season_id in range(1, season_count + 1):
         season = season_rows.get(season_id)
         record = Record("seasons", {"season_id": season_id}, f"/seasons/{season_id}")
@@ -558,9 +639,7 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
         if season is None:
             check("season", f"season {season_id}", {"row": (None, "exists")}, record, season_events)
             continue
-        (cfg, state_index, tree_count, snapshotted, planned, approved) = at(
-            seasons.functions.getSeason(season_id)
-        )
+        (cfg, state_index, tree_count, snapshotted, planned, approved) = season_chain[season_id]
         agreement = s.get(ProducerAgreement, season_id)
         chain_cfg = (*cfg[:3], cfg[3].lower(), *cfg[4:10])
         cfg_names = (
@@ -612,9 +691,7 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
             ),
         )
         for ts in rows:
-            beneficiary, harvest_day, is_planned, latest_report = at(
-                seasons.functions.getTreeSeason(season_id, ts.tree_id)
-            )
+            beneficiary, harvest_day, is_planned, latest_report = tree_season_chain[(season_id, ts.tree_id)]
             ts_record = Record(
                 "tree_seasons", {"season_id": season_id, "tree_id": ts.tree_id}, f"/trees/{ts.tree_id}"
             )
@@ -649,7 +726,7 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
                 ),
             )
         for day in range(cfg[4], cfg[5] + 1):
-            chain = at(seasons.functions.plannedOnDay(season_id, day))
+            chain = planned_chain[(season_id, day)]
             check(
                 "capacity",
                 f"season {season_id} day {day} planned",
@@ -676,6 +753,10 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
         Record("harvest_reports", {}),
         lambda: _event("CitrusSeasonManager", "ReportSubmitted"),
     )
+    known_reports = [rid for rid in range(1, report_count + 1) if rid in report_rows]
+    report_chain = dict(
+        zip(known_reports, at_all([seasons.functions.getReport(rid) for rid in known_reports]), strict=True)
+    )
     for report_id in range(1, report_count + 1):
         row = report_rows.get(report_id)
         record = Record("harvest_reports", {"report_id": report_id}, f"/reports/{report_id}")
@@ -685,7 +766,7 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
         if row is None:
             check("report", f"report {report_id}", {"row": (None, "exists")}, record, report_events)
             continue
-        r = at(seasons.functions.getReport(report_id))
+        r = report_chain[report_id]
         check(
             "report",
             f"report {report_id}",
@@ -713,6 +794,10 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
         Record("listings", {}),
         lambda: _event("CitrusMarketplace", "Listed"),
     )
+    known_listings = [lid for lid in range(1, listing_count + 1) if lid in listing_rows]
+    listing_chain = dict(
+        zip(known_listings, at_all([market.functions.getListing(lid) for lid in known_listings]), strict=True)
+    )
     for listing_id in range(1, listing_count + 1):
         listing = listing_rows.get(listing_id)
         record = Record("listings", {"listing_id": listing_id}, f"/listings/{listing_id}")
@@ -722,8 +807,8 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
         if listing is None:
             check("listing", f"listing {listing_id}", {"row": (None, "exists")}, record, listing_events)
             continue
-        (seller, asset_type, token_id, remaining, price, active, valid_until, epoch, transfers) = at(
-            market.functions.getListing(listing_id)
+        (seller, asset_type, token_id, remaining, price, active, valid_until, epoch, transfers) = (
+            listing_chain[listing_id]
         )
         check(
             "listing",
@@ -744,11 +829,13 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
         )
     epochs = {r.seller: r.epoch for r in s.scalars(select(SellerEpoch))}
     sellers = set(epochs) | {a["seller"] for a in events("CitrusMarketplace", "SellerEpochIncremented")}
-    for seller in sorted(sellers):
+    seller_list = sorted(sellers)
+    epoch_chain = at_all([market.functions.sellerEpoch(cs(a)) for a in seller_list])
+    for seller, chain_epoch in zip(seller_list, epoch_chain, strict=True):
         check(
             "authority",
             f"seller epoch {seller}",
-            {"epoch": (epochs.get(seller, 0), at(market.functions.sellerEpoch(cs(seller))))},
+            {"epoch": (epochs.get(seller, 0), chain_epoch)},
             Record("seller_epochs", {"seller": seller}, f"/listings?seller={seller}"),
             lambda a=seller: and_(_event("CitrusMarketplace", "SellerEpochIncremented"), _has(seller=a)),
         )
@@ -757,9 +844,10 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
     products = {(r.crop_id, r.grade): r for r in s.scalars(select(HalProduct))}
     product_events = events("HalBuyer", "ProductConfigured", "ReferenceSynced")
     keys = set(products) | {(int(a["cropId"]), int(a["grade"])) for a in product_events}
-    for crop_id, grade in sorted(keys):
+    product_keys = sorted(keys)
+    product_chain = at_all([hal.functions.product(c, g) for c, g in product_keys])
+    for (crop_id, grade), (ref, limit, slope) in zip(product_keys, product_chain, strict=True):
         product = products.get((crop_id, grade))
-        ref, limit, slope = at(hal.functions.product(crop_id, grade))
         check(
             "hal",
             f"hal product {crop_id}/{grade}",
@@ -777,16 +865,13 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
     fill_keys = set(fills) | {
         (int(a["day"]), int(a["cropId"]), int(a["grade"])) for a in events("HalBuyer", "HalPurchase")
     }
-    for day, crop_id, grade in sorted(fill_keys):
+    fill_list = sorted(fill_keys)
+    bought_chain = at_all([hal.functions.boughtOn(d, c, g) for d, c, g in fill_list])
+    for (day, crop_id, grade), bought in zip(fill_list, bought_chain, strict=True):
         check(
             "capacity",
             f"hal day {day} {crop_id}/{grade}",
-            {
-                "bought_grams": (
-                    fills.get((day, crop_id, grade), 0),
-                    at(hal.functions.boughtOn(day, crop_id, grade)),
-                )
-            },
+            {"bought_grams": (fills.get((day, crop_id, grade), 0), bought)},
             Record("hal_daily_fills", {"day": day, "crop_id": crop_id, "grade": grade}, "/hal/purchases"),
             lambda d=day, c=crop_id, g=grade: and_(
                 _event("HalBuyer", "HalPurchase"), _has(day=d, cropId=c, grade=g)
@@ -815,9 +900,10 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
     feed_keys = set(latest_rows) | {
         (int(a["cropId"]), int(a["grade"])) for a in events("CitrusPriceFeed", "PriceReported")
     }
-    for crop_id, grade in sorted(feed_keys):
+    feed_list = sorted(feed_keys)
+    latest_chain = at_all([feed.functions.latest(c, g) for c, g in feed_list])
+    for (crop_id, grade), (price, day, source_hash) in zip(feed_list, latest_chain, strict=True):
         row = latest_rows.get((crop_id, grade))
-        price, day, source_hash = at(feed.functions.latest(crop_id, grade))
         check(
             "feed",
             f"feed {crop_id}/{grade}",
