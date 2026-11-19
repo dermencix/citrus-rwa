@@ -5,7 +5,7 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 
 from citrus.db.models import ChainEvent, HalProduct, OracleConfig, PriceFeedLatest, PriceFeedReport
-from citrus.indexer.handlers import get_or_create, on
+from citrus.indexer.handlers import find, get_or_create, on
 
 C = "CitrusPriceFeed"
 
@@ -55,7 +55,7 @@ def hal_feed_set(s: Session, e: ChainEvent) -> None:
 
 @on("HalBuyer", "ReferenceSynced")
 def reference_synced(s: Session, e: ChainEvent) -> None:
-    product = s.get(HalProduct, (int(e.args["cropId"]), int(e.args["grade"])))
+    product = find(s, HalProduct, (int(e.args["cropId"]), int(e.args["grade"])))
     if product is None:  # the contract reverts for unconfigured products
         raise ValueError(f"ReferenceSynced for unknown product {e.args['cropId']}/{e.args['grade']}")
     product.ref_price_per_gram = Decimal(e.args["refPricePerGram"])

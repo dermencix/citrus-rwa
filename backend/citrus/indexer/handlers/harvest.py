@@ -1,7 +1,7 @@
 from sqlalchemy.orm import Session
 
 from citrus.db.models import ChainEvent, Lot, LotBalance
-from citrus.indexer.handlers import ZERO_ADDRESS, get_or_create, on
+from citrus.indexer.handlers import ZERO_ADDRESS, find, get_or_create, on
 from citrus.indexer.handlers.trees import _set_operator
 
 
@@ -28,7 +28,7 @@ def lot_created(s: Session, e: ChainEvent) -> None:
 
 
 def require_lot(s: Session, lot_id: int) -> Lot:
-    lot = s.get(Lot, lot_id)
+    lot = find(s, Lot, lot_id)
     if lot is None:
         raise LookupError(f"lot {lot_id} not projected yet")
     return lot

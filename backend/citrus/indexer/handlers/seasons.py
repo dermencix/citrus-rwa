@@ -14,7 +14,7 @@ from citrus.db.models import (
     TreeOwnership,
     TreeSeason,
 )
-from citrus.indexer.handlers import get_or_create, on
+from citrus.indexer.handlers import find, get_or_create, on
 from citrus.indexer.handlers.harvest import require_lot
 
 C = "CitrusSeasonManager"
@@ -25,21 +25,21 @@ AGREEMENT_KINDS = ["None", "HarvestShare", "FixedFee", "Hybrid"]
 
 
 def _season(s: Session, e: ChainEvent) -> Season:
-    season = s.get(Season, int(e.args["seasonId"]))
+    season = find(s, Season, int(e.args["seasonId"]))
     if season is None:
         raise LookupError(f"season {e.args['seasonId']} not projected yet")
     return season
 
 
 def _tree_season(s: Session, season_id: int, tree_id: int) -> TreeSeason:
-    ts = s.get(TreeSeason, {"season_id": season_id, "tree_id": tree_id})
+    ts = find(s, TreeSeason, {"season_id": season_id, "tree_id": tree_id})
     if ts is None:
         raise LookupError(f"tree {tree_id} not in season {season_id}")
     return ts
 
 
 def _report(s: Session, e: ChainEvent) -> HarvestReport:
-    report = s.get(HarvestReport, int(e.args["reportId"]))
+    report = find(s, HarvestReport, int(e.args["reportId"]))
     if report is None:
         raise LookupError(f"report {e.args['reportId']} not projected yet")
     return report
@@ -75,7 +75,7 @@ def season_opened(s: Session, e: ChainEvent) -> None:
 def season_config_updated(s: Session, e: ChainEvent) -> None:
     """Only while Open (the contract enforces it); crop and marketing year never change."""
     season = _season(s, e)
-    agreement = s.get(ProducerAgreement, season.season_id)
+    agreement = find(s, ProducerAgreement, season.season_id)
     if agreement is None:
         raise LookupError(f"agreement of season {season.season_id} not projected yet")
     _apply_config(season, agreement, e.args["config"])
@@ -153,7 +153,7 @@ def report_approved(s: Session, e: ChainEvent) -> None:
     report = _report(s, e)
     report.status = "Approved"
     report.auditor = e.args["auditor"]
-    season = s.get(Season, report.season_id)
+    season = find(s, Season, report.season_id)
     assert season is not None
     season.approved += 1
 

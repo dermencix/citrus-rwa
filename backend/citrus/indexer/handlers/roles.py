@@ -3,7 +3,7 @@ from web3 import Web3
 
 from citrus.chain.registry import CONTRACT_NAMES
 from citrus.db.models import ChainEvent, RoleAssignment
-from citrus.indexer.handlers import on
+from citrus.indexer.handlers import find, on, remove
 
 ROLE_NAMES = [
     "MINTER_ROLE",
@@ -27,16 +27,16 @@ def role_name(role_hash: str) -> str:
 
 def _granted(s: Session, e: ChainEvent) -> None:
     key = {"contract": e.contract, "role": e.args["role"], "account": e.args["account"]}
-    if s.get(RoleAssignment, key) is None:
+    if find(s, RoleAssignment, key) is None:
         s.add(RoleAssignment(**key, role_name=role_name(e.args["role"])))
 
 
 def _revoked(s: Session, e: ChainEvent) -> None:
-    row = s.get(
-        RoleAssignment, {"contract": e.contract, "role": e.args["role"], "account": e.args["account"]}
+    row = find(
+        s, RoleAssignment, {"contract": e.contract, "role": e.args["role"], "account": e.args["account"]}
     )
     if row is not None:
-        s.delete(row)
+        remove(s, row)
 
 
 for _contract in CONTRACT_NAMES:

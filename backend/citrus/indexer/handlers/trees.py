@@ -1,7 +1,7 @@
 from sqlalchemy.orm import Session
 
 from citrus.db.models import ChainEvent, CropFreeze, OperatorApproval, TreeOwnership
-from citrus.indexer.handlers import ZERO_ADDRESS, get_or_create, on
+from citrus.indexer.handlers import ZERO_ADDRESS, find, get_or_create, on, remove
 
 
 @on("CitrusTreeNFT", "TreeMinted")
@@ -26,7 +26,7 @@ def transfer(s: Session, e: ChainEvent) -> None:
         tree_id=tree_id,
     )
     if e.args["to"] == ZERO_ADDRESS:
-        s.delete(row)
+        remove(s, row)
         return
     if e.args["from"] != ZERO_ADDRESS:
         row.transfer_count += 1  # mirrors CitrusTreeNFT.transferCount (mints do not count)
@@ -37,7 +37,7 @@ def transfer(s: Session, e: ChainEvent) -> None:
 
 @on("CitrusTreeNFT", "Approval")
 def approval(s: Session, e: ChainEvent) -> None:
-    row = s.get(TreeOwnership, int(e.args["tokenId"]))
+    row = find(s, TreeOwnership, int(e.args["tokenId"]))
     if row is not None:
         approved = e.args["approved"]
         row.approved = None if approved == ZERO_ADDRESS else approved

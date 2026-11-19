@@ -3,14 +3,14 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 
 from citrus.db.models import ChainEvent, Listing, SellerEpoch, Trade
-from citrus.indexer.handlers import get_or_create, on
+from citrus.indexer.handlers import find, get_or_create, on
 
 C = "CitrusMarketplace"
 ASSET_TYPES = ["Tree", "Harvest"]
 
 
 def _listing(s: Session, e: ChainEvent) -> Listing:
-    listing = s.get(Listing, int(e.args["listingId"]))
+    listing = find(s, Listing, int(e.args["listingId"]))
     if listing is None:
         raise LookupError(f"listing {e.args['listingId']} not projected yet")
     return listing
