@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from web3 import Web3
 
 from citrus.api.history import lot_filter, tree_filter
-from citrus.chain.registry import CONTRACT_NAMES, Registry
+from citrus.chain.registry import CONTRACT_NAMES, Registry, chain_id_cached
 from citrus.db.models import (
     ChainEvent,
     Claimable,
@@ -230,6 +230,11 @@ def verify(s: Session, registry: Registry) -> list[str]:
 
 
 def verify_report(s: Session, registry: Registry) -> VerifyReport:
+    with chain_id_cached(registry.w3):
+        return _verify_report(s, registry)
+
+
+def _verify_report(s: Session, registry: Registry) -> VerifyReport:
     chain_id = registry.deployment.chain_id
     report = VerifyReport(
         chain_id=chain_id,

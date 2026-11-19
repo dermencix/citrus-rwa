@@ -1,7 +1,8 @@
 """Contract addresses, ABIs and log decoding."""
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -10,7 +11,7 @@ from eth_utils.abi import event_abi_to_log_topic
 from web3 import Web3
 from web3._utils.events import get_event_data
 from web3.contract import Contract
-from web3.types import LogReceipt
+from web3.types import LogReceipt, RPCEndpoint
 
 CONTRACT_NAMES = (
     "SimClock",
@@ -155,3 +156,32 @@ class Registry:
 
 def make_web3(rpc_url: str, timeout: float = 30) -> Web3:
     return Web3(Web3.HTTPProvider(rpc_url, request_kwargs={"timeout": timeout}))
+
+
+@contextmanager
+def chain_id_cached(w3: Web3) -> Iterator[None]:
+    """web3's validation middleware asks the node for its chain id around every eth_call (two
+    requests per call). For a bounded piece of work on one chain, such as a verify pass, the answer
+    is cached and dropped afterwards, so a long-running process still notices a node swapped under it."""
+    provider = w3.provider
+    saved = (provider.cache_allowed_requests, provider.cacheable_requests)
+    provider.cache_allowed_requests = True
+    provider.cacheable_requests = {RPCEndpoint("eth_chainId")}
+    try:
+        yield
+    finally:
+        provider.cache_allowed_requests, provider.cacheable_requests = saved
+        provider._request_cache.clear()  # pyright: ignore[reportAttributeAccessIssue]
+
+
+def batched(w3: Web3, requests: Sequence[Callable[[], Any]], *, size: int = 500) -> list[Any]:
+    """Runs independent read requests as JSON-RPC batches of `size` (one HTTP round trip each)
+    instead of one request at a time. Results come back in order; a missing block or transaction
+    raises the same web3 exception as the single request would."""
+    out: list[Any] = []
+    for lo in range(0, len(requests), size):
+        with w3.batch_requests() as batch:
+            for request in requests[lo : lo + size]:
+                batch.add(request())
+            out.extend(batch.execute())
+    return out

@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from web3.exceptions import BlockNotFound, TransactionNotFound
 
-from citrus.chain.registry import Registry, hex0x
+from citrus.chain.registry import Registry, batched, hex0x
 from citrus.db.models import ChainEvent, IndexerState
 
 MAX_SCAN_ATTEMPTS = 3
@@ -56,6 +56,19 @@ def _chain_hash(registry: Registry, block_number: int) -> str | None:
     except BlockNotFound:
         return None
     return hex0x(block_hash) if block_hash is not None else None
+
+
+def _chain_hashes(registry: Registry, block_numbers: list[int]) -> dict[int, str | None]:
+    """The canonical hash of each block (None if it no longer exists), fetched in batches."""
+    w3 = registry.w3
+    try:
+        blocks = batched(w3, [lambda n=n: w3.eth.get_block(n) for n in block_numbers])
+    except BlockNotFound:
+        return {n: _chain_hash(registry, n) for n in block_numbers}  # rare: the chain shrank
+    return {
+        n: hex0x(b["hash"]) if b.get("hash") is not None else None
+        for n, b in zip(block_numbers, blocks, strict=True)
+    }
 
 
 def find_reorg_ancestor(s: Session, registry: Registry, state: IndexerState) -> int | None:
@@ -136,7 +149,7 @@ def ingest(
             target_hash is not None
             and _chain_hash(registry, target) == target_hash
             and (tip[0] is None or _chain_hash(registry, tip[0]) == tip[1])
-            and all(_chain_hash(registry, number) == block_hash for number, block_hash in log_blocks.items())
+            and _chain_hashes(registry, list(log_blocks)) == log_blocks
         )
         if unchanged:
             savepoint.commit()
@@ -160,7 +173,7 @@ def _scan(
     for lo in range(start, target + 1, chunk_size):
         hi = min(lo + chunk_size - 1, target)
         logs = w3.eth.get_logs({"fromBlock": lo, "toBlock": hi, "address": registry.addresses})  # type: ignore[typeddict-item]
-        rows = []
+        decoded_logs = []
         for log in logs:
             decoded = registry.decode(log)
             if decoded is None:
@@ -173,8 +186,13 @@ def _scan(
                     "run `forge build` and `citrus sync-abis`, or check the deployments file"
                 )
             log_blocks[decoded.block_number] = decoded.block_hash
-            if decoded.tx_hash not in tx_from:
-                tx_from[decoded.tx_hash] = str(w3.eth.get_transaction(decoded.tx_hash)["from"]).lower()  # type: ignore[arg-type]
+            decoded_logs.append(decoded)
+        # Senders are not in the logs: look up every new transaction of the chunk in batches.
+        new_txs = list(dict.fromkeys(d.tx_hash for d in decoded_logs if d.tx_hash not in tx_from))
+        txs = batched(w3, [lambda h=h: w3.eth.get_transaction(h) for h in new_txs])  # type: ignore[arg-type]
+        tx_from.update((h, str(tx["from"]).lower()) for h, tx in zip(new_txs, txs, strict=True))
+        rows = []
+        for decoded in decoded_logs:
             rows.append(
                 {
                     "chain_id": chain_id,

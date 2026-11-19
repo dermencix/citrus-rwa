@@ -42,6 +42,7 @@ from citrus.db.models import (
 from citrus.db.session import make_sessionmaker, session_scope
 from citrus.devtools.stack_check import projection_snapshot
 from citrus.domain import reports
+from citrus.indexer import ingest as ingest_module
 from citrus.indexer import service
 from citrus.indexer.projector import project, reset_projections
 from citrus.indexer.service import index_once, indexer_lock, rebuild
@@ -380,7 +381,7 @@ def test_reorg_is_rolled_back(chain: tuple[Registry, Settings], engine: Engine) 
         assert int(s.get(SimBalance, BUYER).balance) == 9_255 * SIM  # type: ignore[union-attr]
 
 
-@pytest.mark.parametrize("hook", ["get_logs", "get_transaction"])
+@pytest.mark.parametrize("hook", ["get_logs", "senders"])
 def test_reorg_during_ingest_never_stores_orphaned_events(
     chain: tuple[Registry, Settings], engine: Engine, monkeypatch: pytest.MonkeyPatch, hook: str
 ) -> None:
@@ -397,18 +398,21 @@ def test_reorg_during_ingest_never_stores_orphaned_events(
     snapshot_id = w3.provider.make_request("evm_snapshot", [])["result"]  # type: ignore[arg-type]
     orphan = sim.functions.transfer(cs(MEHMET), 7 * SIM).transact({"from": cs(AYSE)})
 
-    real = getattr(w3.eth, hook)
+    # "senders" is the batched sender lookup: it completes on the old block, so only the hash check
+    # after the scan can notice the replacement.
+    owner, name = (ingest_module, "batched") if hook == "senders" else (w3.eth, hook)
+    real = getattr(owner, name)
     calls = {"n": 0}
 
-    def call_then_reorg(*args):  # type: ignore[no-untyped-def]
-        out = real(*args)
+    def call_then_reorg(*args, **kwargs):  # type: ignore[no-untyped-def]
+        out = real(*args, **kwargs)
         calls["n"] += 1
         if calls["n"] == 1:  # the old block's data is in hand; now the chain replaces that block
             w3.provider.make_request("evm_revert", [snapshot_id])  # type: ignore[arg-type]
             sim.functions.transfer(cs(BUYER), 3 * SIM).transact({"from": cs(AYSE)})
         return out
 
-    monkeypatch.setattr(w3.eth, hook, call_then_reorg)
+    monkeypatch.setattr(owner, name, call_then_reorg)
     index_once(engine, registry, settings)
     assert calls["n"] >= 2  # the first scan was dropped and repeated
 
