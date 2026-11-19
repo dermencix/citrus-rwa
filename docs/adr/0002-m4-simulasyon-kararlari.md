@@ -43,6 +43,7 @@ Tasarım dokümanı §19'da M1 ve M4'e bırakılmış açık kararlar vardı. M4
   - **Fiyat dağılımı.** Hal'in ortalama ödediği fiyat sıradan bağımsız (~26 SIM/kg). `key` alfabede öndekilere küçük bir avantaj veriyor: ali, ayse ve burak `fifo`'dakinden 0,7–2,1 SIM/kg fazla alıyor. Sondakiler (selin, zeynep) `fifo` ve `shuffled`'da kazanıyor; örneğin selin `key`'de 27,8, `shuffled`'da 30,1 alıyor.
   - **Satış ve imha.** Her seed'de `fifo` Hal'e %2–10 daha az satıyor ve %6–22 daha fazla ürünü çürütüyor. `shuffled` %1–6 daha az satıyor ve %3–13 daha fazla çürütüyor.
   - **Yatırımcı toplamı.** Her seed'de en yüksek `key`'de, en düşük `fifo`'da.
+  - **Operasyonel ölçüler (üç seed ortalaması).** Kayıp payı `key`'de %23,3, `shuffled`'da %26,1, `fifo`'da %27,0. Farkın kaynağı Hal kuyruğu değil, pazar. Pazarda satılmadan süresi dolan ilan `key`'de 1.654 kg, `fifo`'da 2.068 kg. Buna karşılık kota yüzünden çürüyen `fifo`'da en az (163 kg; `key`'de 202). `fifo` kuyruktaki uzun beklemeyi kısaltıyor (p90 17 gün; `key`'de 21), ortalama bekleme ise üç sırada da ~7 gün.
   - **Neden: aracının (`buyer`) nakdi.** Seed 42'nin keyed koşu kayıtlarıyla doğrulandı; ortak akışlı koşu da aynı sonucu vermişti.
     - Aracı nakitle sınırlı: pazardan parti alır, Hal'e satıp parasını geri alınca yeniden alır.
     - `fifo`'da yeni aldığı parti kuyrukta uzun bekleyenlerin arkasına düşüyor. Satışı geç geliyor (alımdan ortalama 2,4 gün sonra; `key`'de 1,9), daha ucuza gidiyor (22,4 SIM/kg; `key`'de 24,9) ve bir kısmı elinde çürüyor (182 kg; `key`'de 8).
