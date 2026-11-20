@@ -136,3 +136,50 @@ def fetch_hourly(client: PoliteClient, location: str, start: date, end: date) ->
 
 def hourly_file_name(location: str, year: int) -> str:
     return f"{location}-{year}.json"
+
+
+def hourly_days(data: bytes) -> set[date]:
+    """Days the file already holds: at least one hour with a temperature (the archive's
+    not-yet-available tail comes back as empty hours and does not count)."""
+    return {r.ts.date() for r in parse_hourly(data) if r.temperature is not None}
+
+
+# ---------------------------------------------------------------------------- merging a refresh
+
+
+def _merge(
+    section: str, columns: tuple[str, ...], old: bytes | None, new: bytes, start: date, end: date
+) -> bytes:
+    """`new` answers for `start..end` and replaces those entries of `old`; everything else in `old` is
+    kept. An empty entry of `new` (the archive's not-yet-available tail) does not overwrite one with
+    values, and entries of `new` outside the range are ignored. Raw JSON values are copied as-is."""
+    if old is None:
+        return new
+    try:
+        old_block = json.loads(old)[section]
+        entries = {t: [old_block[c][i] for c in columns] for i, t in enumerate(old_block["time"])}
+    except (ValueError, KeyError, TypeError, IndexError) as exc:
+        raise SourceError("Open-Meteo: the cached file has an unexpected shape") from exc
+    new_doc = json.loads(new)
+    block = new_doc[section]
+    for i, t in enumerate(block["time"]):
+        values = [block[c][i] for c in columns]
+        if not start <= date.fromisoformat(t[:10]) <= end:
+            continue
+        if any(v is not None for v in values) or t not in entries:
+            entries[t] = values
+    times = sorted(entries)
+    new_doc[section] = {"time": times, **{c: [entries[t][j] for t in times] for j, c in enumerate(columns)}}
+    return json.dumps(new_doc, separators=(",", ":")).encode()
+
+
+def merge_daily(old: bytes | None, new: bytes, start: date, end: date) -> bytes:
+    """One location's cached daily series with a fresh answer for `start..end` merged in."""
+    parse_daily(new)
+    return _merge("daily", DAILY, old, new, start, end)
+
+
+def merge_hourly(old: bytes | None, new: bytes, start: date, end: date) -> bytes:
+    """One location-year's cached hours with a fresh answer for the days `start..end` merged in."""
+    parse_hourly(new)
+    return _merge("hourly", HOURLY, old, new, start, end)

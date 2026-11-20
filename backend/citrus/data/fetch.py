@@ -95,36 +95,78 @@ def fetch_antalya(
     return result
 
 
+def _open_meteo_end(end: date | None, today: date) -> date:
+    last = today - timedelta(days=OPEN_METEO_DELAY_DAYS)
+    return last if end is None else min(end, last)
+
+
 def fetch_weather(
-    store: RawStore, client: PoliteClient, location: str, start: date, *, today: date
+    store: RawStore,
+    client: PoliteClient,
+    location: str,
+    start: date,
+    end: date | None = None,
+    *,
+    today: date,
 ) -> FetchResult:
-    """The whole daily series for one location in a single request (overwrites the cached file)."""
-    end = today - timedelta(days=OPEN_METEO_DELAY_DAYS)
-    data = openmeteo.fetch_daily(client, location, max(start, openmeteo.FIRST_DAY), end)
-    store.write(openmeteo.SOURCE, openmeteo.file_name(location), data, url=openmeteo.URL, end=end.isoformat())
+    """Days `start..end` for one location in a single request, merged into the location's cached
+    file by day: the range is refreshed, days outside it are kept."""
+    a, b = max(start, openmeteo.FIRST_DAY), _open_meteo_end(end, today)
+    if a > b:
+        return FetchResult()
+    data = openmeteo.fetch_daily(client, location, a, b)
+    name = openmeteo.file_name(location)
+    merged = openmeteo.merge_daily(store.load(openmeteo.SOURCE, name), data, a, b)
+    store.write(openmeteo.SOURCE, name, merged, url=openmeteo.URL, start=a.isoformat(), end=b.isoformat())
     return FetchResult(saved=1)
 
 
 def fetch_weather_hourly(
-    store: RawStore, client: PoliteClient, location: str, start: date, *, today: date, log: Log = print
+    store: RawStore,
+    client: PoliteClient,
+    location: str,
+    start: date,
+    end: date | None = None,
+    *,
+    today: date,
+    refresh: bool = False,
+    log: Log = print,
 ) -> FetchResult:
-    """One file per calendar year. Past years are fetched once; the current year is refreshed."""
+    """One file per calendar year. Without `refresh`, only the days of `start..end` a year's file
+    does not hold yet are fetched (one request from the first to the last missing day); with it, the
+    whole range is fetched again. Either way the answer is merged into the file by hour."""
     result = FetchResult()
-    end = today - timedelta(days=OPEN_METEO_DELAY_DAYS)
-    first = max(start, openmeteo.HOURLY_FIRST_DAY)
+    first, end = max(start, openmeteo.HOURLY_FIRST_DAY), _open_meteo_end(end, today)
     for year in range(first.year, end.year + 1):
         name = openmeteo.hourly_file_name(location, year)
-        if year < end.year and store.has(openmeteo.HOURLY_SOURCE, name):
-            result.skipped += 1
-            continue
         a, b = max(first, date(year, 1, 1)), min(end, date(year, 12, 31))
+        old = store.load(openmeteo.HOURLY_SOURCE, name)
+        if old is not None and not refresh:
+            try:
+                held = openmeteo.hourly_days(old)
+            except SourceError:
+                held = set()  # unreadable cache: fetch the range again
+            gap = [d for d in _days(a, b) if d not in held]
+            if not gap:
+                result.skipped += 1
+                continue
+            a, b = gap[0], gap[-1]
         try:
             data = openmeteo.fetch_hourly(client, location, a, b)
+            merged = openmeteo.merge_hourly(old, data, a, b)
         except SourceError as exc:
             result.failed.append(f"{location} {year}: {exc}")
             log(f"  {location} {year}: {exc}")
             continue
-        store.write(openmeteo.HOURLY_SOURCE, name, data, compress=True, url=openmeteo.URL, end=b.isoformat())
+        store.write(
+            openmeteo.HOURLY_SOURCE,
+            name,
+            merged,
+            compress=True,
+            url=openmeteo.URL,
+            start=a.isoformat(),
+            end=b.isoformat(),
+        )
         result.saved += 1
     return result
 

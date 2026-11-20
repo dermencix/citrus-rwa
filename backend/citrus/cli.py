@@ -332,13 +332,22 @@ def data_fetch(
                 )
             elif name == "weather":
                 for loc in location:
-                    r = fetch.fetch_weather(store, client, loc, first or openmeteo.FIRST_DAY, today=today)
+                    r = fetch.fetch_weather(
+                        store, client, loc, first or openmeteo.FIRST_DAY, _parse_day(end), today=today
+                    )
                     typer.echo(f"weather {loc}: {r.summary()}")
                 continue
             elif name == "weather-hourly":
                 for loc in hourly_location:
                     r = fetch.fetch_weather_hourly(
-                        store, client, loc, first or openmeteo.HOURLY_FIRST_DAY, today=today, log=typer.echo
+                        store,
+                        client,
+                        loc,
+                        first or openmeteo.HOURLY_FIRST_DAY,
+                        _parse_day(end),
+                        today=today,
+                        refresh=start is not None or end is not None,  # an explicit range is fetched again
+                        log=typer.echo,
                     )
                     typer.echo(f"weather-hourly {loc}: {r.summary()}")
                 continue

@@ -1,5 +1,6 @@
 """Raw cache -> Postgres. Each raw file is ingested as a unit and replaces whatever that file
 produced before, so re-running is idempotent; files whose sha256 did not change are skipped.
+Weather files replace only the days (hours) they span, never a location's whole series.
 
 Validation is per row: a row that breaks a rule is recorded in `data_issues` and kept out of
 `market_prices` / `weather_daily`. Cross-row checks (outliers) run in `citrus data check`.
@@ -231,7 +232,16 @@ def ingest_antalya(s: Session, store: RawStore, log: Log = print) -> IngestResul
 def _weather_file(s: Session, name: str, data: bytes, issues: _Issues) -> int:
     location = name.split(".")[0]
     parsed = openmeteo.parse_daily(data)
-    s.execute(delete(WeatherDaily).where(WeatherDaily.location == location))
+    if not parsed:
+        return 0
+    # Replace only the days the file spans: days outside it stay (the file merges refreshes by day).
+    s.execute(
+        delete(WeatherDaily).where(
+            WeatherDaily.location == location,
+            WeatherDaily.day >= min(r.day for r in parsed),
+            WeatherDaily.day <= max(r.day for r in parsed),
+        )
+    )
     rows: list[dict[str, Any]] = []
     for r in parsed:
         if r.tmax is not None and r.tmin is not None and r.tmin > r.tmax:
@@ -265,10 +275,14 @@ def ingest_weather(s: Session, store: RawStore, log: Log = print) -> IngestResul
 def _hourly_file(s: Session, name: str, data: bytes, issues: _Issues) -> int:
     location, year = name.removesuffix(".json").rsplit("-", 1)
     parsed = openmeteo.parse_hourly(data)
+    if not parsed:
+        return 0
+    # Replace only the hours of the file's year that the file spans; the rest stay.
     s.execute(
         delete(WeatherHourly).where(
             WeatherHourly.location == location,
-            WeatherHourly.ts >= datetime(int(year), 1, 1),
+            WeatherHourly.ts >= max(datetime(int(year), 1, 1), min(r.ts for r in parsed)),
+            WeatherHourly.ts <= max(r.ts for r in parsed),
             WeatherHourly.ts < datetime(int(year) + 1, 1, 1),
         )
     )

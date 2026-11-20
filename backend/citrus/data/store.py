@@ -31,6 +31,14 @@ class RawStore:
         p = self.path(source, name)
         return p.is_file() or p.with_name(p.name + ".gz").is_file()
 
+    def load(self, source: str, name: str) -> bytes | None:
+        """The cached content under its logical name, or None if it is not cached."""
+        p = self.path(source, name)
+        for stored in (p, p.with_name(p.name + ".gz")):
+            if stored.is_file():
+                return self.read(stored)
+        return None
+
     @staticmethod
     def logical_name(stored: Path) -> str:
         return stored.name.removesuffix(".gz")
