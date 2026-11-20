@@ -812,7 +812,7 @@ React + Vite, cüzdan bağlantısı, ağaç ekranları, hasat planlama, claim, p
 Hal fiyatı (hal.gov.tr), hava (Open-Meteo) ve TÜFE verisi script'le indirilir, doğrulanır ve reel fiyata çevrilir. Simülasyon gerçek bir yılı oynatabilir (`replay`) veya gerçek yıllardan yeni yollar üretebilir (`bootstrap`). Hal referans fiyatı imzalı bir fiyat feed'inden gelir (`CitrusPriceFeed`). İlk AI veri setleri, veri kartlarıyla birlikte üretilir.  
 *Bitti sayılır:* `citrus data` ile kaynaklar indirilip doğrulanır. kumluca-100 `replay` modunda baştan sona koşar ve rapor kontrolleri tutarlıdır. Hal fiyatları feed'den gelir ve `verify` temizdir. Veri setleri ve kartları üretilir. Bütün testler geçer. Kararlar: [ADR-0003](adr/0003-m5-gercek-veri-ve-oracle.md).  
 *Durum:* ✅ Veri durumu:
-- hal.gov.tr geçmişi indirildi (2017-06 → 2026-11, 3.445 bülten, 126 bin narenciye satırı, %0,4'ü aykırı değer olarak işaretli).
+- hal.gov.tr geçmişi indirildi (2017-06 → 2026-11, 3.445 bülten, 126 bin narenciye satırı, %0,6'sı aykırı değer olarak işaretli; kural önceki 30 günün medyanı, ADR-0004 eki).
 - Open-Meteo (Kumluca, Finike; 1990'dan beri), TÜFE (2005'ten beri) ve Antalya hali indirildi; `citrus data check` kritik sorun göstermiyor.
 
 `dev-reset.ps1 -Scenario kumluca-100` altı ürünün fiyatını 645 günün tamamında gerçek veriden oynatır (`replay`, 2024-09 başlangıç, model dolgusu yok); 4.356 işlem ve 648 imzalı feed raporu üretir. `verify` ve üç rapor kontrolü temizdir. Altı veri seti kartlarıyla `data/datasets/`'e yazılır. Naif tahmin çıtası (2025, "geçen hafta"): MAPE %7–16. Ulusal veride hacim–fiyat esnekliği zayıf çıktı, bu yüzden Hal eğimi `k` varsayım olarak kaldı ([araştırma notu](research/m5-veri-kaynaklari.md)).

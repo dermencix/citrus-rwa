@@ -89,7 +89,7 @@ def prices_daily(s: Session) -> Dataset:
             "kind": "conventional / good_practice / organic",
             "avg_price_tl": "Ortalama fiyat, nominal TL/kg",
             "volume_kg": "İşlem hacmi, kg",
-            "excluded": "1 = aykırı değer (±15 gün medyanının 5 katı dışı), serilere girmez",
+            "excluded": "1 = aykırı değer (önceki 30 günün medyanının 5 katı dışı), serilere girmez",
         },
         notes=[
             "Türkiye geneli ortalamadır; Antalya/Kumluca'ya özel değildir.",

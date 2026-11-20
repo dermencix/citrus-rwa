@@ -1,8 +1,10 @@
 """Cross-row quality checks and the coverage report behind `citrus data check` and `/data/sources`."""
 
+import bisect
 import itertools
 import statistics
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
@@ -22,8 +24,12 @@ from citrus.db.models import (
     WeatherHourly,
 )
 
-OUTLIER_WINDOW_DAYS = 15  # median over +/- this many days of the same product/variety/kind
-OUTLIER_FACTOR = Decimal(5)  # more than 5x above or below that median
+# A row is an outlier if its price is more than 5x above or below the median of the same
+# product/variety/kind over the previous 30 days. The window is trailing so that whether a row is
+# excluded depends only on what was known by its trade day: later prices never change a past week's
+# series (the as-of rule of ADR-0004).
+OUTLIER_WINDOW_DAYS = 30
+OUTLIER_FACTOR = Decimal(5)
 OUTLIER_MIN_NEIGHBOURS = 4
 CHECK_FILE = "(check)"  # raw_file marker for issues raised here, so a re-run replaces them
 
@@ -53,8 +59,24 @@ class CheckReport:
         return not self.critical
 
 
+def find_outliers(points: Sequence[tuple[date, Decimal]]) -> list[tuple[int, Decimal]]:
+    """Outliers of one series given as (trade day, price) sorted by day: (index, trailing median).
+    Only rows of the previous `OUTLIER_WINDOW_DAYS` days (strictly before the row's day) count."""
+    days = [d for d, _ in points]
+    out: list[tuple[int, Decimal]] = []
+    for i, (day, price) in enumerate(points):
+        lo = bisect.bisect_left(days, day - timedelta(days=OUTLIER_WINDOW_DAYS))
+        hi = bisect.bisect_left(days, day)
+        if hi - lo < OUTLIER_MIN_NEIGHBOURS:
+            continue
+        median = Decimal(statistics.median(p for _, p in points[lo:hi]))
+        if price > median * OUTLIER_FACTOR or price * OUTLIER_FACTOR < median:
+            out.append((i, median))
+    return out
+
+
 def mark_outliers(s: Session) -> int:
-    """Flags hal.gov.tr rows whose price is > 5x off the local median of the same series."""
+    """Flags hal.gov.tr rows whose price is > 5x off the trailing median of the same series."""
     s.execute(update(MarketPrice).where(MarketPrice.excluded.is_(True)).values(excluded=False))
     s.execute(delete(DataIssue).where(DataIssue.raw_file == CHECK_FILE))
     rows = s.execute(
@@ -73,38 +95,27 @@ def mark_outliers(s: Session) -> int:
             series[(product, variety, kind)].append((day, id_, price))
     flagged: list[int] = []
     issues: list[dict[str, object]] = []
-    window = timedelta(days=OUTLIER_WINDOW_DAYS)
     for (product, variety, kind), points in series.items():
         points.sort()
-        lo = 0
-        for i, (day, id_, price) in enumerate(points):
-            while points[lo][0] < day - window:
-                lo += 1
-            hi = i
-            while hi + 1 < len(points) and points[hi + 1][0] <= day + window:
-                hi += 1
-            neighbours = [p for j, (_, _, p) in enumerate(points[lo : hi + 1], start=lo) if j != i]
-            if len(neighbours) < OUTLIER_MIN_NEIGHBOURS:
-                continue
-            median = Decimal(statistics.median(neighbours))
-            if price > median * OUTLIER_FACTOR or price * OUTLIER_FACTOR < median:
-                flagged.append(id_)
-                issues.append(
-                    {
-                        "source": halgov.SOURCE,
-                        "raw_file": CHECK_FILE,
-                        "rule": "outlier",
-                        "severity": "warning",
-                        "day": day,
-                        "detail": {
-                            "product": product,
-                            "variety": variety,
-                            "kind": kind,
-                            "price": str(price),
-                            "median": str(median),
-                        },
-                    }
-                )
+        for i, median in find_outliers([(day, price) for day, _, price in points]):
+            day, id_, price = points[i]
+            flagged.append(id_)
+            issues.append(
+                {
+                    "source": halgov.SOURCE,
+                    "raw_file": CHECK_FILE,
+                    "rule": "outlier",
+                    "severity": "warning",
+                    "day": day,
+                    "detail": {
+                        "product": product,
+                        "variety": variety,
+                        "kind": kind,
+                        "price": str(price),
+                        "median": str(median),
+                    },
+                }
+            )
     if flagged:
         for i in range(0, len(flagged), 5_000):
             s.execute(

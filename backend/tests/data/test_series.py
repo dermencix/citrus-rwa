@@ -1,5 +1,6 @@
 """Weekly real prices, season weather features, baseline scores and dataset files."""
 
+import random
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -8,6 +9,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from citrus.data.baseline import same_week_last_year, score
+from citrus.data.check import find_outliers, run_check
 from citrus.data.datasets import CropSeries, build_all
 from citrus.data.series import (
     WeekPoint,
@@ -190,3 +192,42 @@ def test_build_all_writes_csv_and_cards(market: Session, tmp_path: Path) -> None
         weather_years=range(2021, 2022),
     )
     assert (tmp_path / "yield_annual.csv").read_text(encoding="utf-8") == "year\n2020\n"
+
+
+# ---------------------------------------------------------------------------- outliers are as-of
+
+
+def test_outlier_flags_never_depend_on_later_prices() -> None:
+    rng = random.Random(7)
+    start, points = date(2023, 9, 1), []
+    for i in range(200):
+        if rng.random() < 0.7:  # trading days with gaps
+            level = Decimal(3) if i < 120 else Decimal(16)  # a genuine level shift
+            spike = Decimal(rng.choice([1, 1, 1, 1, 1, 1, 8, Decimal("0.1")]))
+            points.append((start + timedelta(days=i), level * spike))
+    full = {i for i, _ in find_outliers(points)}
+    assert full  # the series does have outliers
+    for k in range(len(points) + 1):
+        assert {i for i, _ in find_outliers(points[:k])} == {i for i in full if i < k}
+
+
+def test_later_prices_do_not_change_a_past_week(db: Session) -> None:
+    """A spike at the end of what is known stays excluded when later days show the same level."""
+    db.add_all(CpiMonthly(month=date(2024, m, 1), index=Decimal(100), source="t") for m in (1, 2, 3))
+    known_until = date(2024, 1, 21)  # a Sunday
+    days = [date(2024, 1, 1) + timedelta(days=i) for i in range(21)]
+    db.add_all(price(d, "NAR", "NAR", "11" if d == known_until else "2", 30_000) for d in days)
+    db.flush()
+    spec = MarketSeriesSpec(products=("NAR",))
+
+    def weeks() -> list[WeekPoint]:
+        run_check(db)
+        points = weekly_real_prices(db, spec, base_month=date(2024, 1, 1), min_weekly_volume_t=Decimal(20))
+        return [p for p in points if p.week + timedelta(days=6) <= known_until]
+
+    before = weeks()
+    later = [known_until + timedelta(days=i) for i in range(1, 30)]
+    db.add_all(price(d, "NAR", "NAR", "11", 30_000) for d in later)  # the new level holds
+    db.flush()
+    assert weeks() == before
+    assert before[-1].nominal == Decimal(2)  # the 11 TL day was excluded as of its week

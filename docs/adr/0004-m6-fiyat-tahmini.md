@@ -55,3 +55,19 @@ Araştırma ve sonuçlar: [m6-1b-ek-veri-ve-modeller.md](../research/m6-1b-ek-ve
 | Grup seçimi | `citrus ml ablation` ile, yalnızca doğrulama dönemine bakılarak. Varsayılan `DEFAULT_GROUPS = base + region` (CatBoost-artık doğrulama oranı 0,995; "hepsi" 0,994 ama rekolte sızıntısı taşıyor) |
 | Sonuç | Doğrulama: 1 ve 4 haftada `combo`, 8 haftada `catboost_resid`. Test (2023–2025) hatası mevsimsel naife göre %4–6 düşük; 2026 son kontrolünde bütün ML aileleri mevsimsel naifin gerisinde |
 | Seçim kuralı | Doğrulama MAE'si en düşük aile seçilir. Tek bir öğrenen model ise ancak `combo`'yu %2'den (`COMBO_MARGIN`) fazla geçerse seçilir; aksi halde `combo`. Bu kuralla üç ufukta da `combo` seçilir. Kural 2026 görüldükten sonra yazıldı; araştırma notu §5.4'te not edildi |
+
+## Ek: aykırı fiyat filtresi as-of (20 Kasım 2026)
+
+M5 incelemesi, `citrus data check`'teki aykırı değer filtresinin as-of kuralını deldiğini buldu. Bir satır, aynı ürün/çeşit/tipin **±15 günlük** medyanına göre işaretleniyordu. Yani geçmiş bir haftanın fiyatı, o haftadan sonraki 15 güne kadar gelen işlemlere göre değişebiliyordu. `tests/ml/` sızıntı testleri bunu göremiyordu, çünkü haftalık seri onlara hazır geliyor.
+
+| Konu | Karar |
+|---|---|
+| Kural | Satır, aynı serinin **önceki 30 günündeki** (satırın gününden önce) fiyatların medyanının 5 katından fazla üstünde veya altındaysa aykırıdır; en az 4 komşu gerekir. Böylece bir satırın elenmesi yalnızca o güne kadar bilinen veriye bağlıdır (`check.find_outliers`) |
+| Bedeli | Gerçek bir 5 kattan büyük seviye sıçraması, pencere yeni seviyeye dolana kadar (en çok ~2 hafta) aykırı sayılır. Sezon başında 4 geçmiş komşu olmadığı için ilk günler denetlenmez |
+| Testler | `tests/data/test_series.py`: seriye gelecek gün eklemek önceki işaretleri değiştirmez; veritabanında gelecek günler eklenince geçmiş haftaların reel fiyatı aynı kalır |
+
+Projenin verisinde ölçüm (126.082 hal satırı, kumluca-100'ün 6 ürünü):
+
+- Eski kuralda 484 satır aykırıydı; bunların 308'inin işareti, satırın haftası bittiğinde bilinen ile sonradan bilinen arasında farklıydı. Bu yüzden 138 haftalık fiyat sonradan değişiyordu (ürün başına 2–72). En büyük farklar Valencia'da %48, narda %46.
+- Yeni kural 704 satırı işaretliyor (%0,56). Eski kuralla karşılaştırıldığında 210 haftanın fiyatı farklı; farkların çoğu %1'in altında, en büyüğü narda %18.
+- `citrus ml run` (değerlendirme #5 → #6): seçilen aile üç ufukta da `combo` kaldı. `combo` test MAE'si 3,36 / 5,00 / 6,10 → 3,35 / 5,00 / 6,07 TL/kg (1 / 4 / 8 hafta). Bütün ailelerde doğrulama/test MAE farkı en çok 0,14, 2026 son kontrolünde 0,26 TL/kg; aralık kapsamaları ±0,04 içinde.
