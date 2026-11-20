@@ -909,6 +909,10 @@ export interface components {
       name: string;
       /** Variety */
       variety: string;
+      /** Market Source */
+      market_source?: string | null;
+      /** Market Note */
+      market_note?: string | null;
     };
     /** CropStockOut */
     CropStockOut: {

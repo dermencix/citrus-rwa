@@ -161,6 +161,8 @@ class CropOut(BaseModel):
     code: str
     name: str
     variety: str
+    market_source: str | None = None  # the Hal series behind the crop's real prices (M5 scenarios)
+    market_note: str | None = None  # why that series stands for the crop, from the scenario
 
 
 class TreeSeasonOut(BaseModel):

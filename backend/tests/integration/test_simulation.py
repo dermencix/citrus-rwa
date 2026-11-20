@@ -15,6 +15,7 @@ from citrus.data.series import cpi_by_month
 from citrus.data.specs import MarketSeriesSpec, PriceSourceSpec, WeatherSourceSpec
 from citrus.db.models import (
     CpiMonthly,
+    Crop,
     FeedEvidence,
     HalProduct,
     HalPurchase,
@@ -286,8 +287,12 @@ def test_replay_mode_uses_real_prices_and_weather(engine: Engine, settings: Sett
     truncate_all(engine)
     _synthetic_market(engine)
     series = {"WASHINGTON": ("PORTAKAL",), "POMEGRANATE": ("NAR",)}
+    # A display-only mapping note: shown with the prices, never part of the scenario's hash.
+    note = {"WASHINGTON": "Washington için ulusal portakal fiyatı kullanılıyor.", "POMEGRANATE": None}
     crops = [
-        c.model_copy(update={"market_series": MarketSeriesSpec(products=series[c.code])})
+        c.model_copy(
+            update={"market_series": MarketSeriesSpec(products=series[c.code]), "market_note": note[c.code]}
+        )
         for c in SCENARIO.crops
     ]
     scenario = SCENARIO.model_copy(
@@ -316,6 +321,12 @@ def test_replay_mode_uses_real_prices_and_weather(engine: Engine, settings: Sett
             cpi = cpi_by_month(s)
             for e in real_evidence:
                 assert e.payload["prices_wei_per_gram"] == recompute_prices(e.payload, cpi, scenario)
+            # Which market each crop's prices stand for reaches the crops table (and so /crops).
+            rows = {c.code: (c.market_source, c.market_note) for c in s.scalars(select(Crop))}
+            assert rows == {
+                "WASHINGTON": ("hal.gov.tr ulusal ortalaması: PORTAKAL (tüm çeşitler)", note["WASHINGTON"]),
+                "POMEGRANATE": ("hal.gov.tr ulusal ortalaması: NAR (tüm çeşitler)", None),
+            }
     assert result.summary["data_hash"] is not None
     assert result.summary["totals"]["seasons"] == 3
     assert result.summary_hash == PINNED_REPLAY_SUMMARY

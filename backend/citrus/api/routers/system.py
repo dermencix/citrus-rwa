@@ -48,7 +48,14 @@ def config(db: Db, settings: SettingsDep, deployment: DeploymentDep) -> schemas.
 @router.get("/crops")
 def crops(db: Db) -> list[schemas.CropOut]:
     return [
-        schemas.CropOut(crop_id=c.crop_id, code=c.code, name=c.name, variety=c.variety)
+        schemas.CropOut(
+            crop_id=c.crop_id,
+            code=c.code,
+            name=c.name,
+            variety=c.variety,
+            market_source=c.market_source,
+            market_note=c.market_note,
+        )
         for c in db.scalars(select(Crop).order_by(Crop.crop_id))
     ]
 

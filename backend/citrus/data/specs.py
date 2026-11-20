@@ -25,6 +25,11 @@ class MarketSeriesSpec(_Spec):
     # oranges | mandarins | lemons | grapefruit; None = no annual supply series (e.g. pomegranate).
     supply: Literal["oranges", "mandarins", "lemons", "grapefruit"] | None = None
 
+    def describe(self) -> str:
+        """Which national Hal series stands for the crop, in the app's language (UI, data cards)."""
+        varieties = f"{', '.join(self.varieties)} çeşidi" if self.varieties else "tüm çeşitler"
+        return f"hal.gov.tr ulusal ortalaması: {', '.join(self.products)} ({varieties})"
+
 
 class WeatherRule(_Spec):
     """Season weather factor = 1 - frost*frost_days - heat*flower_heat_days + rain*clip(rain_ratio-1),

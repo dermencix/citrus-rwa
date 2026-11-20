@@ -80,6 +80,10 @@ class CropSpecV2(_Model):
     weather_sigma: float = Field(default=0.1, gt=0)
     reference_price: ReferencePriceSpec
     market_series: MarketSeriesSpec | None = None  # real price rows for this crop (M5)
+    # Why `market_series` stands for this crop when it is not the crop's own series (e.g. a variety
+    # priced with its product's national average). Shown with the prices; display only, so it is
+    # left out of `scenario_hash`.
+    market_note: str | None = None
 
     @model_validator(mode="after")
     def _check(self) -> CropSpecV2:
@@ -468,5 +472,7 @@ def scenario_hash(scenario: ScenarioV2) -> str:
             data["hal"].pop(key, None)
     if data["behavior"].get("draws") is None:  # M4 review
         data["behavior"].pop("draws", None)
+    for crop in data["crops"]:  # display only (M5 review): never part of the scenario's identity
+        crop.pop("market_note", None)
     canonical = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

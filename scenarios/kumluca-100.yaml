@@ -67,7 +67,10 @@ crops:
     storage_class: 1
     alternate_bearing: false
     reference_price: { base_sim_per_kg: 30, seasonal_amplitude: 0.15, daily_volatility: 0.025 }
-    market_series: { products: [PORTAKAL], supply: oranges } # kan portakalı hacmi çok düşük: ürün düzeyi
+    market_series: { products: [PORTAKAL], supply: oranges }
+    market_note: >-
+      Kan portakalı için ulusal portakal fiyatı (tüm çeşitler) kullanılıyor: hal.gov.tr'de kan
+      portakalının kendi hacmi haftalık seri için çok düşük.
 
   - id: 4
     code: LEMON

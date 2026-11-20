@@ -162,6 +162,9 @@ class Crop(Base):
     code: Mapped[str] = mapped_column(String(40), unique=True)
     name: Mapped[str] = mapped_column(String(80))
     variety: Mapped[str] = mapped_column(String(80))
+    # Real-data scenarios (M5): which Hal series stands for the crop, and why if it is not its own.
+    market_source: Mapped[str | None] = mapped_column(Text)
+    market_note: Mapped[str | None] = mapped_column(Text)
 
 
 class Orchard(Base):

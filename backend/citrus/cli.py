@@ -446,7 +446,7 @@ def _crop_series(scenario: Path) -> tuple[list[CropSeries], ScenarioV2]:
 
     sc = load_scenario_v2(scenario)
     crops = [
-        CropSeries(code=c.code, name=f"{c.name} · {c.variety}", spec=c.market_series)
+        CropSeries(code=c.code, name=f"{c.name} · {c.variety}", spec=c.market_series, note=c.market_note)
         for c in sc.crops
         if c.market_series is not None
     ]

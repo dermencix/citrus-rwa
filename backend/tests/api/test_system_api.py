@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from citrus.data.specs import MarketSeriesSpec
 from citrus.db.models import ChainEvent, Crop, HarvestReport, IndexerState
 from tests.conftest import FAKE_DEPLOYMENT
 
@@ -32,6 +33,27 @@ def test_crops_are_listed(client: TestClient, db: Session) -> None:
     db.add(Crop(crop_id=1, code="WASHINGTON", name="Portakal", variety="Washington"))
     db.commit()
     assert [c["code"] for c in client.get("/crops").json()] == ["WASHINGTON", "VALENCIA"]
+
+
+def test_crops_say_which_market_their_prices_stand_for(client: TestClient, db: Session) -> None:
+    source = MarketSeriesSpec(products=("PORTAKAL",)).describe()
+    note = "Kan portakalı için ulusal portakal fiyatı kullanılıyor."
+    db.add(
+        Crop(
+            crop_id=3,
+            code="BLOOD_ORANGE",
+            name="Kan portakalı",
+            variety="Moro",
+            market_source=source,
+            market_note=note,
+        )
+    )
+    db.add(Crop(crop_id=1, code="WASHINGTON", name="Portakal", variety="Washington"))
+    db.commit()
+    plain, blood = client.get("/crops").json()
+    assert (plain["market_source"], plain["market_note"]) == (None, None)  # no real-data mapping
+    assert blood["market_source"] == "hal.gov.tr ulusal ortalaması: PORTAKAL (tüm çeşitler)"
+    assert blood["market_note"] == note
 
 
 def _hash(n: int) -> str:

@@ -30,6 +30,7 @@ class CropSeries:
     code: str
     name: str
     spec: MarketSeriesSpec
+    note: str | None = None  # the scenario's `market_note`: why this series stands for the crop
 
 
 @dataclass
@@ -152,6 +153,10 @@ def prices_weekly_real(s: Session, crops: Sequence[CropSeries], prices: PriceSou
             SPLIT,
         ],
     )
+    # Which market each crop's prices stand for, so a reader never takes a proxy for the crop's own.
+    for crop in crops:
+        line = f"`{crop.code}` ({crop.name}): {crop.spec.describe()}."
+        ds.notes.append(line + (f" {crop.note}" if crop.note else ""))
     for crop in crops:
         for p in weekly_real_prices(
             s, crop.spec, base_month=prices.base_month, min_weekly_volume_t=prices.min_weekly_volume_t
@@ -290,9 +295,10 @@ def antalya_hal_daily(s: Session) -> Dataset:
         columns={
             "day": "Bülten günü",
             "product": "Ürün (HKS adına eşlenmiş)",
-            "low_tl": "En düşük, nominal TL/kg",
-            "high_tl": "En yüksek, nominal TL/kg",
-            "mid_tl": "(en düşük + en yüksek) / 2",
+            "unit": "Fiyatın birimi, bültende yazdığı gibi (Kg, Adet, Bağ)",
+            "low_tl": "En düşük, nominal TL / `unit`",
+            "high_tl": "En yüksek, nominal TL / `unit`",
+            "mid_tl": "(en düşük + en yüksek) / 2, TL / `unit`",
         },
         notes=[
             "Arşiv yalnızca Ağustos 2026'dan başlar; seri bugünden itibaren birikir.",
@@ -301,14 +307,38 @@ def antalya_hal_daily(s: Session) -> Dataset:
         ],
     )
     q = (
-        select(MarketPrice.trade_date, MarketPrice.product, MarketPrice.low_price, MarketPrice.high_price)
+        select(
+            MarketPrice.trade_date,
+            MarketPrice.product,
+            MarketPrice.unit,
+            MarketPrice.low_price,
+            MarketPrice.high_price,
+        )
         .where(MarketPrice.source == antalya.SOURCE)
         .order_by(MarketPrice.trade_date, MarketPrice.product)
     )
-    for day, product, lo, hi in s.execute(q):
+    units: dict[str, int] = {}
+    for day, product, unit, lo, hi in s.execute(q):
         mid = (lo + hi) / 2 if lo is not None and hi is not None else None
-        ds.rows.append({"day": day, "product": product, "low_tl": lo, "high_tl": hi, "mid_tl": mid})
+        ds.rows.append(
+            {"day": day, "product": product, "unit": unit, "low_tl": lo, "high_tl": hi, "mid_tl": mid}
+        )
+        units[unit] = units.get(unit, 0) + 1
+    ds.notes.append(_units_note(units))
     return ds
+
+
+def _units_note(units: dict[str, int]) -> str:
+    """The card states the units the export actually holds: prices are per `unit`, not always per kg."""
+    if not units:
+        return "Birim: satır yok."
+    listed = ", ".join(f"{u} ({n} satır)" for u, n in sorted(units.items()))
+    if set(units) == {"Kg"}:
+        return f"Birim: yalnızca {listed}; bütün fiyatlar TL/kg."
+    return (
+        f"Birimler: {listed}. Fiyat `unit` başınadır; TL/kg ile karşılaştırmadan önce "
+        "`unit = Kg` satırlarını süzün."
+    )
 
 
 def build_all(

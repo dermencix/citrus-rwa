@@ -5,6 +5,7 @@ import { ForecastModels, ForecastNote, forecastBand } from "../components/foreca
 import { Badge, Card, Kg, QueryView, Sim, Stat, TableScroll } from "../components/ui";
 import type { S } from "../lib/api";
 import {
+  useCrops,
   useDataSources,
   useForecast,
   useHalProducts,
@@ -172,6 +173,7 @@ function PriceSection({ prices }: { prices: S["PricesOut"] }) {
     .map((d) => ({ x: d.day, y: d.grams }));
   const forecast = useForecast(selected);
   const band = forecast.data ? forecastBand(forecast.data) : undefined;
+  const cropInfo = useCrops().data?.find((c) => c.crop_id === selected);
 
   return (
     <Card
@@ -197,7 +199,7 @@ function PriceSection({ prices }: { prices: S["PricesOut"] }) {
           <div>
             <div className="label">Referans fiyat (SIM/kg)</div>
             <LineChart series={series} band={band} formatY={(v) => formatMilliSim(v)} formatX={shortDay} />
-            <PriceSourceNote days={sourceDays} />
+            <PriceSourceNote days={sourceDays} crop={cropInfo} />
             {forecast.data && <ForecastNote forecast={forecast.data} />}
           </div>
           <div>
@@ -272,7 +274,7 @@ const SOURCE_LABEL: Record<string, string> = {
 };
 
 /** Where the selected crop's reference prices come from (ADR-0003). */
-function PriceSourceNote({ days }: { days: Map<string, number> }) {
+function PriceSourceNote({ days, crop }: { days: Map<string, number>; crop?: S["CropOut"] }) {
   const total = [...days.values()].reduce((a, b) => a + b, 0);
   if (total === 0) return null;
   const parts = [...days.entries()]
@@ -280,11 +282,19 @@ function PriceSourceNote({ days }: { days: Map<string, number> }) {
     .map(([source, n]) => `%${Math.round((100 * n) / total)} ${SOURCE_LABEL[source] ?? "sentetik model"}`);
   const real = days.has("halgov");
   return (
-    <p className="mt-2 text-xs text-stone-500">
-      Kaynak: {parts.join(", ")}.
-      {real &&
-        " Gerçek fiyatlar hal.gov.tr haftalık ortalamasıdır, Ekim 2026 TL'sine çevrilmiştir (1 SIM = 1 TL)."}
-    </p>
+    <div className="mt-2 space-y-1 text-xs text-stone-500">
+      <p>
+        Kaynak: {parts.join(", ")}.
+        {real &&
+          " Gerçek fiyatlar hal.gov.tr haftalık ortalamasıdır, Ekim 2026 TL'sine çevrilmiştir (1 SIM = 1 TL)."}
+      </p>
+      {/* Which market the crop's real prices stand for: from the scenario, not decided here. */}
+      {real && crop?.market_source && (
+        <p data-testid="market-source">
+          Temsil ettiği piyasa: {crop.market_source}.{crop.market_note && ` ${crop.market_note}`}
+        </p>
+      )}
+    </div>
   );
 }
 

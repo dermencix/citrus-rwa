@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from citrus.data.baseline import same_week_last_year, score, score_common
 from citrus.data.check import find_outliers, run_check
-from citrus.data.datasets import CropSeries, build_all
+from citrus.data.datasets import CropSeries, antalya_hal_daily, build_all
 from citrus.data.series import (
     WeekPoint,
     content_hash,
@@ -227,7 +227,14 @@ def test_baseline_common_weeks_use_only_the_intersection_and_report_coverage() -
 
 def test_build_all_writes_csv_and_cards(market: Session, tmp_path: Path) -> None:
     weather(market, date(2020, 10, 1), date(2022, 3, 31))
-    crops = [CropSeries("WASHINGTON", "Portakal · Washington", MarketSeriesSpec(products=("PORTAKAL",)))]
+    crops = [
+        CropSeries(
+            "BLOOD_ORANGE",
+            "Kan portakalı · Moro",
+            MarketSeriesSpec(products=("PORTAKAL",)),
+            note="Kan portakalı için ulusal portakal fiyatı kullanılıyor.",
+        )
+    ]
     built = build_all(
         market,
         tmp_path,
@@ -252,6 +259,11 @@ def test_build_all_writes_csv_and_cards(market: Session, tmp_path: Path) -> None
     assert len(weekly) == 4  # header + 3 weeks
     card = (tmp_path / "prices_weekly_real.md").read_text(encoding="utf-8")
     assert "Satır:** 3" in card and "2024-01-22 → 2024-03-04" in card
+    # The card says which market the crop's prices stand for, with the scenario's note.
+    assert (
+        "`BLOOD_ORANGE` (Kan portakalı · Moro): hal.gov.tr ulusal ortalaması: PORTAKAL (tüm çeşitler). "
+        "Kan portakalı için ulusal portakal fiyatı kullanılıyor." in card
+    )
     # A filled-in yield file is kept on the next build.
     (tmp_path / "yield_annual.csv").write_text("year\n2020\n", encoding="utf-8")
     build_all(
@@ -263,6 +275,36 @@ def test_build_all_writes_csv_and_cards(market: Session, tmp_path: Path) -> None
         weather_years=range(2021, 2022),
     )
     assert (tmp_path / "yield_annual.csv").read_text(encoding="utf-8") == "year\n2020\n"
+
+
+def _antalya(day: date, product: str, unit: str) -> MarketPrice:
+    return MarketPrice(
+        source="antalya",
+        trade_date=day,
+        product=product,
+        variety="",
+        kind="unknown",
+        unit=unit,
+        low_price=Decimal(10),
+        high_price=Decimal(20),
+        raw_file=f"{day}.pdf",
+    )
+
+
+def test_antalya_export_carries_the_unit_and_the_card_lists_the_units(db: Session) -> None:
+    db.add_all([_antalya(date(2026, 8, 3), "LİMON", "Kg"), _antalya(date(2026, 8, 4), "LİMON", "Kg")])
+    db.flush()
+    ds = antalya_hal_daily(db)
+    assert [r["unit"] for r in ds.rows] == ["Kg", "Kg"] and ds.rows[0]["mid_tl"] == Decimal(15)
+    assert list(ds.columns)[:3] == ["day", "product", "unit"]
+    assert "Birim: yalnızca Kg (2 satır); bütün fiyatlar TL/kg." in ds.card()
+    # Rows priced per piece or bunch: the card lists every unit and says prices are per `unit`.
+    db.add_all([_antalya(date(2026, 8, 4), "MAYDANOZ", "Bağ"), _antalya(date(2026, 8, 5), "AYVA", "Adet")])
+    db.flush()
+    card = antalya_hal_daily(db).card()
+    assert "Birimler: Adet (1 satır), Bağ (1 satır), Kg (2 satır)." in card
+    assert "yalnızca Kg" not in card and "`unit = Kg` satırlarını süzün" in card
+    assert "En düşük, nominal TL / `unit`" in card
 
 
 # ---------------------------------------------------------------------------- outliers are as-of

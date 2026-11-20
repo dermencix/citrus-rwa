@@ -284,7 +284,16 @@ class Simulator:
                     )
                 )
             for c in sc.crops:
-                s.merge(Crop(crop_id=c.id, code=c.code, name=c.name, variety=c.variety))
+                s.merge(
+                    Crop(
+                        crop_id=c.id,
+                        code=c.code,
+                        name=c.name,
+                        variety=c.variety,
+                        market_source=c.market_series.describe() if c.market_series else None,
+                        market_note=c.market_note,
+                    )
+                )
             o = sc.orchard
             s.merge(
                 Orchard(
