@@ -129,6 +129,21 @@ def test_run_reports_operational_measures(first_run: RunResult, engine: Engine) 
         assert row.summary["operations"] == ops
 
 
+def test_feed_reports_count_the_admin_path_off_the_hash(first_run: RunResult, engine: Engine) -> None:
+    """The simulated feeder may let the admin write a jump over the deviation limit; the run reports
+    how often, and the count agrees with the hashed records and the indexed chain."""
+    paths = [r[4] for r in first_run.summary["records"]["feed_reports"]]
+    assert first_run.feed_paths == {"submit": paths.count("submit"), "admin": paths.count("admin")}
+    assert sum(first_run.feed_paths.values()) == len(paths) > 0
+    assert "feed_paths" not in json.dumps(first_run.summary)
+    with session_scope(engine) as s:
+        reports_on_chain = list(s.scalars(select(PriceFeedReport)))
+        row = s.get(SimulationRun, first_run.run_id)
+    assert len(reports_on_chain) == len(paths)
+    assert sum(r.admin_override for r in reports_on_chain) == first_run.feed_paths["admin"]
+    assert row is not None and row.summary is not None and row.summary["feed_paths"] == first_run.feed_paths
+
+
 def test_summary_is_unchanged_since_m5(first_run: RunResult) -> None:
     assert first_run.summary_hash == PINNED_SMALL_SUMMARY
 

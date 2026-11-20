@@ -226,6 +226,12 @@ def simulate(
     typer.echo(f"özet hash: {result.summary_hash}")
     for line in operations.summary_lines(result.operations):
         typer.echo(line)
+    if any(result.feed_paths.values()):
+        paths = result.feed_paths
+        typer.echo(
+            f"fiyat feed'i: {paths['submit']} imzalı rapor, {paths['admin']} rapor admin yolundan "
+            "(sapma sınırını aştığı için)"
+        )
     if result.complete:
         out = settings.data_dir / "plan" / "runs"
         out.mkdir(parents=True, exist_ok=True)
@@ -509,8 +515,15 @@ def feed_publish(
     price_per_kg: str = typer.Option(..., help="Reference price in SIM per kg, e.g. 27.5"),
     note: str = typer.Option("", help="Free text stored in the evidence"),
     sync: bool = typer.Option(True, help="Also sync the Hal to the new price"),
+    admin_override: bool = typer.Option(
+        False, "--admin-override", help="Let the oracle admin write a price over the deviation limit"
+    ),
+    reason: str = typer.Option(
+        "", help="Why the override (required with --admin-override; kept in the evidence)"
+    ),
 ) -> None:
-    """Sign a reference price with the feeder account and relay it to the feed (today's SimClock day)."""
+    """Sign a reference price with the feeder account and relay it to the feed (today's SimClock day).
+    A price over the feed's deviation limit is refused unless --admin-override and --reason are given."""
     from decimal import Decimal
 
     from citrus.data.series import wei_per_gram
@@ -518,28 +531,52 @@ def feed_publish(
     from citrus.indexer.service import make_registry
     from citrus.oracle.feeder import Feeder, FeederError, Report
 
+    reason = reason.strip()
+    if admin_override and not reason:
+        typer.echo("error: --admin-override needs --reason", err=True)
+        raise typer.Exit(1)
+    if reason and not admin_override:
+        typer.echo("error: --reason only goes with --admin-override", err=True)
+        raise typer.Exit(1)
     settings = get_settings()
     registry = make_registry(settings)
     accounts = list(registry.w3.eth.accounts)  # Anvil's unlocked accounts
     feeder = Feeder(registry, get_engine(), accounts[FEEDER_ANVIL_INDEX], admin=accounts[0])
     day = registry.contract("SimClock").functions.today().call()
     price = wei_per_gram(Decimal(price_per_kg))
-    evidence = {"kind": "manual", "crop": crop, "grade": grade, "day": day, "price_sim_per_kg": price_per_kg}
+    over_limit = not feeder.within_deviation(Report(crop, grade, day, price, "0x" + "00" * 32))
+    if over_limit and not admin_override:
+        typer.echo(
+            f"error: {price_per_kg} SIM/kg is over the feed's deviation limit for crop {crop} grade {grade}; "
+            'nothing was published. To let the oracle admin write it: --admin-override --reason "..."',
+            err=True,
+        )
+        raise typer.Exit(1)
+    evidence: dict[str, object] = {
+        "kind": "manual",
+        "crop": crop,
+        "grade": grade,
+        "day": day,
+        "price_sim_per_kg": price_per_kg,
+    }
     if note:
         evidence["note"] = note
+    if over_limit:
+        evidence["admin_override"] = {"reason": reason}  # traceable through the report's sourceHash
     source_hash = feeder.store_evidence(evidence)
     try:
-        path = feeder.publish(Report(crop, grade, day, price, source_hash))
+        path = feeder.publish(Report(crop, grade, day, price, source_hash), admin_reason=reason or None)
         if sync:
             feeder.sync_hal(crop, grade)
     except FeederError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(1) from exc
-    how = (
-        "signed by the feeder"
-        if path == "submit"
-        else "written by the oracle admin (over the deviation limit)"
-    )
+    if path == "submit":
+        how = "signed by the feeder"
+        if admin_override:
+            how += " (within the deviation limit: the override was not needed and not used)"
+    else:
+        how = f"written by the oracle admin over the deviation limit, reason: {reason}"
     typer.echo(
         f"day {day}: crop {crop} grade {grade} = {price_per_kg} SIM/kg, {how}; sourceHash {source_hash}"
     )

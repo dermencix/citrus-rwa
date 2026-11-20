@@ -109,7 +109,7 @@ uv run citrus data ingest [kaynak]   # data/raw -> Postgres (değişmeyen dosya 
 uv run citrus data check             # aykırı değerler, kapsam, sorunlar (kritikte exit 1)
 uv run citrus data build            # AI veri setleri + veri kartları -> data/datasets/
 uv run citrus data baseline         # naif haftalık fiyat tahmini, zamansal bölmede MAE/MAPE
-uv run citrus feed publish --crop 1 --grade 1 --price-per-kg 27.5   # feeder imzalı Hal fiyatı (yerel)
+uv run citrus feed publish --crop 1 --grade 1 --price-per-kg 27.5   # feeder imzalı Hal fiyatı (yerel); sapma sınırını aşan fiyat yalnızca --admin-override --reason "..." ile
 uv run citrus ml run                # fiyat tahmini: bütün kesimlerde eğit, değerlendir, tahminleri + model kartlarını yaz (~1,5 dk)
 uv run citrus ml report             # son değerlendirmenin özet tablosu
 uv run citrus ml ablation           # hangi veri grubu işe yarıyor: grup setleri başına aynı değerlendirme (~8 dk, kaydetmez)

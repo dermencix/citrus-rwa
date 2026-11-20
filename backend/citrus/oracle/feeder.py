@@ -120,13 +120,19 @@ class Feeder:
         max_bps = self._read(self.feed.functions.maxDeviationBps())
         return abs(r.price_per_gram - previous) * BPS <= previous * max_bps
 
-    def publish(self, r: Report) -> Path:
-        """Signs and relays the report; if its jump exceeds the deviation limit, the oracle admin
-        writes it instead (flagged on chain). Raises if neither is possible."""
+    def publish(self, r: Report, *, admin_reason: str | None = None) -> Path:
+        """Signs and relays the report. A jump over the deviation limit is refused unless the caller
+        gives `admin_reason`: then the oracle admin writes it instead (flagged on chain). The admin
+        path is never taken on the caller's behalf without one."""
         if self.within_deviation(r):
             signature = self.sign(r)
             self._send(self.feed.functions.submit(r.as_tuple(), signature), self.signer)
             return "submit"
+        if not (admin_reason and admin_reason.strip()):
+            raise FeederError(
+                f"price jump over the deviation limit for crop {r.crop_id} grade {r.grade}; "
+                "only the oracle admin can write it (give a reason to take that path)"
+            )
         if self.admin is None:
             raise FeederError(
                 f"price jump over the deviation limit for {r.crop_id}/{r.grade} and no oracle admin"

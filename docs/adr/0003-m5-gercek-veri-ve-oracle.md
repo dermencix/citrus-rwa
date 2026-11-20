@@ -49,3 +49,12 @@ v0.1'de fiyat, hava ve verim tamamen sentetikti. Hal referans fiyatını da `PRI
 | Ölçülen değerler | hal.gov.tr, 2017-06-01 – 2026-11-05: 2017/18 – 2025/26 pazarlama yıllarının hepsinde haftaların tamamı kapsanıyor, en uzun boşluk 0–1 gün. 2016/17 (53 haftanın 14'ü kapsanıyor, en uzun boşluk 273 gün) ve henüz bitmemiş 2026/27 havuza girmez. Havuz eski kuralla aynıdır (2017–2025) |
 | Doldurma ölçüsü | Her koşu, ürün başına şu üç değeri bildirir: gerçek fiyatı olmayan gün sayısı, bu günlerin hafta sayısı ve doldurulan haftanın, ölçeklendiği gerçek haftaya en uzak mesafesi (gün). Değerler `simulation_runs.summary.price_fill`'e yazılır ve koşu loguna basılır. Özet hash'ine girmez |
 | Ölçülen değerler | `kumluca-100` (replay, 2024-09-01'den 645 gün): altı üründe de 0 doldurulmuş hafta. Bütün bir yıl tek başına oynatıldığında doldurma yalnızca kaynağın ilk yılında görülür. Washington 2017/18'de 8 hafta doldurulur, gerçek haftaya en çok 28 gün uzaklıkla. Valencia 2017/18'de 2 hafta doldurulur, nar 2018/19'da 1 hafta; ikisinde de uzaklık en çok 7 gün. Öteki yıl ve ürünlerde doldurma yoktur |
+
+## Ek: Elle fiyat yayınında admin yolu (Kasım 2026, M5 incelemesi)
+
+Önceden `citrus feed publish`, sapma sınırını aşan elle girilmiş bir fiyatı kullanıcıya sormadan oracle admin'i üzerinden yazıyordu (`adminSubmit`).
+
+| Konu | Karar |
+|---|---|
+| Elle yayın | Sapma sınırını aşan fiyat varsayılan olarak reddedilir: hiçbir şey yazılmaz, komut exit 1 ile biter. Admin yolu ancak `--admin-override --reason "..."` ile kullanılır. Gerekçesiz override ve override'sız gerekçe de reddedilir. Gerekçe, raporun `sourceHash`'inin gösterdiği kanıt belgesine `admin_override.reason` olarak yazılır, yani `feed_evidence` üzerinden izlenebilir. Zincir yolu ayrıca `admin_override` olarak işaretler. Kontrat değişmedi |
+| Simülasyon | `citrus simulate` koşunun durmaması için admin yolunu otomatik kullanmaya devam eder. Admin ve imzalı rapor sayıları `simulation_runs.summary.feed_paths`'e yazılır ve koşu sonunda basılır; bu sayılar özet hash'ine girmez |

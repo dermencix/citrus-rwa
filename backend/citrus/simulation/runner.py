@@ -154,6 +154,7 @@ class RunResult:
     complete: bool = True  # False: stopped on purpose at `requested_day`, continue in the web app
     operations: dict[str, Any] = field(default_factory=dict)  # operations.build(); off the hash
     price_fill: dict[str, dict[str, int]] = field(default_factory=dict)  # crop -> fill_stats(); off the hash
+    feed_paths: dict[str, int] = field(default_factory=dict)  # feed reports: submit / admin; off the hash
 
 
 class Simulator:
@@ -209,6 +210,7 @@ class Simulator:
         self.weather_years: list[int] = []
         self.price_week: dict[int, dict[int, WeekPoint]] = {}  # crop -> day -> real week behind it
         self.price_real_date: dict[int, dict[int, date]] = {}  # crop -> day -> real date it replays
+        self.feed_paths: dict[str, int] = {"submit": 0, "admin": 0}  # feed reports by path; off the hash
         self.price_fill: dict[str, dict[str, int]] = {}  # crop code -> RealPrices.fill_stats(); off the hash
         self.hal_configured: dict[int, tuple[int, int]] = {}  # crop -> (marketing year, limit)
         has_feeder = any(a.key == "feeder" for a in scenario.actors)
@@ -1040,7 +1042,10 @@ class Simulator:
             source_hash = self.feeder.store_evidence(self.price_evidence(crop, self.today, prices))
             for grade in model.GRADES:
                 report = Report(crop_id, grade, self.today, prices[grade], source_hash)
-                path = self.feeder.publish(report)
+                # The simulated feeder lets the admin write jumps over the deviation limit, so a run
+                # never stalls; how often is reported (`feed_paths`), off the summary hash.
+                path = self.feeder.publish(report, admin_reason="simulation: automatic")
+                self.feed_paths[path] += 1
                 self.feeder.sync_hal(crop_id, grade)
                 self.records["feed_reports"].append([self.today, crop_id, grade, prices[grade], path])
         if self.feeder is not None:
@@ -1482,6 +1487,7 @@ class Simulator:
                 "complete": complete,
                 "operations": ops,
                 "price_fill": self.price_fill,
+                "feed_paths": self.feed_paths,
             }
         return RunResult(
             run_id=run_id,
@@ -1495,4 +1501,5 @@ class Simulator:
             complete=complete,
             operations=ops,
             price_fill=self.price_fill,
+            feed_paths=self.feed_paths,
         )
