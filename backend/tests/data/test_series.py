@@ -136,6 +136,49 @@ def test_season_features_and_weather_factor(db: Session) -> None:
     assert not g.complete  # the 2022/23 winter is not in the data
 
 
+@pytest.mark.parametrize(
+    ("day", "column"),
+    [
+        (date(2022, 1, 20), "tmin"),  # frost window needs Tmin
+        (date(2021, 5, 2), "tmax"),  # flowering window needs Tmax
+        (date(2021, 8, 15), "precipitation"),  # rain window needs rain
+    ],
+)
+def test_a_day_without_its_measurement_makes_the_season_incomplete(
+    db: Session, day: date, column: str
+) -> None:
+    weather(db, date(2019, 10, 1), date(2022, 3, 31))
+    [before] = season_features(db, "kumluca", [2021], reference_years=range(2020, 2022))
+    assert before.complete
+    row = db.get(WeatherDaily, ("kumluca", day))
+    assert row is not None
+    setattr(row, column, None)  # the row exists, the measurement does not
+    db.flush()
+    [f] = season_features(db, "kumluca", [2021], reference_years=range(2020, 2022))
+    assert not f.complete
+
+
+def test_measurements_missing_everywhere_are_not_a_neutral_season(db: Session) -> None:
+    """Every needed day present but empty: the review's case (complete, no frost, factor 1.0)."""
+    weather(db, date(2019, 10, 1), date(2022, 3, 31))
+    for row in db.query(WeatherDaily).filter(WeatherDaily.day >= date(2020, 10, 1)):
+        row.tmax = row.tmin = row.precipitation = None
+    db.flush()
+    [f] = season_features(db, "kumluca", [2021], reference_years=range(2020, 2022))
+    assert not f.complete
+
+
+def test_rain_normal_uses_only_reference_years_with_every_rain_value(db: Session) -> None:
+    weather(db, date(2019, 10, 1), date(2022, 3, 31))
+    [f] = season_features(db, "kumluca", [2021], reference_years=range(2020, 2022))
+    assert f.rain_ratio == Decimal("0.999")  # normal = mean of 366 (2019/20) and 365 (2020/21)
+    # The 2019/20 rain year gets a day without rain: it leaves the normal instead of counting as 365 mm.
+    db.get(WeatherDaily, ("kumluca", date(2019, 12, 1))).precipitation = None  # type: ignore[union-attr]
+    db.flush()
+    [f] = season_features(db, "kumluca", [2021], reference_years=range(2020, 2022))
+    assert f.rain_ratio == Decimal("1.000") and f.complete
+
+
 def test_baseline_scores_by_split() -> None:
     def pt(week: date, real: str, in_season: bool = True) -> WeekPoint:
         return WeekPoint(week, Decimal(real), Decimal(real), Decimal(50_000), 5, in_season, False)

@@ -186,7 +186,7 @@ class SeasonFeatures:
     flower_heat_days: int  # Tmax >= 35 degC, Apr-May year
     rain_mm: Decimal
     rain_ratio: Decimal | None  # rain / mean rain of the reference years
-    complete: bool  # every day of the three windows is present
+    complete: bool  # every day has its window's measurement: Tmin (frost), Tmax (flower), rain
 
 
 def _windows(year: int) -> dict[str, tuple[date, date]]:
@@ -218,11 +218,15 @@ def season_features(
     def span(a: date, b: date) -> list[date]:
         return [a + timedelta(days=i) for i in range((b - a).days + 1)]
 
+    def measured(days: list[date], column: int) -> bool:
+        # A row without the measurement (an incomplete source answer) counts as a missing day.
+        return all(d in weather and weather[d][column] is not None for d in days)
+
     def rain(year: int) -> tuple[Decimal, bool]:
         a, b = _windows(year)["rain"]
         days = span(a, b)
         total = sum((weather[d][2] or Decimal(0)) for d in days if d in weather)
-        return Decimal(total), all(d in weather for d in days)
+        return Decimal(total), measured(days, 2)
 
     ref = [r for r, ok in (rain(y) for y in reference_years) if ok]
     normal = sum(ref, Decimal(0)) / len(ref) if ref else None
@@ -239,7 +243,7 @@ def season_features(
             if d in weather and weather[d][0] is not None and weather[d][0] >= 35  # type: ignore[operator]
         )
         rain_mm, rain_ok = rain(year)
-        complete = rain_ok and all(d in weather for d in frost_days_list + flower_days)
+        complete = rain_ok and measured(frost_days_list, 1) and measured(flower_days, 0)
         out.append(
             SeasonFeatures(
                 location=location,

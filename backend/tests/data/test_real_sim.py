@@ -136,6 +136,12 @@ def test_weather_replay_cycles_years_and_needs_complete_data(db: Session) -> Non
     missing = sc.model_copy(update={"weather": WeatherSourceSpec(mode="replay", years=(2023,))})
     with pytest.raises(real.RealDataError, match="incomplete"):
         real.season_weather(db, missing, 0)
+    # A row with an empty measurement is not a measured day: replay refuses the season.
+    db.get(WeatherDaily, ("kumluca", date(2022, 1, 20))).tmin = None  # type: ignore[union-attr]
+    db.flush()
+    with pytest.raises(real.RealDataError, match="incomplete"):
+        real.season_weather(db, sc, 0)
+    assert real.season_weather(db, sc, 1)[1] == 2020  # the other year is unaffected
 
 
 def test_dated_weather_uses_the_real_marketing_year_and_can_leave_out_frost(db: Session) -> None:
