@@ -114,6 +114,7 @@ uv run citrus feed sync --crop 1 --grade 1   # yalnızca Hal'i feed'in son fiyat
 uv run citrus ml run                # fiyat tahmini: bütün kesimlerde eğit, değerlendir, tahminleri + model kartlarını yaz (~1,5 dk)
 uv run citrus ml report             # son değerlendirmenin özet tablosu
 uv run citrus ml ablation           # hangi veri grubu işe yarıyor: grup setleri başına aynı değerlendirme (~8 dk, kaydetmez)
+uv run citrus ml cpi-lag            # TÜFE yayın gecikmesi deneyi: saklanan seri ile karar günü serisi (kaydetmez) -> data/ml/cpi-lag.txt
 uv run citrus risk sensitivity      # hasat riski kuralları: tornado + Sobol (~4 dk) -> data/risk/sensitivity.md
 uv run citrus risk check            # hava sinyalleri ile USDA ulusal rekoltesi (kaba kontrol) -> data/risk/check.md
 uv run citrus risk calendar         # haftalık don / yağış / sıcak olasılığı

@@ -718,6 +718,60 @@ def ml_ablation(
     typer.echo(f"written to {out / 'ablation.txt'}")
 
 
+@ml_app.command("cpi-lag")
+def ml_cpi_lag(
+    scenario: Path = typer.Option(DEFAULT_DATA_SCENARIO, help="Scenario with the crops' market_series"),
+    seed: int = typer.Option(0, help="CatBoost random seed"),
+) -> None:
+    """Experiment: the stored series against one deflated only with the CPI published by each week's
+    decision day (nothing is stored; writes data/ml/cpi-lag.txt). Choose on validation only."""
+    from citrus.data.series import cpi_by_month, weekly_real_prices
+    from citrus.db.session import session_scope
+    from citrus.ml import cpi_lag, evaluate, store
+    from citrus.ml.features import DEFAULT_GROUPS, CropWeeks
+    from citrus.simulation.scenario import load_scenario_v2
+
+    sc = load_scenario_v2(scenario)
+    with session_scope() as s:
+        s.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        crops, ctx, data_hash = store.load_inputs(s, sc)
+        cpi = cpi_by_month(s)
+        realtime = [
+            CropWeeks.from_points(
+                c.code,
+                cpi_lag.realtime_points(
+                    weekly_real_prices(
+                        s,
+                        c.market_series,
+                        base_month=sc.prices.base_month,
+                        min_weekly_volume_t=sc.prices.min_weekly_volume_t,
+                    ),
+                    cpi,
+                    sc.prices.base_month,
+                ),
+            )
+            for c in sc.crops
+            if c.market_series is not None
+        ]
+    ctx = ctx.with_groups(DEFAULT_GROUPS)
+    typer.echo("… stored series")
+    final = evaluate.run(crops, ctx, data_hash=data_hash, seed=seed)
+    typer.echo("… real-time CPI series")
+    rt = evaluate.run(realtime, cpi_lag.realtime_context(ctx, realtime), data_hash=data_hash, seed=seed)
+    lines = cpi_lag.report_lines(
+        cpi_lag.compare(final, rt, final.selected),
+        final.selected,
+        rt.selected,
+        cpi_lag.series_gap(crops, realtime),
+    )
+    for line in lines:
+        typer.echo(line)
+    out = get_settings().data_dir / "ml"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "cpi-lag.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    typer.echo(f"written to {out / 'cpi-lag.txt'}")
+
+
 @ml_app.command("report")
 def ml_report() -> None:
     """Print the latest stored evaluation."""

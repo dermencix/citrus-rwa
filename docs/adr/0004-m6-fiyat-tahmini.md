@@ -71,3 +71,16 @@ Projenin verisinde ölçüm (126.082 hal satırı, kumluca-100'ün 6 ürünü):
 - Eski kuralda 484 satır aykırıydı; bunların 308'inin işareti, satırın haftası bittiğinde bilinen ile sonradan bilinen arasında farklıydı. Bu yüzden 138 haftalık fiyat sonradan değişiyordu (ürün başına 2–72). En büyük farklar Valencia'da %48, narda %46.
 - Yeni kural 704 satırı işaretliyor (%0,56). Eski kuralla karşılaştırıldığında 210 haftanın fiyatı farklı; farkların çoğu %1'in altında, en büyüğü narda %18.
 - `citrus ml run` (değerlendirme #5 → #6): seçilen aile üç ufukta da `combo` kaldı. `combo` test MAE'si 3,36 / 5,00 / 6,10 → 3,35 / 5,00 / 6,07 TL/kg (1 / 4 / 8 hafta). Bütün ailelerde doğrulama/test MAE farkı en çok 0,14, 2026 son kontrolünde 0,26 TL/kg; aralık kapsamaları ±0,04 içinde.
+
+## Ek: TÜFE yayın gecikmesinin ölçülen etkisi (Kasım 2026, M5 incelemesi)
+
+"Kabul edilen küçük sızıntı" maddesi ölçüldü. `citrus ml cpi-lag` iki seri için aynı değerlendirmeyi koşar. Deneydir: `ml_evaluations` ve `price_forecasts`'e yazmaz, raporu `data/ml/cpi-lag.txt`'ye yazar.
+
+| Konu | Sonuç |
+|---|---|
+| Gerçek zamanlı seri | Her hafta, karar gününde (haftanın bittiği günün ertesi) yayımlanmış en son TÜFE'yle deflate edilir. TCMB kaynağında yayın tarihi yok, bu yüzden sabit bir kural kullanıldı: m ayının TÜFE'si m+1 ayının 3'ünde yayımlanır. Seri katıdır: bir hafta, doğru endeks sonradan çıksa da kendi karar günündeki deflatörü korur. İki seri arasındaki fark ortalama \|log oran\| 0,023, en çok 0,127 |
+| Yöntem | Aynı seed, aynı kesimler ve aileler, varsayılan değişken grupları. Seçim yalnızca doğrulamaya bakar. İki seri de üç ufukta `combo`'yu seçer. Gerçek zamanlı serinin tahminleri, saklanan serinin gerçekleşen oranı ve origin fiyatıyla, aynı satırlarda ölçüldü. Sonuçlar ay sınırını geçen ve geçmeyen tahminler olarak ayrıldı |
+| 1 hafta (MAE, TL/kg) | Doğrulama: aynı ay 2,663 → 2,690, ay geçişi 2,591 → 2,608. Test: aynı ay 3,269 → 3,276, ay geçişi 3,616 → 3,640. Son kontrol: 3,592 → 3,615 ve 3,919 → 3,908 |
+| 4 hafta | Doğrulama, ay geçişi: 4,295 → 4,256. Test, ay geçişi: 4,918 → 4,927. Son kontrol, ay geçişi: 5,407 → 5,528 |
+| 8 hafta (hepsi ay geçişi) | Doğrulama 5,310 → 5,255; test 6,070 → 6,099; son kontrol 7,983 → 8,118 |
+| Sonuç | Doğrulama ve testte fark en çok ±0,04 TL/kg (MAE'nin ~%1'i); işaret de tutarlı değil. Ay sınırını geçen tahminlerde belirgin bir fark yok. Yalnızca 2026 son kontrolünde 4 ve 8 haftada +0,12 / +0,14 (~%2) görülüyor. Seçilen aile değişmiyor. Etki küçüktür; mevcut seri (haftanın kendi ayının TÜFE'si) korunur ve üretim davranışı değişmez. 2026 son kontrolündeki fark ileride yeniden ölçülmelidir |
