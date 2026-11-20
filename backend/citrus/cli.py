@@ -320,6 +320,7 @@ def data_fetch(
     sources = DATA_SOURCES if source == "all" else (source,)
     if any(s not in DATA_SOURCES for s in sources):
         raise typer.BadParameter(f"unknown source {source!r}; choose from {', '.join(DATA_SOURCES)} or all")
+    failed: list[str] = []  # files that could not be fetched; the rest of the range is still fetched
     try:
         for name in sources:
             if name == "halgov":
@@ -336,6 +337,7 @@ def data_fetch(
                         store, client, loc, first or openmeteo.FIRST_DAY, _parse_day(end), today=today
                     )
                     typer.echo(f"weather {loc}: {r.summary()}")
+                    failed += [f"weather {loc} {f}" for f in r.failed]
                 continue
             elif name == "weather-hourly":
                 for loc in hourly_location:
@@ -350,6 +352,7 @@ def data_fetch(
                         log=typer.echo,
                     )
                     typer.echo(f"weather-hourly {loc}: {r.summary()}")
+                    failed += [f"weather-hourly {f}" for f in r.failed]
                 continue
             elif name == "fx":
                 r = fetch.fetch_fx(store, client)
@@ -358,9 +361,16 @@ def data_fetch(
             else:
                 r = fetch.fetch_cpi(store, client)
             typer.echo(f"{name}: {r.summary()}")
+            failed += [f"{name} {f}" for f in r.failed]
     except SourceError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(1) from exc
+    if failed:
+        # Days without data are not failures; these are, and a plain rerun fetches them again.
+        typer.echo(f"{len(failed)} failed (not cached, run again to retry):", err=True)
+        for f in failed:
+            typer.echo(f"  {f}", err=True)
+        raise typer.Exit(1)
 
 
 @data_app.command("ingest")

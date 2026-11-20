@@ -35,7 +35,9 @@ def _days(start: date, end: date) -> list[date]:
 def fetch_halgov(
     store: RawStore, client: PoliteClient, start: date, end: date, *, today: date, log: Log = print
 ) -> FetchResult:
-    """Bulletins for trade days `start..end` (each bulletin is dated the day after its trades)."""
+    """Bulletins for trade days `start..end` (each bulletin is dated the day after its trades). A
+    failed day is reported in `failed` and not cached, so the next run tries it again. A bulletin
+    without citrus rows is saved like any other (the site publishes one every day)."""
     result = FetchResult()
     fetcher = halgov.HalgovFetcher(client)
     start = max(start, halgov.FIRST_DAY)
@@ -50,6 +52,9 @@ def fetch_halgov(
         try:
             data = fetcher.bulletin(bulletin_day)
             parsed = halgov.parse_bulletin(data)
+            if parsed.bulletin_date != bulletin_day:
+                # Never cache it: a cached file is not fetched again, so a rerun could not repair it.
+                raise SourceError(f"the export holds bulletin {parsed.bulletin_date}")
         except SourceError as exc:
             result.failed.append(f"{bulletin_day}: {exc}")
             log(f"  {bulletin_day}: {exc}")

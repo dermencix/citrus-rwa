@@ -136,6 +136,78 @@ def test_halgov_fetcher_rejects_a_banner_for_another_day(tmp_path: Path) -> None
     assert not RawStore(tmp_path).files("halgov")
 
 
+def test_halgov_export_for_another_day_is_not_cached_and_a_rerun_fetches_it(tmp_path: Path) -> None:
+    good, bad = date(2024, 1, 2), date(2024, 1, 3)
+    # The form shows the right banner for both days, but the export of the second holds another bulletin.
+    available = {good: halgov_bulletin(good), bad: halgov_bulletin(good)}
+    client, _, _ = client_for(halgov_handler(available))
+    store = RawStore(tmp_path)
+    run = lambda: fetch.fetch_halgov(  # noqa: E731
+        store, client, date(2024, 1, 1), date(2024, 1, 2), today=date(2026, 11, 6), log=lambda _: None
+    )
+    r = run()
+    assert (r.saved, r.skipped, r.missing) == (1, 0, 0)
+    assert len(r.failed) == 1 and r.failed[0].startswith("2024-01-03:") and "2024-01-02" in r.failed[0]
+    assert store.has("halgov", "2024-01-02.xls") and not store.has("halgov", "2024-01-03.xls")
+    # Once the site answers correctly, a plain rerun repairs the day.
+    available[bad] = halgov_bulletin(bad)
+    again = run()
+    assert (again.saved, again.skipped, again.failed) == (1, 1, [])
+    assert halgov.parse_bulletin(store.load("halgov", "2024-01-03.xls") or b"").bulletin_date == bad
+
+
+def test_halgov_bulletin_without_citrus_is_saved_not_failed(tmp_path: Path) -> None:
+    day = date(2024, 1, 2)
+    client, _, _ = client_for(halgov_handler({day: halgov_bulletin(day, rows=[])}))
+    store = RawStore(tmp_path)
+    r = fetch.fetch_halgov(store, client, date(2024, 1, 1), date(2024, 1, 1), today=date(2026, 11, 6))
+    assert (r.saved, r.failed) == (1, [])
+    assert store.has("halgov", "2024-01-02.xls")
+
+
+def _data_fetch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, handler: Any, *args: str) -> Any:
+    from types import SimpleNamespace
+
+    from typer.testing import CliRunner
+
+    from citrus import cli
+    from citrus.data import http
+
+    monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(http, "make_client", lambda _settings: client_for(handler)[0])
+    return CliRunner().invoke(cli.app, ["data", "fetch", *args])
+
+
+def test_data_fetch_exits_non_zero_when_a_file_failed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    good, bad = date(2024, 1, 2), date(2024, 1, 3)
+    available = {good: halgov_bulletin(good), bad: halgov_bulletin(good)}
+    args = ("halgov", "--from", "2024-01-01", "--to", "2024-01-02")
+    result = _data_fetch(monkeypatch, tmp_path, halgov_handler(available), *args)
+    assert result.exit_code == 1
+    assert "1 saved, 0 already cached, 0 without data, 1 failed" in result.output
+    assert "1 failed (not cached, run again to retry)" in result.output
+    assert "halgov 2024-01-03:" in result.output
+    # The rerun fetches only the failed day and succeeds.
+    available[bad] = halgov_bulletin(bad)
+    result = _data_fetch(monkeypatch, tmp_path, halgov_handler(available), *args)
+    assert result.exit_code == 0, result.output
+    assert "halgov: 1 saved, 1 already cached, 0 without data" in result.output
+
+
+def test_data_fetch_days_without_a_bulletin_are_not_failures(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def handle(method: str, url: str, kwargs: dict[str, Any]) -> FakeResponse:
+        return FakeResponse('{"d":{"Mesaj":"Fiyat listesi bulunamadı."}}')  # no PDF for these days
+
+    args = ("antalya", "--from", "2026-11-01", "--to", "2026-11-02")
+    result = _data_fetch(monkeypatch, tmp_path, handle, *args)
+    assert result.exit_code == 0, result.output
+    assert "antalya: 0 saved, 0 already cached, 2 without data" in result.output
+
+
 # ---------------------------------------------------------------------------- Antalya
 
 
