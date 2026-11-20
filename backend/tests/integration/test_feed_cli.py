@@ -1,5 +1,6 @@
-"""`citrus feed publish` on a real chain: a manual price over the deviation limit is refused unless
-the user explicitly takes the oracle admin path with a reason, which is kept in the evidence."""
+"""`citrus feed publish` and `citrus feed sync` on a real chain. A manual price over the deviation
+limit is refused unless the user explicitly takes the oracle admin path with a reason, which is kept
+in the evidence; a report whose Hal sync failed stays on the feed and `feed sync` finishes it."""
 
 from collections.abc import Iterator
 from typing import Any
@@ -115,3 +116,39 @@ def test_a_price_over_the_limit_needs_an_explicit_override(chain: LocalChain, en
     assert hal_reference(engine, chain)[1] is False
     configure_hal(chain)  # a reference set by hand again: no feed path
     assert hal_reference(engine, chain) == (None, None)
+
+
+def test_a_failed_sync_leaves_the_price_on_the_feed_and_feed_sync_finishes_it(
+    chain: LocalChain, engine: Engine
+) -> None:
+    # The Hal does not buy crop 1 grade 2 yet: the report goes on chain, the sync reverts.
+    result = publish("--price-per-kg", "12.5")
+    assert result.exit_code == 1
+    assert "published: day 0, crop 1 grade 2 = 12.5 SIM/kg, signed by the feeder; tx 0x" in result.output
+    assert "the price is on the feed (day 0), but the Hal was not synced" in result.output
+    assert "(ProductNotConfigured)" in result.output
+    assert "citrus feed sync --crop 1 --grade 2" in result.output
+    [report] = feed_reports(engine, chain)
+    assert report.price_per_gram == 125 * 10**14
+    # Publishing it again the same day is what the message warns about: the feed refuses it.
+    again = publish("--price-per-kg", "12.5")
+    assert again.exit_code == 1
+    assert "nothing was published" in again.output and "(StaleReport)" in again.output
+    assert len(feed_reports(engine, chain)) == 1
+
+    # Once the Hal buys the product (reference set by hand), `feed sync` does only the second step.
+    configure_hal(chain)
+    synced = CliRunner().invoke(cli.app, ["feed", "sync", "--crop", "1", "--grade", "2"])
+    assert synced.exit_code == 0, synced.output
+    assert f"reference {125 * 10**14} wei/g = feed price of day 0" in synced.output
+    assert hal_reference(engine, chain) == (report.source_hash, False)
+    hal = chain.registry.contract("HalBuyer")
+    assert hal.functions.product(1, 2).call()[0] == report.price_per_gram
+    assert len(feed_reports(engine, chain)) == 1  # no new report
+
+
+def test_feed_sync_without_a_feed_price_fails_clearly(chain: LocalChain) -> None:
+    configure_hal(chain)
+    result = CliRunner().invoke(cli.app, ["feed", "sync", "--crop", "1", "--grade", "2"])
+    assert result.exit_code == 1
+    assert "the Hal was not synced" in result.output and "(FeedNotFresh)" in result.output

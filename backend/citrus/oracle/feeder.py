@@ -14,7 +14,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Engine
 from web3 import Web3
 
-from citrus.chain.registry import Registry, call, transact
+from citrus.chain.registry import Registry, RpcError, call, encode_call, rpc, send_transaction
 from citrus.db.models import FeedEvidence
 from citrus.db.session import session_scope
 from citrus.domain.evidence import evidence_hash
@@ -78,6 +78,17 @@ def typed_data(chain_id: int, feed_address: str, r: Report) -> dict[str, Any]:
 Path = Literal["submit", "admin"]
 
 
+def _custom_error(fn: Any, message: str) -> str:
+    """` (ErrorName)` if `message` carries the selector of one of the contract's custom errors."""
+    for item in fn.contract_abi:
+        if item.get("type") != "error":
+            continue
+        signature = f"{item['name']}({','.join(i['type'] for i in item.get('inputs', []))})"
+        if Web3.keccak(text=signature)[:4].hex().removeprefix("0x") in message.lower():
+            return f" ({item['name']})"
+    return ""
+
+
 class Feeder:
     def __init__(self, registry: Registry, engine: Engine, signer: str, *, admin: str | None = None) -> None:
         if registry.deployment.chain_id != ANVIL_CHAIN_ID or registry.w3.eth.chain_id != ANVIL_CHAIN_ID:
@@ -86,9 +97,11 @@ class Feeder:
         self.engine = engine
         self.feed = registry.contract("CitrusPriceFeed")
         self.hal = registry.contract("HalBuyer")
+        self.clock = registry.contract("SimClock")
         self.signer = Web3.to_checksum_address(signer)
         self.admin = Web3.to_checksum_address(admin) if admin else None
         self.tx_count = 0
+        self.last_tx = ""  # hash of the last transaction sent
 
     def store_evidence(self, payload: dict[str, Any]) -> str:
         source_hash = evidence_hash(payload)
@@ -140,16 +153,48 @@ class Feeder:
         self._send(self.feed.functions.adminSubmit(r.as_tuple()), self.admin)
         return "admin"
 
-    def sync_hal(self, crop_id: int, grade: int, caller: str | None = None) -> None:
-        self._send(
+    def sync_hal(self, crop_id: int, grade: int, caller: str | None = None) -> str:
+        """Copies the feed's latest price for (crop, grade) into the Hal; returns the tx hash. A
+        separate transaction from the report: after a failed sync, run it again on its own."""
+        return self._send(
             self.hal.functions.syncFromFeed(crop_id, grade), Web3.to_checksum_address(caller or self.signer)
         )
 
-    def _send(self, fn: Any, sender: str) -> None:
-        # Raw JSON-RPC, as the simulation sends (citrus.chain.registry.transact).
-        if not transact(self.w3, fn, sender):
-            raise FeederError(f"tx reverted: {fn.fn_name}")
+    def latest(self, crop_id: int, grade: int) -> tuple[int, int, str]:
+        """The feed's latest (price per gram, day, source hash) for (crop, grade); price 0 if none."""
+        price, day, source_hash = self._read(self.feed.functions.latest(crop_id, grade))
+        return int(price), int(day), "0x" + bytes(source_hash).hex()
+
+    def today(self) -> int:
+        """The chain's SimClock day: the day a report published now carries."""
+        return int(self._read(self.clock.functions.today()))
+
+    def hal_reference(self, crop_id: int, grade: int) -> int:
+        """The Hal's current reference price per gram for (crop, grade)."""
+        return int(self._read(self.hal.functions.product(crop_id, grade))[0])
+
+    def _send(self, fn: Any, sender: str) -> str:
+        # Raw JSON-RPC, as the simulation sends (citrus.chain.registry.transact). A call that would
+        # revert is refused by the node's estimate; name the contract's custom error if it is one.
+        try:
+            tx_hash, ok = send_transaction(self.w3, fn, sender)
+        except RpcError as exc:
+            raise FeederError(f"{fn.fn_name} reverted{_custom_error(fn, str(exc))}") from exc
+        if not ok:
+            # Anvil mines a reverting transaction; replaying it as a call returns the revert data.
+            try:
+                rpc(
+                    self.w3,
+                    "eth_call",
+                    [{"from": sender, "to": fn.address, "data": encode_call(fn)}, "latest"],
+                )
+                reason = ""
+            except RpcError as exc:
+                reason = _custom_error(fn, str(exc))
+            raise FeederError(f"{fn.fn_name} reverted{reason}; tx {tx_hash}")
         self.tx_count += 1
+        self.last_tx = tx_hash
+        return tx_hash
 
     def _read(self, fn: Any) -> Any:
         return call(self.w3, fn)

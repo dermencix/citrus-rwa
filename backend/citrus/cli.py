@@ -527,9 +527,7 @@ def feed_publish(
     from decimal import Decimal
 
     from citrus.data.series import wei_per_gram
-    from citrus.db.session import get_engine
-    from citrus.indexer.service import make_registry
-    from citrus.oracle.feeder import Feeder, FeederError, Report
+    from citrus.oracle.feeder import FeederError, Report
 
     reason = reason.strip()
     if admin_override and not reason:
@@ -538,11 +536,12 @@ def feed_publish(
     if reason and not admin_override:
         typer.echo("error: --reason only goes with --admin-override", err=True)
         raise typer.Exit(1)
-    settings = get_settings()
-    registry = make_registry(settings)
-    accounts = list(registry.w3.eth.accounts)  # Anvil's unlocked accounts
-    feeder = Feeder(registry, get_engine(), accounts[FEEDER_ANVIL_INDEX], admin=accounts[0])
-    day = registry.contract("SimClock").functions.today().call()
+    try:
+        feeder = _feeder()
+    except FeederError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    day = feeder.today()
     price = wei_per_gram(Decimal(price_per_kg))
     over_limit = not feeder.within_deviation(Report(crop, grade, day, price, "0x" + "00" * 32))
     if over_limit and not admin_override:
@@ -566,10 +565,8 @@ def feed_publish(
     source_hash = feeder.store_evidence(evidence)
     try:
         path = feeder.publish(Report(crop, grade, day, price, source_hash), admin_reason=reason or None)
-        if sync:
-            feeder.sync_hal(crop, grade)
     except FeederError as exc:
-        typer.echo(f"error: {exc}", err=True)
+        typer.echo(f"error: nothing was published: {exc}", err=True)
         raise typer.Exit(1) from exc
     if path == "submit":
         how = "signed by the feeder"
@@ -577,9 +574,65 @@ def feed_publish(
             how += " (within the deviation limit: the override was not needed and not used)"
     else:
         how = f"written by the oracle admin over the deviation limit, reason: {reason}"
+    # The report is on chain now, whatever happens to the sync: say so before trying it.
     typer.echo(
-        f"day {day}: crop {crop} grade {grade} = {price_per_kg} SIM/kg, {how}; sourceHash {source_hash}"
+        f"published: day {day}, crop {crop} grade {grade} = {price_per_kg} SIM/kg, {how}; "
+        f"tx {feeder.last_tx}; sourceHash {source_hash}"
     )
+    if sync:
+        _feed_sync(feeder, crop, grade, published_day=day)
+
+
+def _feeder() -> Any:
+    """The local feeder actor (Anvil accounts 17 and 0; no keys). Raises FeederError off 31337."""
+    from citrus.db.session import get_engine
+    from citrus.indexer.service import make_registry
+    from citrus.oracle.feeder import Feeder
+
+    registry = make_registry(get_settings())
+    accounts = list(registry.w3.eth.accounts)  # Anvil's unlocked accounts
+    return Feeder(registry, get_engine(), accounts[FEEDER_ANVIL_INDEX], admin=accounts[0])
+
+
+def _feed_sync(feeder: Any, crop: int, grade: int, *, published_day: int | None = None) -> None:
+    """Syncs the Hal to the feed's latest (crop, grade) price; on failure explains and exits 1."""
+    from citrus.oracle.feeder import FeederError
+
+    try:
+        tx = feeder.sync_hal(crop, grade)
+    except FeederError as exc:
+        if published_day is not None:
+            typer.echo(
+                f"error: the price is on the feed (day {published_day}), but the Hal was not synced: {exc}. "
+                "Do not publish it again (the feed takes one report per day); once the cause is fixed, "
+                f"run: citrus feed sync --crop {crop} --grade {grade}",
+                err=True,
+            )
+        else:
+            typer.echo(f"error: the Hal was not synced: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    price, day, source_hash = feeder.latest(crop, grade)
+    typer.echo(
+        f"Hal synced: crop {crop} grade {grade} reference {feeder.hal_reference(crop, grade)} wei/g "
+        f"= feed price of day {day} ({price} wei/g, sourceHash {source_hash}); tx {tx}"
+    )
+
+
+@feed_app.command("sync")
+def feed_sync(
+    crop: int = typer.Option(..., help="Crop id"),
+    grade: int = typer.Option(..., help="1 = A, 2 = B, 3 = C"),
+) -> None:
+    """Sync the Hal to the feed's latest price for one crop and grade (the second step of `feed
+    publish`, on its own: e.g. after the sync failed). Local Anvil only."""
+    from citrus.oracle.feeder import FeederError
+
+    try:
+        feeder = _feeder()
+    except FeederError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    _feed_sync(feeder, crop, grade)
 
 
 # ---------------------------------------------------------------------------- price forecasts (M6.1)

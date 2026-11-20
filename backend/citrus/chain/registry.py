@@ -378,12 +378,17 @@ def transact(w3: Web3, fn: ContractFunction, sender: str) -> bool:
     returns whether it succeeded. The node fills in gas and fees itself, so the estimate and fee
     lookups web3 makes first (three requests per transaction) are not needed; a call that would
     revert is refused by the node's own estimate (RpcError), as web3's would."""
+    return send_transaction(w3, fn, sender)[1]
+
+
+def send_transaction(w3: Web3, fn: ContractFunction, sender: str) -> tuple[str, bool]:
+    """`transact` that also returns the transaction hash."""
     tx_hash = rpc(w3, "eth_sendTransaction", [{"from": sender, "to": fn.address, "data": encode_call(fn)}])
     receipt = rpc(w3, "eth_getTransactionReceipt", [tx_hash])
     while receipt is None:  # not mined yet (automine answers at once; interval mining does not)
         time.sleep(0.05)
         receipt = rpc(w3, "eth_getTransactionReceipt", [tx_hash])
-    return raw_int(receipt["status"]) == 1
+    return str(tx_hash), raw_int(receipt["status"]) == 1
 
 
 def call_batched(w3: Web3, fns: Sequence[ContractFunction], block: int) -> list[Any]:
