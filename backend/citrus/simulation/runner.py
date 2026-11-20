@@ -153,6 +153,7 @@ class RunResult:
     requested_day: int | None = None  # `until`, None for a run to the end
     complete: bool = True  # False: stopped on purpose at `requested_day`, continue in the web app
     operations: dict[str, Any] = field(default_factory=dict)  # operations.build(); off the hash
+    price_fill: dict[str, dict[str, int]] = field(default_factory=dict)  # crop -> fill_stats(); off the hash
 
 
 class Simulator:
@@ -208,6 +209,7 @@ class Simulator:
         self.weather_years: list[int] = []
         self.price_week: dict[int, dict[int, WeekPoint]] = {}  # crop -> day -> real week behind it
         self.price_real_date: dict[int, dict[int, date]] = {}  # crop -> day -> real date it replays
+        self.price_fill: dict[str, dict[str, int]] = {}  # crop code -> RealPrices.fill_stats(); off the hash
         self.hal_configured: dict[int, tuple[int, int]] = {}  # crop -> (marketing year, limit)
         has_feeder = any(a.key == "feeder" for a in scenario.actors)
         self.feeder = (
@@ -351,10 +353,12 @@ class Simulator:
                     d: content_hash([w]) for d, w in rp.week.items() if rp.source[d] == "halgov"
                 }
                 self.data_parts[f"prices:{crop.code}"] = rp.series_hash
-                filled = sum(1 for v in rp.source.values() if v != "halgov")
+                fill = self.price_fill[crop.code] = rp.fill_stats()
                 self.log(
                     f"fiyat {crop.code}: {self.sc.prices.mode}, "
-                    f"{len(days) - filled} gün gerçek, {filled} gün dolduruldu"
+                    f"{len(days) - fill['filled_days']} gün gerçek, {fill['filled_days']} gün dolduruldu "
+                    f"({fill['filled_weeks']} hafta, gerçek haftaya en çok "
+                    f"{fill['max_fill_distance_days']} gün)"
                 )
         if self.sc.weather.mode == "dates":
             self.plan_dated_weather()
@@ -1477,6 +1481,7 @@ class Simulator:
                 "requested_day": until,
                 "complete": complete,
                 "operations": ops,
+                "price_fill": self.price_fill,
             }
         return RunResult(
             run_id=run_id,
@@ -1489,4 +1494,5 @@ class Simulator:
             requested_day=until,
             complete=complete,
             operations=ops,
+            price_fill=self.price_fill,
         )

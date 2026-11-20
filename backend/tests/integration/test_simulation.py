@@ -2,6 +2,7 @@
 reports stay consistent, projections match the chain, the same seed gives the same result, Hal
 prices go through the signed feed, and real (here: synthetic stand-in) market data can be replayed."""
 
+import json
 from collections.abc import Iterator
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -297,6 +298,10 @@ def test_replay_mode_uses_real_prices_and_weather(engine: Engine, settings: Sett
     assert result.summary["data_hash"] is not None
     assert result.summary["totals"]["seasons"] == 3
     assert result.summary_hash == PINNED_REPLAY_SUMMARY
+    # How much rests on observations: reported per crop, but not part of the summary hash.
+    assert "price_fill" not in json.dumps(result.summary)
+    assert set(result.price_fill) == {"WASHINGTON", "POMEGRANATE"}
+    assert result.price_fill["POMEGRANATE"]["filled_weeks"] > 0
 
 
 def test_optimizer_splits_trees_and_the_hal_is_refilled_every_year(

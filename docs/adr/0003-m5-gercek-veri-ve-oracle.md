@@ -38,3 +38,14 @@ v0.1'de fiyat, hava ve verim tamamen sentetikti. Hal referans fiyatını da `PRI
 - Hava → verim kuralı kaba bir yaklaşımdır. Katsayılar v0.3'te yıllık verim verisiyle kalibre edilecek.
 - Tek feeder'a güvenilir; çok kaynaklı medyan ve bağımsız doğrulayıcılar sonraki sürüme kalır.
 - Kaynak siteler değişirse indirici kırılır. Önbellekteki veri kullanılmaya devam eder ve hata net mesajla bildirilir.
+
+## Ek: `bootstrap` havuzu ve doldurma ölçüsü (Kasım 2026, M5 incelemesi)
+
+`data_years` önceden yalnızca kaynağın ilk ve son işlem tarihine bakıyordu. İki uç arasında hiç verisi olmayan bir pazarlama yılı da havuza girebiliyordu. O yılın her günü en yakın gerçek haftadan, uzaklık sınırı olmadan dolduruluyordu.
+
+| Konu | Karar |
+|---|---|
+| Yıl uygunluğu | Bir pazarlama yılı (1 Eylül – 31 Ağustos) iki koşulla havuza girer. **(1)** Yılın Pazartesi haftalarının en az %90'ında en az bir işlem günü bulunur (`MIN_WEEK_COVERAGE`); seri haftalık olduğu için kapsama hafta üzerinden sayılır. **(2)** İşlem günü olmayan en uzun ardışık dönem 7 günü geçmez (`MAX_GAP_DAYS`); yılın başındaki ve sonundaki eksik günler de sayılır. Eski kural kenarlarda 6–7 günlük eksiğe izin verdiği için 7 gün korunmuştur. Ölçü kaynak düzeyindedir (herhangi bir narenciye satırı), ürün bazında değildir. Bir ürünün mevsim dışı ayları gerçek veridir, boşluk sayılmaz |
+| Ölçülen değerler | hal.gov.tr, 2017-06-01 – 2026-11-05: 2017/18 – 2025/26 pazarlama yıllarının hepsinde haftaların tamamı kapsanıyor, en uzun boşluk 0–1 gün. 2016/17 (53 haftanın 14'ü kapsanıyor, en uzun boşluk 273 gün) ve henüz bitmemiş 2026/27 havuza girmez. Havuz eski kuralla aynıdır (2017–2025) |
+| Doldurma ölçüsü | Her koşu, ürün başına şu üç değeri bildirir: gerçek fiyatı olmayan gün sayısı, bu günlerin hafta sayısı ve doldurulan haftanın, ölçeklendiği gerçek haftaya en uzak mesafesi (gün). Değerler `simulation_runs.summary.price_fill`'e yazılır ve koşu loguna basılır. Özet hash'ine girmez |
+| Ölçülen değerler | `kumluca-100` (replay, 2024-09-01'den 645 gün): altı üründe de 0 doldurulmuş hafta. Bütün bir yıl tek başına oynatıldığında doldurma yalnızca kaynağın ilk yılında görülür. Washington 2017/18'de 8 hafta doldurulur, gerçek haftaya en çok 28 gün uzaklıkla. Valencia 2017/18'de 2 hafta doldurulur, nar 2018/19'da 1 hafta; ikisinde de uzaklık en çok 7 gün. Öteki yıl ve ürünlerde doldurma yoktur |

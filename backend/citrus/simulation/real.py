@@ -9,9 +9,10 @@ import hashlib
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
+from itertools import pairwise
 
 from numpy.random import Generator
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from citrus.data.series import (
@@ -43,6 +44,18 @@ class RealPrices:
     real_date: dict[int, date] = field(default_factory=dict)  # day -> the real date it replays
     series_hash: str = ""
 
+    def fill_stats(self) -> dict[str, int]:
+        """How much of the series rests on observations: the real weeks replayed with no in-season price
+        of their own, and the furthest a filled week is from the real week it was scaled from."""
+        filled = {
+            monday(self.real_date[d]): self.week[d].week for d, src in self.source.items() if src != "halgov"
+        }
+        return {
+            "filled_days": sum(1 for src in self.source.values() if src != "halgov"),
+            "filled_weeks": len(filled),
+            "max_fill_distance_days": max((abs((w - real).days) for real, w in filled.items()), default=0),
+        }
+
 
 def _marketing_year_start(year: int) -> date:
     return date(year, 9, 1)
@@ -71,21 +84,47 @@ def real_dates(sc: ScenarioV2, days: range, available_years: list[int], rng: Gen
     return out
 
 
+# A real marketing year may be drawn by `bootstrap` only if the source covers it. Judged on the source
+# (any citrus row on a trade day), not per crop: a seasonal crop has no trades for months, which is real
+# data, not a gap. The series is weekly, so coverage counts weeks; the gap counts days, including the
+# days before the year's first and after its last trade date (ADR-0003 addendum).
+MIN_WEEK_COVERAGE = 0.9  # share of the year's Monday weeks with at least one trade day
+MAX_GAP_DAYS = 7  # longest run of days without a trade day
+
+
+@dataclass(frozen=True, slots=True)
+class YearCoverage:
+    year: int
+    weeks: int  # Monday weeks (overlapping the year) with at least one trade day
+    weeks_total: int
+    longest_gap_days: int
+
+    @property
+    def eligible(self) -> bool:
+        return self.weeks >= MIN_WEEK_COVERAGE * self.weeks_total and self.longest_gap_days <= MAX_GAP_DAYS
+
+
+def year_coverage(trade_days: set[date], year: int) -> YearCoverage:
+    """How well the trade days cover marketing year `year` (1 Sep - 31 Aug)."""
+    start, end = _marketing_year_start(year), _marketing_year_start(year + 1) - timedelta(days=1)
+    inside = sorted(d for d in trade_days if start <= d <= end)
+    edges = [start - timedelta(days=1), *inside, end + timedelta(days=1)]
+    gap = max((b - a).days - 1 for a, b in pairwise(edges))
+    weeks_total = (monday(end) - monday(start)).days // 7 + 1
+    return YearCoverage(year, len({monday(d) for d in inside}), weeks_total, gap)
+
+
 def data_years(s: Session) -> list[int]:
-    """Marketing years (1 Sep - 31 Aug) entirely inside the hal.gov.tr coverage. Judged on the source,
-    not per crop: a seasonal crop has no trades for months, which is real data, not a gap."""
-    first, last = s.execute(
-        select(func.min(MarketPrice.trade_date), func.max(MarketPrice.trade_date)).where(
-            MarketPrice.source == halgov.SOURCE
-        )
-    ).one()
-    if first is None or last is None:
+    """Marketing years the hal.gov.tr data covers well enough for `bootstrap` (see `MIN_WEEK_COVERAGE`
+    and `MAX_GAP_DAYS`). A year missing in the middle of the source is not one, though it lies
+    between the first and the last trade date."""
+    days = set(
+        s.scalars(select(MarketPrice.trade_date).where(MarketPrice.source == halgov.SOURCE).distinct())
+    )
+    if not days:
         return []
-    return [
-        y
-        for y in range(first.year - 1, last.year + 1)
-        if first <= date(y, 9, 7) and date(y + 1, 8, 24) <= last
-    ]
+    first, last = min(days), max(days)
+    return [y for y in range(first.year - 1, last.year + 1) if year_coverage(days, y).eligible]
 
 
 def crop_points(s: Session, sc: ScenarioV2, crop: CropSpecV2) -> list[WeekPoint]:

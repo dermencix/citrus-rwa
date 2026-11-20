@@ -82,6 +82,49 @@ def test_off_season_days_are_filled_from_the_nearest_real_week(two_years: Sessio
     assert rp.source[0] == "model-fill" and rp.week[0].week == date(2023, 10, 2)  # September: no pomegranates
     assert rp.source[35] == "halgov"  # 2023-10-09
     assert all(p > 0 for p in rp.prices.values())
+    # Pomegranates trade 2023-10-02 .. 2023-11-27: four September weeks are filled from 10-02 (up to
+    # 28 days away), five weeks from 12-04 to 2024-01-01 (day 119) from 11-27 (up to 35 days away).
+    assert rp.fill_stats() == {"filled_days": 28 + 29, "filled_weeks": 9, "max_fill_distance_days": 35}
+    wash_points = real.crop_points(two_years, sc, sc.crops[0])
+    wash = real.crop_prices(sc, sc.crops[0], wash_points, range(0, 120), make_rng(1, 5, 0), [])
+    assert wash.fill_stats() == {"filled_days": 0, "filled_weeks": 0, "max_fill_distance_days": 0}
+
+
+def test_a_marketing_year_missing_in_the_middle_is_not_in_the_bootstrap_pool(db: Session) -> None:
+    """Trades in 2022/23 and 2024/25 only: 2023/24 lies between the first and last trade date but has
+    no data, so it is not drawn."""
+    for start, end in ((date(2022, 9, 1), date(2023, 8, 31)), (date(2024, 9, 1), date(2025, 8, 31))):
+        d = start
+        while d <= end:
+            db.add(_row(d, "WASHINGTON", Decimal(10)))
+            d += timedelta(days=1)
+    db.add(_row(date(2024, 1, 15), "WASHINGTON", Decimal(10)))  # a lone day does not make a year
+    db.flush()
+    assert real.data_years(db) == [2022, 2024]
+
+
+def test_year_coverage_counts_weeks_and_the_longest_gap() -> None:
+    year = [date(2022, 9, 1) + timedelta(days=i) for i in range(365)]
+    full = real.year_coverage(set(year), 2022)
+    assert (full.weeks, full.weeks_total, full.longest_gap_days, full.eligible) == (53, 53, 0, True)
+    # A gap of exactly MAX_GAP_DAYS is accepted, one day more is not.
+    seven = set(year) - {date(2023, 1, 2) + timedelta(days=i) for i in range(real.MAX_GAP_DAYS)}
+    assert real.year_coverage(seven, 2022).longest_gap_days == 7 and real.year_coverage(seven, 2022).eligible
+    eight = seven - {date(2023, 1, 9)}
+    assert real.year_coverage(eight, 2022).longest_gap_days == 8
+    assert not real.year_coverage(eight, 2022).eligible
+    # Missing days at either end of the year count as a gap too.
+    late = {d for d in year if d >= date(2022, 9, 9)}
+    edge = real.year_coverage(late, 2022)
+    assert edge.longest_gap_days == 8 and not edge.eligible
+    # Mondays only: every week covered, gaps of six days -> eligible (the weekly series needs no more).
+    mondays = {d for d in year if d.weekday() == 0}
+    weekly = real.year_coverage(mondays, 2022)
+    assert weekly.weeks == 52 and weekly.weeks_total == 53 and weekly.eligible
+    # No gap over seven days, but every other week empty (Monday and Sunday of the others).
+    sparse = {d for d in year if (d - date(2022, 8, 29)).days // 7 % 2 == 0 and d.weekday() in (0, 6)}
+    cov = real.year_coverage(sparse, 2022)
+    assert cov.longest_gap_days == 7 and cov.weeks == 27 and not cov.eligible
 
 
 def test_bootstrap_draws_the_same_real_year_for_every_crop(two_years: Session) -> None:
