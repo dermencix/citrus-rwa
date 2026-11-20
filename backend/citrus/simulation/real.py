@@ -10,18 +10,21 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 from itertools import pairwise
+from typing import Any
 
 from numpy.random import Generator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from citrus.data.series import (
+    WeeklySeries,
     WeekPoint,
     content_hash,
     monday,
     season_features,
     weather_factor,
     weekly_real_prices,
+    weekly_real_series,
     wei_per_gram,
 )
 from citrus.data.sources import halgov
@@ -125,6 +128,51 @@ def data_years(s: Session) -> list[int]:
         return []
     first, last = min(days), max(days)
     return [y for y in range(first.year - 1, last.year + 1) if year_coverage(days, y).eligible]
+
+
+def crop_series(s: Session, sc: ScenarioV2, crop: CropSpecV2) -> WeeklySeries:
+    """The crop's weekly points with the rows behind each week, from one read (feed evidence)."""
+    if crop.market_series is None:
+        raise RealDataError(f"{crop.code}: no market_series in the scenario")
+    return weekly_real_series(
+        s,
+        crop.market_series,
+        base_month=sc.prices.base_month,
+        min_weekly_volume_t=sc.prices.min_weekly_volume_t,
+    )
+
+
+def price_evidence(
+    sc: ScenarioV2,
+    crop: CropSpecV2,
+    day: int,
+    prices: dict[int, int],
+    source: str,
+    week: WeekPoint | None,
+    rows: dict[date, list[list[str]]],
+) -> dict[str, Any]:
+    """What a feed report stands on; its keccak hash is the report's sourceHash (ADR-0003). A real
+    week's rows are the ones its price was computed from (`crop_series`), not read again at publish
+    time, so the published price can be recomputed from the evidence and the CPI."""
+    payload: dict[str, Any] = {
+        "kind": source,
+        "scenario": sc.name,
+        "crop": crop.code,
+        "day": day,
+        "prices_wei_per_gram": {str(g): str(p) for g, p in prices.items()},
+    }
+    if week is not None and crop.market_series is not None:
+        payload |= {
+            "market_series": crop.market_series.model_dump(mode="json"),
+            "base_month": sc.prices.base_month.isoformat(),
+            "week": week.week.isoformat(),
+            "nominal_tl_per_kg": str(week.nominal),
+            "real_tl_per_kg": str(week.real),
+            "volume_kg": str(week.volume_kg),
+        }
+        if source == "halgov":
+            payload["rows"] = rows.get(week.week, [])
+    return payload
 
 
 def crop_points(s: Session, sc: ScenarioV2, crop: CropSpecV2) -> list[WeekPoint]:

@@ -29,7 +29,7 @@ from web3.types import RPCEndpoint
 
 from citrus.chain.registry import Registry, call, transact
 from citrus.config import get_settings
-from citrus.data.series import WeekPoint, content_hash, week_rows
+from citrus.data.series import WeekPoint, content_hash
 from citrus.db.models import (
     Actor,
     Crop,
@@ -221,6 +221,7 @@ class Simulator:
         self.feed_day: dict[int, int] = {}  # crop -> last day the feeder reported it
         self.risk_evidence: dict[tuple[int, int], dict[str, object]] = {}  # (season, tree) -> M6.2 detail
         self.price_points: dict[int, list[WeekPoint]] = {}  # crop -> weekly real prices (real modes)
+        self.price_rows: dict[int, dict[date, list[list[str]]]] = {}  # crop -> week -> its source rows
         self.archive: Archive | None = None  # hourly weather (harvest_risk)
         self.hal_refilled: set[int] = set()  # marketing years topped up (M6.3)
         self.recommendation_dates: dict[int, date] = {}  # season index -> real as-of date (M6.4)
@@ -340,9 +341,13 @@ class Simulator:
                 self.price_source[crop.id] = dict.fromkeys(days, f"sim:{self.sc.name}")
         else:
             with session_scope(self.engine) as s:
-                series = {c.id: real.crop_points(s, self.sc, c) for c in self.sc.crops}
+                # One snapshot for the CPI, the weekly points and the rows the evidence will cite.
+                s.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+                weekly = {c.id: real.crop_series(s, self.sc, c) for c in self.sc.crops}
                 years = real.data_years(s)
+            series = {crop_id: w.points for crop_id, w in weekly.items()}
             self.price_points = series
+            self.price_rows = {crop_id: w.rows for crop_id, w in weekly.items()}
             for crop in self.sc.crops:
                 rp = real.crop_prices(
                     self.sc, crop, series[crop.id], days, make_rng(self.sc.seed, STREAM_PRICE, 0), years
@@ -1131,29 +1136,16 @@ class Simulator:
         }
 
     def price_evidence(self, crop: CropSpecV2, day: int, prices: dict[int, int]) -> dict[str, Any]:
-        """What a feed report stands on. Its keccak hash is the report's sourceHash (ADR-0003)."""
-        source = self.price_source[crop.id][day]
-        payload: dict[str, Any] = {
-            "kind": source,
-            "scenario": self.sc.name,
-            "crop": crop.code,
-            "day": day,
-            "prices_wei_per_gram": {str(g): str(p) for g, p in prices.items()},
-        }
-        week = self.price_week.get(crop.id, {}).get(day)
-        if week is not None and crop.market_series is not None:
-            payload |= {
-                "market_series": crop.market_series.model_dump(mode="json"),
-                "base_month": self.sc.prices.base_month.isoformat(),
-                "week": week.week.isoformat(),
-                "nominal_tl_per_kg": str(week.nominal),
-                "real_tl_per_kg": str(week.real),
-                "volume_kg": str(week.volume_kg),
-            }
-            if source == "halgov":
-                with session_scope(self.engine) as s:
-                    payload["rows"] = week_rows(s, crop.market_series, week.week)
-        return payload
+        """What a feed report stands on (`real.price_evidence`), from the rows read at plan time."""
+        return real.price_evidence(
+            self.sc,
+            crop,
+            day,
+            prices,
+            self.price_source[crop.id][day],
+            self.price_week.get(crop.id, {}).get(day),
+            self.price_rows.get(crop.id, {}),
+        )
 
     def sell_to_hal(self) -> None:
         hal = self.c["HalBuyer"]

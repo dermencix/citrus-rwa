@@ -7,13 +7,15 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
-from citrus.data.series import wei_per_gram
+from citrus.data.series import cpi_by_month, wei_per_gram
 from citrus.data.specs import MarketSeriesSpec, PriceSourceSpec, WeatherSourceSpec
 from citrus.db.models import CpiMonthly, MarketPrice, WeatherDaily
 from citrus.simulation import real
 from citrus.simulation.scenario import ScenarioV2, load_scenario_v2, make_rng
+from tests.evidence import recompute_prices
 
 SMALL = Path(__file__).resolve().parents[1] / "fixtures" / "scenario-small.yaml"
 BASE = date(2024, 1, 1)
@@ -73,6 +75,52 @@ def test_replay_maps_days_to_real_weeks_and_scales_grades(two_years: Session) ->
     assert rp.prices[(0, 1)] == b * factors[1] // factors[2]  # A above the national average
     assert rp.prices[(0, 3)] == b * factors[3] // factors[2]
     assert rp.series_hash.startswith("0x")
+
+
+def test_published_price_is_recomputed_from_its_evidence_even_after_a_data_refresh(db: Session) -> None:
+    """The evidence carries the rows the price was computed from, read together with it at plan time:
+    a refresh of the data before the report is published changes neither."""
+    for month, index in ((date(2023, 9, 1), "95.5"), (date(2023, 10, 1), "97.25"), (BASE, "103.1")):
+        db.add(CpiMonthly(month=month, index=Decimal(index), source="t"))
+    rows = [  # week of Monday 2023-10-02: several days and varieties, one row without volume
+        (date(2023, 10, 2), "A", "11.40", 3_200),
+        (date(2023, 10, 2), "B", "9.85", 7_700),
+        (date(2023, 10, 4), "A", "12.05", 1_150),
+        (date(2023, 10, 6), "B", "10.10", 0),
+    ]
+    for day, variety, price, volume in rows:
+        db.add(
+            MarketPrice(
+                source="halgov",
+                trade_date=day,
+                product="WASHINGTON",
+                variety=variety,
+                kind="conventional",
+                unit="Kg",
+                avg_price=Decimal(price),
+                volume=Decimal(volume),
+                raw_file=f"{day}.xls",
+            )
+        )
+    db.flush()
+    sc = scenario(mode="replay", replay_start=date(2023, 10, 2))
+    sc = sc.model_copy(update={"price_scenario": "test", "price_scenarios": {"test": 1.15}})
+    assert sc.price_multiplier == 1.15
+    wash = sc.crops[0]
+    weekly = real.crop_series(db, sc, wash)
+    rp = real.crop_prices(sc, wash, weekly.points, range(0, 7), make_rng(1, 5, 0), [])
+    prices = {g: rp.prices[(3, g)] for g in (1, 2, 3)}
+
+    # The data is refreshed before day 3's report goes out.
+    db.execute(update(MarketPrice).where(MarketPrice.variety == "A").values(avg_price=Decimal("30.00")))
+    db.flush()
+    payload = real.price_evidence(sc, wash, 3, prices, rp.source[3], rp.week[3], weekly.rows)
+    assert payload["kind"] == "halgov" and len(payload["rows"]) == 4
+    assert payload["prices_wei_per_gram"] == recompute_prices(payload, cpi_by_month(db), sc)
+    # Read again now, the rows (and the price they give) are different: pinning them is what matters.
+    again = real.crop_series(db, sc, wash)
+    assert again.rows[date(2023, 10, 2)] != payload["rows"]
+    assert again.points[0].real != rp.week[3].real
 
 
 def test_off_season_days_are_filled_from_the_nearest_real_week(two_years: Session) -> None:

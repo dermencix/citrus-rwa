@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import Engine, func, insert, select
 
 from citrus.config import BACKEND_ROOT, Settings
+from citrus.data.series import cpi_by_month
 from citrus.data.specs import MarketSeriesSpec, PriceSourceSpec, WeatherSourceSpec
 from citrus.db.models import (
     CpiMonthly,
@@ -52,6 +53,7 @@ from citrus.simulation.scenario import (
     season_schedule,
 )
 from tests.conftest import truncate_all
+from tests.evidence import recompute_prices
 from tests.integration.anvil import local_chain
 
 pytestmark = pytest.mark.integration
@@ -310,6 +312,10 @@ def test_replay_mode_uses_real_prices_and_weather(engine: Engine, settings: Sett
             assert replayed and all(r == date(2024, 9, 1) + timedelta(days=d) for d, r in replayed)
             real_evidence = [e for e in s.scalars(select(FeedEvidence)) if e.payload["kind"] == "halgov"]
             assert real_evidence and all(e.payload["rows"] for e in real_evidence)
+            # Every published real price follows from its evidence rows, the CPI and the grade factors.
+            cpi = cpi_by_month(s)
+            for e in real_evidence:
+                assert e.payload["prices_wei_per_gram"] == recompute_prices(e.payload, cpi, scenario)
     assert result.summary["data_hash"] is not None
     assert result.summary["totals"]["seasons"] == 3
     assert result.summary_hash == PINNED_REPLAY_SUMMARY

@@ -53,6 +53,16 @@ def _cpi_for(month: date, cpi: dict[date, Decimal], last: date) -> tuple[Decimal
     raise ValueError(f"no CPI for {month:%Y-%m}")
 
 
+@dataclass(frozen=True, slots=True)
+class WeeklySeries:
+    """Weekly points and, per week, the normalized rows they were computed from. Both come from one
+    read, so a feed report's evidence always holds the rows behind its price."""
+
+    points: list[WeekPoint]
+    # Monday -> [trade_date, product, variety, kind, avg_price, volume, raw_file] as strings
+    rows: dict[date, list[list[str]]]
+
+
 def weekly_real_prices(
     s: Session,
     spec: MarketSeriesSpec,
@@ -62,6 +72,21 @@ def weekly_real_prices(
     start: date | None = None,
     end: date | None = None,
 ) -> list[WeekPoint]:
+    """`weekly_real_series` without the rows."""
+    return weekly_real_series(
+        s, spec, base_month=base_month, min_weekly_volume_t=min_weekly_volume_t, start=start, end=end
+    ).points
+
+
+def weekly_real_series(
+    s: Session,
+    spec: MarketSeriesSpec,
+    *,
+    base_month: date,
+    min_weekly_volume_t: Decimal = Decimal(20),
+    start: date | None = None,
+    end: date | None = None,
+) -> WeeklySeries:
     """Weekly VWAP of the matching hal.gov.tr rows, deflated to `base_month` TL. Weeks are dated by
     their Monday; the week's CPI month is the month of its Thursday (ISO convention)."""
     cpi = cpi_by_month(s)
@@ -71,11 +96,23 @@ def weekly_real_prices(
     if base not in cpi:
         raise ValueError(f"no CPI for the base month {base:%Y-%m}")
     last_cpi = max(cpi)
-    q = select(MarketPrice.trade_date, MarketPrice.avg_price, MarketPrice.volume).where(
-        MarketPrice.source == halgov.SOURCE,
-        MarketPrice.product.in_(spec.products),
-        MarketPrice.kind.in_(spec.kinds),
-        MarketPrice.excluded.is_(False),
+    q = (
+        select(
+            MarketPrice.trade_date,
+            MarketPrice.product,
+            MarketPrice.variety,
+            MarketPrice.kind,
+            MarketPrice.avg_price,
+            MarketPrice.volume,
+            MarketPrice.raw_file,
+        )
+        .where(
+            MarketPrice.source == halgov.SOURCE,
+            MarketPrice.product.in_(spec.products),
+            MarketPrice.kind.in_(spec.kinds),
+            MarketPrice.excluded.is_(False),
+        )
+        .order_by(MarketPrice.trade_date, MarketPrice.product, MarketPrice.variety, MarketPrice.kind)
     )
     if spec.varieties:
         q = q.where(MarketPrice.variety.in_(spec.varieties))
@@ -86,7 +123,10 @@ def weekly_real_prices(
     value: dict[date, Decimal] = defaultdict(Decimal)
     volume: dict[date, Decimal] = defaultdict(Decimal)
     days: dict[date, set[date]] = defaultdict(set)
-    for day, price, vol in s.execute(q):
+    rows: dict[date, list[list[str]]] = defaultdict(list)
+    for row in s.execute(q):
+        day, price, vol = row.trade_date, row.avg_price, row.volume
+        rows[monday(day)].append([str(v) for v in row])
         if price is None or vol is None or vol <= 0:
             continue
         w = monday(day)
@@ -110,34 +150,7 @@ def weekly_real_prices(
                 cpi_carried=carried,
             )
         )
-    return out
-
-
-def week_rows(s: Session, spec: MarketSeriesSpec, week: date) -> list[list[str]]:
-    """The normalized rows behind one weekly point, in a stable order (feed evidence)."""
-    q = (
-        select(
-            MarketPrice.trade_date,
-            MarketPrice.product,
-            MarketPrice.variety,
-            MarketPrice.kind,
-            MarketPrice.avg_price,
-            MarketPrice.volume,
-            MarketPrice.raw_file,
-        )
-        .where(
-            MarketPrice.source == halgov.SOURCE,
-            MarketPrice.product.in_(spec.products),
-            MarketPrice.kind.in_(spec.kinds),
-            MarketPrice.excluded.is_(False),
-            MarketPrice.trade_date >= week,
-            MarketPrice.trade_date <= week + timedelta(days=6),
-        )
-        .order_by(MarketPrice.trade_date, MarketPrice.product, MarketPrice.variety, MarketPrice.kind)
-    )
-    if spec.varieties:
-        q = q.where(MarketPrice.variety.in_(spec.varieties))
-    return [[str(v) for v in row] for row in s.execute(q)]
+    return WeeklySeries(out, dict(rows))
 
 
 def wei_per_gram(real_tl_per_kg: Decimal, sim_per_tl: Decimal = Decimal(1)) -> int:
