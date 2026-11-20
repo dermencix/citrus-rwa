@@ -23,6 +23,7 @@ def product_configured(s: Session, e: ChainEvent) -> None:
     product.slope_bps = int(e.args["slopeBps"])
     product.ref_source_day = None  # set by hand, not from the feed
     product.ref_source_hash = None
+    product.ref_admin_override = None
 
 
 @on(C, "HalPurchase")

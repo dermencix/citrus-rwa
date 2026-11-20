@@ -31,14 +31,16 @@ def price_reported(s: Session, e: ChainEvent) -> None:
             admin_override=bool(e.args["adminOverride"]),
         )
     )
+    admin = bool(e.args["adminOverride"])
     latest = get_or_create(
         s,
         PriceFeedLatest,
-        {"price_per_gram": price, "day": day, "source_hash": source_hash},
+        {"price_per_gram": price, "day": day, "source_hash": source_hash, "admin_override": admin},
         crop_id=crop_id,
         grade=grade,
     )
     latest.price_per_gram, latest.day, latest.source_hash = price, day, source_hash
+    latest.admin_override = admin
 
 
 @on(C, "FeedConfigUpdated")
@@ -61,3 +63,12 @@ def reference_synced(s: Session, e: ChainEvent) -> None:
     product.ref_price_per_gram = Decimal(e.args["refPricePerGram"])
     product.ref_source_day = int(e.args["day"])
     product.ref_source_hash = e.args["sourceHash"]
+    # The Hal copies the feed's latest report; its path is known if that is the indexed feed's latest
+    # (same day and source hash). Otherwise (another feed contract) it stays unknown.
+    latest = find(s, PriceFeedLatest, (product.crop_id, product.grade))
+    same = (
+        latest is not None
+        and latest.day == product.ref_source_day
+        and latest.source_hash == product.ref_source_hash
+    )
+    product.ref_admin_override = latest.admin_override if same and latest is not None else None

@@ -94,6 +94,7 @@ def hal_products(db: Db) -> list[schemas.HalProductOut]:
             bought_today=fills.get((p.crop_id, p.grade), 0),
             ref_source_day=p.ref_source_day,
             ref_source_hash=p.ref_source_hash,
+            ref_admin_override=p.ref_admin_override,
         )
         for p in db.scalars(select(HalProduct).order_by(HalProduct.crop_id, HalProduct.grade))
     ]

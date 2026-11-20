@@ -233,6 +233,9 @@ class HalProduct(Base):
     # Set when the reference came from the price feed (ReferenceSynced); cleared by configureProduct.
     ref_source_day: Mapped[int | None] = mapped_column(Uint32)
     ref_source_hash: Mapped[str | None] = mapped_column(String(66))
+    # The feed report behind the reference was written by the oracle admin over the deviation limit
+    # (PriceReported.adminOverride); None when the reference was not synced from the indexed feed.
+    ref_admin_override: Mapped[bool | None] = mapped_column(Boolean)
 
 
 class HalDailyFill(Base):
@@ -282,6 +285,7 @@ class PriceFeedLatest(Base):
     price_per_gram: Mapped[Decimal] = mapped_column(Uint256)
     day: Mapped[int] = mapped_column(Uint32)
     source_hash: Mapped[str] = mapped_column(String(66))
+    admin_override: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class OracleConfig(Base):

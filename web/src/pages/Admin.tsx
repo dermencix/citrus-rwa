@@ -592,6 +592,12 @@ function PriceFeedCard() {
                               {x.evidence_kind === "halgov"
                                 ? `hal.gov.tr · ${x.evidence_week}`
                                 : (x.evidence_kind ?? "—")}
+                              {x.admin_override && (
+                                <>
+                                  {" "}
+                                  <Badge tone="amber">Yönetici istisnası</Badge>
+                                </>
+                              )}
                             </td>
                             <td className="text-right">
                               {product

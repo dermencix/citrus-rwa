@@ -57,7 +57,16 @@ def test_feed_latest_shows_freshness_and_evidence(client: TestClient, db: Sessio
     db.add(SimClockState(id=1, today=30))
     db.add(OracleConfig(id=1, hal_feed="0x" + "ab" * 20, heartbeat_days=14, max_deviation_bps=3000))
     db.add(PriceFeedLatest(crop_id=1, grade=1, price_per_gram=Decimal(25 * 10**15), day=20, source_hash=H1))
-    db.add(PriceFeedLatest(crop_id=1, grade=2, price_per_gram=Decimal(20 * 10**15), day=10, source_hash=H2))
+    db.add(
+        PriceFeedLatest(
+            crop_id=1,
+            grade=2,
+            price_per_gram=Decimal(20 * 10**15),
+            day=10,
+            source_hash=H2,
+            admin_override=True,
+        )
+    )
     db.add(FeedEvidence(source_hash=H1, payload={"kind": "halgov", "week": "2024-01-01"}))
     for block, (grade, admin) in enumerate(((1, False), (2, True)), start=7):
         db.add(
@@ -79,5 +88,6 @@ def test_feed_latest_shows_freshness_and_evidence(client: TestClient, db: Sessio
     a, b = body["latest"]
     assert (a["fresh"], a["evidence_kind"], a["evidence_week"]) == (True, "halgov", "2024-01-01")
     assert (b["fresh"], b["evidence_kind"]) == (False, None)  # 20 days old, heartbeat 14
+    assert (a["admin_override"], b["admin_override"]) == (False, True)
     assert [r["block_number"] for r in body["recent"]] == [8, 7]  # newest first
     assert body["recent"][0]["admin_override"] is True

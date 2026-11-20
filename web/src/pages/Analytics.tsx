@@ -243,7 +243,7 @@ function HalSection({ products }: { products: S["HalProductOut"][] }) {
                 <td>
                   {p.ref_source_day != null ? (
                     <span title={p.ref_source_hash ?? undefined}>
-                      İmzalı feed · {shortDay(p.ref_source_day)} ·{" "}
+                      {feedPathLabel(p.ref_admin_override)} · {shortDay(p.ref_source_day)} ·{" "}
                       <code className="font-mono text-xs">{p.ref_source_hash?.slice(0, 10)}…</code>
                     </span>
                   ) : (
@@ -257,6 +257,13 @@ function HalSection({ products }: { products: S["HalProductOut"][] }) {
       </TableScroll>
     </Card>
   );
+}
+
+/** How the feed report behind a Hal reference got on chain (CitrusPriceFeed `adminOverride`). */
+function feedPathLabel(adminOverride: boolean | null | undefined): string {
+  if (adminOverride === true) return "Yönetici istisnası";
+  if (adminOverride === false) return "Feeder imzalı";
+  return "Feed";
 }
 
 const SOURCE_LABEL: Record<string, string> = {

@@ -530,7 +530,7 @@ Dolum: `Eşleşti → Gönderildi → Uzlaştı | Bozuldu`. Bir dolum zincirde u
 13. Rapor gönderen adres aynı raporu onaylayamaz.
 14. `SimClock.today()` hiçbir zaman azalmaz.
 15. Hal'in harcadığı SIM bütçesini, günlük alımı da günlük limiti aşamaz; limit gün içinde yeniden ayarlansa da bugün alınan ≤ güncel limit kalır. Bir satışı parçalara bölmek tek satıştan fazla ödeme getirmez (`HalBuyer.t.sol`: fuzz + invariant, handler gün içinde limiti de değiştirir).
-16. (M5) Fiyat feed'inde bir (ürün, kalite) için rapor günü kesin artar ve `SimClock.today()`'yi geçemez; yalnızca `FEEDER_ROLE` sahibinin imzaladığı rapor kabul edilir.
+16. (M5) Fiyat feed'inde bir (ürün, kalite) için rapor günü kesin artar ve `SimClock.today()`'yi geçemez. Bir rapor iki yoldan yazılabilir. `submit` yalnızca `FEEDER_ROLE` sahibinin imzaladığı ve önceki fiyattan sapması `maxDeviationBps`'i aşmayan raporu kabul eder. `adminSubmit` ise yalnızca `ORACLE_ADMIN_ROLE` sahibine açık bir istisnadır: imza ve sapma kontrolü olmadan yazar, ama gün kuralları aynen geçerlidir. Bu yoldan yazılan rapor `PriceReported.adminOverride = true` ile işaretlenir; Hal referansı ondan geldiyse arayüz "Yönetici istisnası" gösterir.
 17. (M5) `syncFromFeed` sonrası Hal referans fiyatı, o (ürün, kalite) için bayat olmayan son feed fiyatına eşittir.
 
 Pazar ilanı ömrü ([ADR-0010](adr/0010-pazar-ilani-omru.md); `CitrusMarketplace.t.sol`'de test edildi):

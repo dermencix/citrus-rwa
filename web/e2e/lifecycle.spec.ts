@@ -335,8 +335,12 @@ test("the feeder signs a new Hal price and the admin syncs the Hal to it", async
   await feed.getByRole("button", { name: "Hal'i senkronla" }).click();
   await expect(feed.getByText("Senkron")).toBeVisible();
   const products =
-    await api<{ crop_id: number; grade: number; ref_source_hash: string | null }[]>("/hal/products");
-  expect(products.find((p) => p.crop_id === 1 && p.grade === 1)?.ref_source_hash).toMatch(/^0x[0-9a-f]{64}$/);
+    await api<
+      { crop_id: number; grade: number; ref_source_hash: string | null; ref_admin_override: boolean | null }[]
+    >("/hal/products");
+  const synced = products.find((p) => p.crop_id === 1 && p.grade === 1);
+  expect(synced?.ref_source_hash).toMatch(/^0x[0-9a-f]{64}$/);
+  expect(synced?.ref_admin_override).toBe(false); // signed by the feeder, within the deviation limit
 });
 
 test("producer claims its share and sells 10 kg to the Hal", async () => {
@@ -360,6 +364,9 @@ test("analytics: money and stock reports are consistent", async () => {
   await expect(page.getByRole("heading", { name: "Fiyat tahmini modelleri" })).toBeVisible();
   await expect(page.getByText("Henüz değerlendirme yok:")).toBeVisible();
   await expect(page.getByText(/Sentetik havada takvim yok/)).toBeVisible();
+  // The Hal's reference came through the feed, signed by the feeder (not the admin exception).
+  await expect(page.getByText(/^Feeder imzalı ·/)).toBeVisible();
+  await expect(page.getByText(/Yönetici istisnası/)).toHaveCount(0);
   const stock = await api<{ total: Record<string, number> }>("/analytics/stock");
   expect(stock.total).toMatchObject({
     approved: 73_470,

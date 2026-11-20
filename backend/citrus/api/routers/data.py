@@ -75,6 +75,7 @@ def feed_latest(db: Db, recent: int = 30) -> schemas.FeedOut:
                 fresh=heartbeat is not None and day - x.day <= heartbeat,
                 evidence_kind=evidence.get(x.source_hash, {}).get("kind"),
                 evidence_week=evidence.get(x.source_hash, {}).get("week"),
+                admin_override=x.admin_override,
             )
             for x in latest
         ],

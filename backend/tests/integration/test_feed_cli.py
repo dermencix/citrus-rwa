@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 from citrus import cli
 from citrus.config import Settings
-from citrus.db.models import FeedEvidence, PriceFeedReport
+from citrus.db.models import FeedEvidence, HalProduct, PriceFeedReport
 from citrus.db.session import session_scope
 from citrus.devtools.anvil import LocalChain
 from citrus.indexer.service import index_once
@@ -34,7 +34,22 @@ def chain(engine: Engine, settings: Settings, monkeypatch: pytest.MonkeyPatch) -
 
 
 def publish(*args: str) -> Any:
-    return CliRunner().invoke(cli.app, ["feed", "publish", "--crop", "1", "--grade", "2", "--no-sync", *args])
+    return CliRunner().invoke(cli.app, ["feed", "publish", "--crop", "1", "--grade", "2", *args])
+
+
+def configure_hal(lc: LocalChain) -> None:
+    hal = lc.registry.contract("HalBuyer")
+    admin = lc.registry.w3.eth.accounts[0]
+    tx = hal.functions.configureProduct(1, 2, 10**16, 1_000_000, 9_000).transact({"from": admin})
+    lc.registry.w3.eth.wait_for_transaction_receipt(tx)
+
+
+def hal_reference(engine: Engine, lc: LocalChain) -> tuple[str | None, bool | None]:
+    index_once(engine, lc.registry, lc.settings)
+    with session_scope(engine) as s:
+        p = s.get(HalProduct, (1, 2))
+        assert p is not None
+        return p.ref_source_hash, p.ref_admin_override
 
 
 def next_day(lc: LocalChain) -> None:
@@ -59,9 +74,13 @@ def test_override_needs_a_reason_before_anything_is_sent() -> None:
 
 
 def test_a_price_over_the_limit_needs_an_explicit_override(chain: LocalChain, engine: Engine) -> None:
+    configure_hal(chain)
+    assert hal_reference(engine, chain) == (None, None)  # set by hand
     first = publish("--price-per-kg", "10")
     assert first.exit_code == 0, first.output
     assert "signed by the feeder" in first.output
+    signed_hash, admin = hal_reference(engine, chain)
+    assert signed_hash is not None and admin is False  # "Feeder imzalı"
     next_day(chain)
 
     # Doubling the price is over the deviation limit: refused, nothing written.
@@ -84,6 +103,8 @@ def test_a_price_over_the_limit_needs_an_explicit_override(chain: LocalChain, en
         evidence = s.get(FeedEvidence, reports[1].source_hash)
         assert evidence is not None
         assert evidence.payload["admin_override"] == {"reason": "frost cut the supply"}
+    # The Hal now follows the admin's report: "Yönetici istisnası".
+    assert hal_reference(engine, chain) == (reports[1].source_hash, True)
 
     # Within the limit an override is not needed and not used.
     next_day(chain)
@@ -91,3 +112,6 @@ def test_a_price_over_the_limit_needs_an_explicit_override(chain: LocalChain, en
     assert within.exit_code == 0, within.output
     assert "override was not needed" in within.output
     assert [r.admin_override for r in feed_reports(engine, chain)] == [False, True, False]
+    assert hal_reference(engine, chain)[1] is False
+    configure_hal(chain)  # a reference set by hand again: no feed path
+    assert hal_reference(engine, chain) == (None, None)

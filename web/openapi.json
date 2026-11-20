@@ -3055,6 +3055,10 @@
               }
             ],
             "title": "Evidence Week"
+          },
+          "admin_override": {
+            "type": "boolean",
+            "title": "Admin Override"
           }
         },
         "type": "object",
@@ -3066,7 +3070,8 @@
           "source_hash",
           "fresh",
           "evidence_kind",
-          "evidence_week"
+          "evidence_week",
+          "admin_override"
         ],
         "title": "FeedLatestOut"
       },
@@ -3412,6 +3417,17 @@
               }
             ],
             "title": "Ref Source Hash"
+          },
+          "ref_admin_override": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref Admin Override"
           }
         },
         "type": "object",
@@ -3423,7 +3439,8 @@
           "slope_bps",
           "bought_today",
           "ref_source_day",
-          "ref_source_hash"
+          "ref_source_hash",
+          "ref_admin_override"
         ],
         "title": "HalProductOut"
       },

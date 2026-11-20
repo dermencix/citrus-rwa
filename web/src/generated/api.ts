@@ -1044,6 +1044,8 @@ export interface components {
       evidence_kind: string | null;
       /** Evidence Week */
       evidence_week: string | null;
+      /** Admin Override */
+      admin_override: boolean;
     };
     /** FeedOut */
     FeedOut: {
@@ -1158,6 +1160,8 @@ export interface components {
       ref_source_day: number | null;
       /** Ref Source Hash */
       ref_source_hash: string | null;
+      /** Ref Admin Override */
+      ref_admin_override: boolean | null;
     };
     /** HalPurchaseOut */
     HalPurchaseOut: {

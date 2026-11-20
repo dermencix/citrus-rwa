@@ -113,6 +113,9 @@ class HalProductOut(BaseModel):
     bought_today: int
     ref_source_day: int | None  # feed day behind the reference, if synced from the feed
     ref_source_hash: str | None
+    # True: the feed report behind it was written by the oracle admin over the deviation limit;
+    # False: signed by the feeder; None: not from the feed (or from a feed not indexed here).
+    ref_admin_override: bool | None
 
 
 class HalPurchaseOut(BaseModel):
@@ -442,6 +445,7 @@ class FeedLatestOut(BaseModel):
     fresh: bool
     evidence_kind: str | None  # halgov | model-fill | sim:<scenario> | manual
     evidence_week: str | None
+    admin_override: bool  # written by the oracle admin over the deviation limit
 
 
 class FeedReportOut(BaseModel):
