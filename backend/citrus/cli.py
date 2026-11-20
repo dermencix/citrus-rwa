@@ -476,12 +476,17 @@ def data_build(
 def data_baseline(
     scenario: Path = typer.Option(DEFAULT_DATA_SCENARIO, help="Scenario with the crops' market_series"),
 ) -> None:
-    """Naive forecasts of the weekly real price per crop, scored on a temporal split."""
-    from citrus.data.baseline import score
+    """Naive forecasts of the weekly real price per crop, scored on a temporal split: each model on the
+    weeks it can forecast, then both on the weeks both can (with each model's coverage)."""
+    from citrus.data.baseline import MODELS, score, score_common
     from citrus.data.series import volume_price_elasticity, weekly_real_prices
     from citrus.db.session import session_scope
 
+    def num(v: float | None, fmt: str) -> str:
+        return format(v, fmt) if v is not None else "-"
+
     crops, sc = _crop_series(scenario)
+    common = []
     typer.echo(f"{'crop':<14} {'model':<20} {'split':<11} {'n':>4} {'MAE TL/kg':>10} {'MAPE %':>7}")
     with session_scope() as s:
         for crop in crops:
@@ -492,12 +497,31 @@ def data_baseline(
                 min_weekly_volume_t=sc.prices.min_weekly_volume_t,
             )
             for r in score(crop.code, points):
-                mae = f"{r.mae:.2f}" if r.mae is not None else "-"
-                mape = f"{r.mape:.1f}" if r.mape is not None else "-"
-                typer.echo(f"{r.crop:<14} {r.model:<20} {r.split:<11} {r.n:>4} {mae:>10} {mape:>7}")
+                typer.echo(
+                    f"{r.crop:<14} {r.model:<20} {r.split:<11} {r.n:>4} "
+                    f"{num(r.mae, '.2f'):>10} {num(r.mape, '.1f'):>7}"
+                )
             e = volume_price_elasticity(points)
             if e is not None:
                 typer.echo(f"{crop.code:<14} volume->price elasticity (in-season weeks): {e:.2f}")
+            common += score_common(crop.code, points)
+    a, b = MODELS  # last_week, same_week_last_year
+    typer.echo("")
+    typer.echo(
+        "On common weeks (both models forecast them); coverage = share of the split's in-season weeks "
+        "each model can forecast."
+    )
+    typer.echo(
+        f"{'crop':<14} {'split':<11} {'weeks':>5} {'cov LW %':>8} {'cov LY %':>8} {'n_common':>8} "
+        f"{'MAE LW':>7} {'MAE LY':>7} {'MAPE LW':>7} {'MAPE LY':>7}"
+    )
+    for c in common:
+        typer.echo(
+            f"{c.crop:<14} {c.split:<11} {c.weeks:>5} {c.coverage[a]:>8.1f} {c.coverage[b]:>8.1f} "
+            f"{c.n_common:>8} {num(c.mae[a], '.2f'):>7} {num(c.mae[b], '.2f'):>7} "
+            f"{num(c.mape[a], '.1f'):>7} {num(c.mape[b], '.1f'):>7}"
+        )
+    typer.echo("LW = last_week, LY = same_week_last_year; MAE in base-month TL/kg.")
 
 
 # ---------------------------------------------------------------------------- price feed (M5)

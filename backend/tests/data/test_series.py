@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import Session
 
-from citrus.data.baseline import same_week_last_year, score
+from citrus.data.baseline import same_week_last_year, score, score_common
 from citrus.data.check import find_outliers, run_check
 from citrus.data.datasets import CropSeries, build_all
 from citrus.data.series import (
@@ -195,6 +195,34 @@ def test_baseline_scores_by_split() -> None:
     assert (last.n, last.mae, last.mape) == (1, 3.0, pytest.approx(100 * 3 / 18))
     assert scores[("same_week_last_year", "validation")].mae == pytest.approx((5 + 6) / 2)
     assert scores[("last_week", "test")].n == 0 and scores[("last_week", "test")].mae is None
+
+
+def test_baseline_common_weeks_use_only_the_intersection_and_report_coverage() -> None:
+    def pt(week: date, real: str) -> WeekPoint:
+        return WeekPoint(week, Decimal(real), Decimal(real), Decimal(50_000), 5, True, False)
+
+    # 2023: a 3-week season. 2024 (validation): a 4-week season starting a week later in the year.
+    mon = date(2023, 1, 2)
+    a = [pt(mon + timedelta(weeks=i), str(10 + i)) for i in range(3)]
+    b = [pt(mon + timedelta(weeks=53 + i), str(20 + 2 * i)) for i in range(4)]
+    # 2024 weeks: W53 (=2024-01-08) .. W56. last_week covers W54..W56 (W53 follows a gap: W52 is off).
+    # same_week_last_year (52 weeks back, else 51 or 53) covers W53 (W1), W54 (W2), and W55 via 53 back
+    # (W2); W56 has nothing in 2023 within ±1 week of W4.
+    [val] = [c for c in score_common("X", a + b) if c.split == "validation"]
+    assert val.weeks == 4
+    assert val.coverage == {"last_week": 75.0, "same_week_last_year": 75.0}
+    assert val.n_common == 2  # W54 and W55 only
+    # W54 (22): last week 20, last year W2 = 12 -> errors 2 and 10.
+    # W55 (24): last week 22, last year (W55 - 52 = W3 off, -51 = W4 off, -53 = W2) = 12 -> 2 and 12.
+    assert val.mae == {"last_week": 2.0, "same_week_last_year": 11.0}
+    assert val.mape["last_week"] == pytest.approx(100 * (2 / 22 + 2 / 24) / 2)
+    assert val.mape["same_week_last_year"] == pytest.approx(100 * (10 / 22 + 12 / 24) / 2)
+    # On their own weeks the two models are scored on different rows.
+    own = {s.model: s for s in score("X", a + b) if s.split == "validation"}
+    assert own["last_week"].n == own["same_week_last_year"].n == 3
+    [test] = [c for c in score_common("X", a + b) if c.split == "test"]
+    assert (test.weeks, test.n_common, test.mae["last_week"]) == (0, 0, None)
+    assert test.coverage == {"last_week": 0.0, "same_week_last_year": 0.0}
 
 
 def test_build_all_writes_csv_and_cards(market: Session, tmp_path: Path) -> None:

@@ -73,3 +73,53 @@ def score(crop: str, points: Sequence[WeekPoint]) -> list[Score]:
                 )
             )
     return scores
+
+
+@dataclass(frozen=True, slots=True)
+class CommonScore:
+    """Both naive models on the weeks where each has a forecast, so their errors compare like for
+    like (short seasons give "same week last year" fewer weeks than "last week")."""
+
+    crop: str
+    split: str
+    weeks: int  # scorable in-season weeks of the split
+    coverage: dict[str, float]  # model -> % of those weeks it forecasts
+    n_common: int
+    mae: dict[str, float | None]  # model -> MAE on the common weeks, base-month TL/kg
+    mape: dict[str, float | None]  # model -> MAPE on the common weeks, %
+
+
+def score_common(crop: str, points: Sequence[WeekPoint]) -> list[CommonScore]:
+    actual = {p.week: p.real for p in points if p.in_season and p.real > 0}
+    predicted = {model: forecast(points) for model, forecast in MODELS.items()}
+    out: list[CommonScore] = []
+    for split in SPLITS:
+        weeks = {w for w in actual if _split_of(w) == split}
+        common = set(weeks)
+        for p in predicted.values():
+            common &= p.keys()
+        mae: dict[str, float | None] = {}
+        mape: dict[str, float | None] = {}
+        for model, p in predicted.items():
+            errs = [abs(float(actual[w] - p[w])) for w in sorted(common)]
+            mae[model] = sum(errs) / len(errs) if errs else None
+            mape[model] = (
+                100 * sum(e / float(actual[w]) for e, w in zip(errs, sorted(common), strict=True)) / len(errs)
+                if errs
+                else None
+            )
+        out.append(
+            CommonScore(
+                crop=crop,
+                split=split,
+                weeks=len(weeks),
+                coverage={
+                    m: 100 * len(weeks & p.keys()) / len(weeks) if weeks else 0.0
+                    for m, p in predicted.items()
+                },
+                n_common=len(common),
+                mae=mae,
+                mape=mape,
+            )
+        )
+    return out
