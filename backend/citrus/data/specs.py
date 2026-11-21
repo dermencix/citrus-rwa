@@ -27,8 +27,16 @@ class MarketSeriesSpec(_Spec):
 
     def describe(self) -> str:
         """Which national Hal series stands for the crop, in the app's language (UI, data cards)."""
-        varieties = f"{', '.join(self.varieties)} çeşidi" if self.varieties else "tüm çeşitler"
-        return f"hal.gov.tr ulusal ortalaması: {', '.join(self.products)} ({varieties})"
+        if not self.varieties:
+            return f"hal.gov.tr ulusal ortalaması: {', '.join(self.products)} (tüm çeşitler)"
+        # hal.gov.tr lists a single-variety product with the product's own name as the variety
+        # (PORTAKAL WASHİNGTON / PORTAKAL WASHİNGTON): such a product is shown bare, and the other
+        # varieties are shown with the products they qualify.
+        own = [p for p in self.products if p in self.varieties]
+        others = [p for p in self.products if p not in own]
+        rest = [v for v in self.varieties if v not in own]
+        parts = [f"{p} ({', '.join(rest)} çeşidi)" if rest else p for p in others] + own
+        return f"hal.gov.tr ulusal ortalaması: {', '.join(parts)}"
 
 
 class WeatherRule(_Spec):

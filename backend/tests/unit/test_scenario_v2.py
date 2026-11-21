@@ -249,3 +249,17 @@ def test_rejects_values_outside_the_contract_ranges() -> None:
     data["crops"][0]["daily_capacity"] = 2**16
     with pytest.raises(ValidationError, match="daily_capacity"):
         ScenarioV2.model_validate(data)
+
+
+def test_market_series_description_shows_each_product_with_its_varieties() -> None:
+    from citrus.data.specs import MarketSeriesSpec
+
+    def describe(products: tuple[str, ...], varieties: tuple[str, ...] = ()) -> str:
+        return MarketSeriesSpec(products=products, varieties=varieties).describe()
+
+    prefix = "hal.gov.tr ulusal ortalaması: "
+    assert describe(("PORTAKAL",)) == prefix + "PORTAKAL (tüm çeşitler)"
+    assert describe(("PORTAKAL",), ("VALENCİA",)) == prefix + "PORTAKAL (VALENCİA çeşidi)"
+    # a single-variety product (its variety is its own name) is shown bare
+    washington = describe(("PORTAKAL", "PORTAKAL WASHİNGTON"), ("FİNİKE", "PORTAKAL WASHİNGTON"))
+    assert washington == prefix + "PORTAKAL (FİNİKE çeşidi), PORTAKAL WASHİNGTON"
