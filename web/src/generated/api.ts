@@ -2047,6 +2047,10 @@ export interface components {
       valid_until_day: number;
       /** Post Only */
       post_only: boolean;
+      /** Epoch */
+      epoch: string;
+      /** Salt */
+      salt: string;
       /** Settled */
       settled: number;
       /** Cancelled On Chain */

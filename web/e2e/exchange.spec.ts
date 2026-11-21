@@ -1,0 +1,122 @@
+/**
+ * The spot exchange (M7.5) on the lot the lifecycle created: orders are signed in the browser
+ * (EIP-712 through the dev accounts), matched by the Rust engine, settled on chain by
+ * `citrus settle`, and cancelled three ways (engine, chain, epoch).
+ */
+import { type Page, expect, test } from "@playwright/test";
+
+const ADDR = {
+  ayse: "0x15d34aaf54267db7d7c367839aaf71a00a2c6a65",
+  mehmet: "0x9965507d1a55bcc2695c58ba16fb37d819b0a4dc",
+};
+
+test.describe.configure({ mode: "serial" });
+
+let page: Page;
+
+test.beforeAll(async ({ browser }) => {
+  page = await browser.newPage();
+});
+
+test.afterAll(async () => {
+  await page.close();
+});
+
+async function openAs(actor: string, path: string) {
+  await page.goto(path);
+  const switcher = page.getByLabel("Hesap");
+  await expect(switcher).toBeEnabled();
+  if ((await switcher.inputValue()) !== `dev-${actor}`) await switcher.selectOption(`dev-${actor}`);
+  await expect(switcher).toHaveValue(`dev-${actor}`);
+}
+
+async function api<T>(path: string): Promise<T> {
+  const response = await page.request.get(`/api${path}`);
+  expect(response.ok()).toBe(true);
+  return (await response.json()) as T;
+}
+
+const form = () => page.getByTestId("order-form");
+const myOrders = () => page.getByRole("table", { name: "Açık emirlerim" });
+
+/** Fills the order form and signs; approvals first if the form asks for one. */
+async function placeOrder(side: "Al" | "Sat", price: string, kg: string, outcome: RegExp) {
+  await form().getByRole("button", { name: side, exact: true }).click();
+  await form().getByLabel("Fiyat (SIM/kg)").fill(price);
+  await form().getByLabel("Miktar (kg)").fill(kg);
+  const approve = form().getByRole("button", { name: /onay(ı)? ver/ });
+  if (await approve.isVisible()) {
+    await approve.click();
+    // Mined and indexed: the form swaps the approval for the signature button.
+    await expect(form().getByRole("button", { name: "İmzala ve gönder" })).toBeEnabled();
+  }
+  await form().getByRole("button", { name: "İmzala ve gönder" }).click();
+  await expect(form().locator("[data-order-result]")).toHaveText(outcome);
+}
+
+test("the bridge opens lot 1's book and the page goes live", async () => {
+  await openAs("ayse", "/borsa?lot=1");
+  await expect(page.locator("[data-feed=live]")).toBeVisible();
+  await expect(page.getByText("Karşılıklı emir yok")).toBeVisible();
+});
+
+test("Ayşe approves the exchange and rests a 5 kg ask at 26 SIM/kg", async () => {
+  await placeOrder("Sat", "26", "5", /Deftere yazıldı: 5 kg/);
+  await expect(page.getByRole("table", { name: "Satışlar" })).toContainText("26 SIM/kg");
+  await expect(myOrders().locator("tbody tr")).toHaveCount(1);
+});
+
+test("Mehmet takes it at the best price; the operator settles it on chain", async () => {
+  await openAs("mehmet", "/borsa?lot=1");
+  await form().getByRole("button", { name: "Al", exact: true }).click();
+  await form()
+    .getByRole("button", { name: /En iyi karşı fiyat: 26/ })
+    .click();
+  await form().getByLabel("Miktar (kg)").fill("5");
+  // Mehmet has never approved the exchange: value plus the worst-case 1% fee.
+  await form()
+    .getByRole("button", { name: /SIM onayı ver/ })
+    .click();
+  await expect(form().getByRole("button", { name: "İmzala ve gönder" })).toBeEnabled();
+  await form().getByRole("button", { name: "İmzala ve gönder" }).click();
+  await expect(form().locator("[data-order-result]")).toHaveText(/Eşleşti: 5 kg/);
+
+  await page.getByRole("tab", { name: "Dolumlarım" }).click();
+  await expect(page.locator("[data-fill-status=settled]")).toHaveCount(1);
+  const fills = await api<{ status: string; amount: number; fee_preview: string }[]>(
+    `/exchange/fills?trader=${ADDR.mehmet}`,
+  );
+  expect(fills.map((f) => [f.status, f.amount])).toEqual([["settled", 5_000]]);
+  const portfolio = await api<{ lots: { lot_id: number; balance: number }[] }>(
+    `/accounts/${ADDR.mehmet}/portfolio`,
+  );
+  expect(portfolio.lots.find((l) => l.lot_id === 1)?.balance).toBe(5_000);
+});
+
+test("Ayşe cancels one order in the engine and one on chain", async () => {
+  await openAs("ayse", "/borsa?lot=1");
+  await placeOrder("Sat", "27", "2", /Deftere yazıldı: 2 kg/);
+  await page.getByRole("banner").getByRole("button", { name: "Giriş yap (SIWE)" }).click();
+  await expect(page.getByRole("button", { name: /Oturum açık/ })).toBeVisible();
+  await myOrders().getByRole("button", { name: "Motorda iptal" }).click();
+  await expect(myOrders()).toHaveCount(0);
+
+  await placeOrder("Sat", "28", "2", /Deftere yazıldı: 2 kg/);
+  await myOrders().getByRole("button", { name: "Zincirde iptal" }).click();
+  // Mined and indexed, then the bridge tells the engine: the order leaves the book.
+  await expect(myOrders()).toHaveCount(0);
+  const all = await api<{ status: string; cancelled_on_chain: boolean }[]>(
+    `/exchange/orders?trader=${ADDR.ayse}&state=all`,
+  );
+  expect(all.filter((o) => o.cancelled_on_chain).map((o) => o.status)).toEqual(["cancelled"]);
+});
+
+test("Ayşe cancels everything on chain with a new epoch, then trades again", async () => {
+  await placeOrder("Sat", "29", "2", /Deftere yazıldı: 2 kg/);
+  await placeOrder("Sat", "30", "2", /Deftere yazıldı: 2 kg/);
+  await expect(myOrders().locator("tbody tr")).toHaveCount(2);
+  await page.getByRole("button", { name: "Bütün emirlerimi zincirde iptal et" }).click();
+  await expect(myOrders()).toHaveCount(0);
+  // The next order carries the new epoch (read from the contract) and is accepted.
+  await placeOrder("Sat", "31", "2", /Deftere yazıldı: 2 kg/);
+});

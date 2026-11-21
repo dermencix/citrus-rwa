@@ -62,6 +62,8 @@ def _order_out(db: Db, o: dict[str, Any]) -> schemas.SpotOrderOut:
         price_per_gram=order["pricePerGram"],
         valid_until_day=int(order["validUntilDay"]),
         post_only=bool(order["postOnly"]),
+        epoch=str(order["epoch"]),
+        salt=str(order["salt"]),
         settled=chain.filled if chain else 0,
         cancelled_on_chain=bool(chain and chain.cancelled),
     )

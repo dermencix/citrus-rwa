@@ -1,0 +1,142 @@
+/** Spot exchange (M7.5, ADR-0009): one limit order book per lot, signed orders, settlement on chain. */
+import { useState } from "react";
+import { Link, useSearchParams } from "react-router";
+
+import { OrderBook, FeedBadge } from "../components/exchange/OrderBook";
+import { OrderForm } from "../components/exchange/OrderForm";
+import { MyOrders } from "../components/exchange/MyOrders";
+import { SpotFills } from "../components/exchange/SpotFills";
+import { Card, Empty, QueryView } from "../components/ui";
+import type { S } from "../lib/api";
+import { useEngineFeed } from "../lib/engineFeed";
+import { useLots, useSpotBook } from "../lib/queries";
+import { formatSimPerKg } from "../lib/units";
+import { lotTitle } from "./Lots";
+import { useCropName } from "./Seasons";
+
+function BestPrices({ lotId }: { lotId: number }) {
+  const book = useSpotBook(lotId).data;
+  if (!book) return <span className="text-xs text-stone-400">defter yok</span>;
+  const bid = book.bids[0]?.price_per_gram;
+  const ask = book.asks[0]?.price_per_gram;
+  return (
+    <span className="text-xs tabular-nums">
+      <span className="text-leaf-700">{bid ? formatSimPerKg(bid) : "—"}</span>
+      {" / "}
+      <span className="text-red-700">{ask ? formatSimPerKg(ask) : "—"}</span>
+    </span>
+  );
+}
+
+function LotList({ lots, selected }: { lots: S["LotOut"][]; selected?: number }) {
+  const cropName = useCropName();
+  if (lots.length === 0) return <Empty>Aktif parti yok.</Empty>;
+  return (
+    <ul className="space-y-1" aria-label="Partiler">
+      {lots.map((l) => (
+        <li key={l.lot_id}>
+          <Link
+            to={`/borsa?lot=${l.lot_id}`}
+            className={`block rounded-lg px-3 py-2 text-sm ${selected === l.lot_id ? "bg-brand-100" : "hover:bg-stone-100"}`}
+          >
+            <div className="font-medium">{lotTitle(l, cropName(l.crop_id))}</div>
+            <BestPrices lotId={l.lot_id} />
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const TABS = [
+  { key: "orders", label: "Açık emirlerim" },
+  { key: "mine", label: "Dolumlarım" },
+  { key: "lot", label: "Son işlemler" },
+] as const;
+
+export function Exchange() {
+  const [params] = useSearchParams();
+  const lots = useLots();
+  const lotParam = params.get("lot");
+  const lotId = lotParam !== null && /^\d+$/.test(lotParam) ? Number(lotParam) : undefined;
+  const feed = useEngineFeed(lotId);
+  const book = useSpotBook(lotId, feed === "live");
+  const [tab, setTab] = useState<(typeof TABS)[number]["key"]>("orders");
+  const cropName = useCropName();
+  const selected = lots.data?.find((l) => l.lot_id === lotId);
+  const lotName = selected ? lotTitle(selected, cropName(selected.crop_id)) : `#${lotId}`;
+
+  return (
+    <>
+      <h1>Borsa</h1>
+      <p className="text-sm text-stone-600">
+        Parti başına limit emir defteri. Emirler cüzdanınızla imzalanır; eşleşen emirleri operatör zincire
+        gönderir ve ürün ile SIM aynı işlemde el değiştirir. Emir verirken varlıklarınız cüzdanınızda kalır.
+      </p>
+      <div className="grid gap-6 lg:grid-cols-[16rem_1fr]">
+        <Card title="Partiler">
+          <QueryView query={lots}>
+            {(all) => <LotList lots={all.filter((l) => l.status === "Active")} selected={lotId} />}
+          </QueryView>
+        </Card>
+        {lotId === undefined ? (
+          <Card title="Parti seçin">
+            <Empty>Soldan bir parti seçin.</Empty>
+          </Card>
+        ) : (
+          <div className="grid gap-6 md:grid-cols-2">
+            <Card title="Derinlik" actions={<FeedBadge state={feed} />}>
+              <OrderBook book={book.data} />
+            </Card>
+            <Card title={`Emir ver · ${lotName}`}>
+              <OrderForm lotId={lotId} book={book.data} />
+            </Card>
+          </div>
+        )}
+      </div>
+
+      <Card
+        title={
+          <div className="flex gap-2" role="tablist">
+            {TABS.map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                role="tab"
+                aria-selected={tab === t.key}
+                className={`btn py-1 text-sm ${tab === t.key ? "btn-primary" : "btn-secondary"}`}
+                onClick={() => setTab(t.key)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        }
+      >
+        {tab === "orders" && <MyOrders live={feed === "live"} />}
+        {tab === "mine" && <SpotFills mine />}
+        {tab === "lot" &&
+          (lotId === undefined ? <Empty>Önce bir parti seçin.</Empty> : <SpotFills lotId={lotId} />)}
+      </Card>
+
+      <Card title="Güven modeli">
+        <ul className="list-disc space-y-1 pl-5 text-sm text-stone-600">
+          <li>
+            Operatör (borsa) imzanız olmadan işlem yapamaz; emrinizin fiyat limitini ve miktarını aşamaz.
+            İşlem fiyatı her zaman bekleyen emrin fiyatıdır.
+          </li>
+          <li>
+            Operatör emirleri geciktirebilir, sırasını değiştirebilir, hiç işlemeyebilir; iki emrin hangisinin
+            bekleyen (maker) sayılacağını seçerek fiyatı iki limitin arasında belirleyebilir.
+          </li>
+          <li>
+            Kaçış yolu her zaman sizde: "Zincirde iptal" tek emri, "Bütün emirlerimi zincirde iptal et"
+            hepsini operatöre gerek kalmadan geçersiz kılar. Pazar ilanlarınızın toplu iptali ayrı bir
+            işlemdir.
+          </li>
+          <li>Yönetici komisyon oranını (en çok %10) değiştirebilir; komisyon emre imzalanmaz.</li>
+        </ul>
+      </Card>
+    </>
+  );
+}

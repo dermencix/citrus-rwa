@@ -8,6 +8,7 @@ import {
   WaitForTransactionReceiptTimeoutError,
 } from "viem";
 
+import { ApiError } from "./api";
 import type { ApiSessionStatus } from "./apiSession";
 
 /** The wallet is on another chain than the app's (GET /config). Raised before any signature. */
@@ -159,7 +160,7 @@ const MESSAGES: Record<string, string> = {
   InvalidProduct: "Hal ürün ayarı geçersiz",
   ProductNotConfigured: "Hal bu ürün ve kaliteyi almıyor",
   ZeroAmount: "Miktar sıfır olamaz",
-  LotNotActive: "Hal süresi dolmuş partiyi almaz",
+  LotNotActive: "Parti aktif değil (süresi dolmuş)",
   DailyLimitExceeded: "Hal'in bugünkü alım kotası yetmiyor",
   LimitBelowBoughtToday: "Kota, Hal'in bugün zaten aldığı miktarın altına indirilemez",
   PriceBelowMin: "Hal fiyatı siz bakarken düştü",
@@ -205,6 +206,52 @@ const MESSAGES: Record<string, string> = {
   ERC20InvalidSpender: "Geçersiz harcayıcı adres",
   SafeERC20FailedOperation: "SIM transferi başarısız",
   ReentrancyGuardReentrantCall: "Yeniden giriş (reentrancy) engellendi",
+  // CitrusSpotSettlement (M7.2): a fill that failed on chain shows these as its reason
+  InvalidSide: "Emir yönü geçersiz",
+  InvalidPriceTick: "Fiyat 0,01 SIM/kg adımının katı olmalı",
+  OrderTooSmall: "Bir emir en az 1 kg olmalı",
+  InvalidSignature: "Emrin imzası trader'a ait değil",
+  OrderWasCancelled: "Emir zincirde iptal edilmiş",
+  StaleEpoch: "Emir, trader'ın toplu iptalinden önce imzalanmış",
+  OrderExpired: "Emrin son günü geçti",
+  Overfill: "Emrin kalan miktarı yetmiyor",
+  PostOnlyTaker: "Yalnızca maker emri karşı taraf olamaz",
+  InsufficientLotBalance: "Satıcının parti bakiyesi yetmiyor",
+  LotNotApproved: "Satıcı borsaya ürün onayı vermemiş",
+  InsufficientSim: "Alıcının SIM bakiyesi yetmiyor",
+  SimNotApproved: "Alıcının borsaya SIM onayı yetmiyor",
+  SameSide: "İki emir aynı yönde",
+  LotMismatch: "İki emir farklı partilerde",
+  SelfTrade: "Aynı trader'ın emirleri eşleşemez",
+  PriceNotCrossed: "Alış ve satış fiyatları kesişmiyor",
+  InvalidFillAmount: "Dolum miktarı sıfır olamaz",
+  OnlySelf: "Bu fonksiyonu yalnızca kontrat çağırabilir",
+  NotTrader: "Bu emri yalnızca sahibi iptal edebilir",
+};
+
+/** Reasons the exchange API gives (`{detail: {code}}`), in Turkish. */
+export const EXCHANGE_MESSAGES: Record<string, string> = {
+  invalid_side: "Emir yönü geçersiz",
+  invalid_price_tick: "Fiyat 0,01 SIM/kg adımının katı olmalı",
+  order_too_small: "Bir emir en az 1 kg olmalı",
+  value_overflow: "Fiyat × miktar çok büyük",
+  invalid_signature: "İmza emrin sahibine ait değil",
+  duplicate_order: "Bu emir zaten gönderildi",
+  cancelled_on_chain: "Bu emir zincirde iptal edilmiş",
+  stale_epoch: "Emir eski bir epoch'la imzalanmış (toplu iptalden sonra yeni emir verin)",
+  order_expired: "Emrin son günü geçmiş",
+  unknown_lot: "Bu parti borsada yok",
+  lot_closed: "Partinin defteri kapalı (süresi doldu)",
+  lot_not_active: "Parti aktif değil ya da arzı kalmadı",
+  post_only_would_cross: "Yalnızca maker emri hemen eşleşirdi; fiyatı değiştirin",
+  insufficient_lot_balance: "Parti bakiyeniz açık satışlarınızı ve bu emri karşılamıyor",
+  lot_not_approved: "Önce borsaya ürün onayı verin",
+  insufficient_sim: "SIM bakiyeniz açık alışlarınızı, komisyonu ve bu emri karşılamıyor",
+  sim_not_approved: "Borsaya verdiğiniz SIM onayı yetmiyor",
+  unknown_order: "Emir bulunamadı",
+  order_not_open: "Emir açık değil",
+  engine_unavailable: "Borsa motoruna ulaşılamıyor (motor ve `citrus settle` çalışıyor mu?)",
+  out_of_range: "Değer izin verilen aralığın dışında",
 };
 
 export type DecodedError = { message: string; errorName?: string };
@@ -217,6 +264,8 @@ export function explainError(error: unknown): DecodedError {
     error instanceof ApiSessionError
   )
     return { message: error.message };
+  if (error instanceof ApiError && error.code)
+    return { errorName: error.code, message: EXCHANGE_MESSAGES[error.code] ?? error.message };
   if (error instanceof BaseError) {
     // viem's last-moment check inside writeContract (chainId given, wallet elsewhere).
     const mismatch = error.walk((e) => e instanceof ChainMismatchError);

@@ -1,8 +1,9 @@
 import { defineConfig, devices } from "@playwright/test";
 
-import { API_PORT, BACKEND_DIR, BACKEND_ENV, WEB_PORT, uvBin } from "./e2e/env";
+import { API_PORT, BACKEND_DIR, BACKEND_ENV, ENGINE_PORT, WEB_PORT, uvBin } from "./e2e/env";
 
-// The flows build on each other (one chain), so tests run in order on a single worker.
+// The flows build on each other (one chain), so tests run in order on a single worker: the
+// exchange (M7.5) trades the lot the lifecycle creates.
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false,
@@ -17,6 +18,10 @@ export default defineConfig({
     trace: "retain-on-failure",
     ...devices["Desktop Chrome"],
   },
+  projects: [
+    { name: "lifecycle", testMatch: /lifecycle\.spec\.ts/ },
+    { name: "exchange", testMatch: /exchange\.spec\.ts/, dependencies: ["lifecycle"] },
+  ],
   webServer: [
     {
       command: `"${uvBin()}" run citrus api --port ${API_PORT}`,
@@ -28,7 +33,11 @@ export default defineConfig({
     },
     {
       command: "npx vite",
-      env: { CITRUS_WEB_PORT: String(WEB_PORT), CITRUS_API_TARGET: `http://127.0.0.1:${API_PORT}` },
+      env: {
+        CITRUS_WEB_PORT: String(WEB_PORT),
+        CITRUS_API_TARGET: `http://127.0.0.1:${API_PORT}`,
+        CITRUS_ENGINE_WS_TARGET: `ws://127.0.0.1:${ENGINE_PORT}`,
+      },
       url: `http://localhost:${WEB_PORT}`,
       reuseExistingServer: false,
       timeout: 60_000,

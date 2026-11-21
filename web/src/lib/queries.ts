@@ -2,7 +2,7 @@
  *  after a transaction refreshes all read models. */
 import { useQuery } from "@tanstack/react-query";
 
-import { allPages, api, PAGE_SIZE, type S, unwrap } from "./api";
+import { allPages, api, ApiError, PAGE_SIZE, type S, unwrap } from "./api";
 import { INDEXER_STATUS_KEY } from "./freshness";
 
 const KEY = "api";
@@ -226,5 +226,52 @@ export const useHistory = (kind: "tree" | "lot", id: number) =>
           : api.GET("/lots/{lot_id}/history", {
               params: { path: { lot_id: id }, query: { limit: PAGE_SIZE, after } },
             }),
+      ),
+  });
+
+// ---------------------------------------------------------------- spot exchange (M7.5)
+
+/** Engine data carries no block, so the indexer's chain-state refresh does not cover it: these
+ *  refresh on the engine's live feed (`engineFeed.ts`) and otherwise poll. */
+export const EXCHANGE_KEY = [KEY, "exchange"] as const;
+const EXCHANGE_POLL_MS = 3_000;
+
+/** A lot's book in the engine; null when the lot has none (not registered yet, or closed). */
+export const useSpotBook = (lotId: number | undefined, live = false) =>
+  useQuery({
+    queryKey: [...EXCHANGE_KEY, "book", lotId],
+    enabled: lotId !== undefined,
+    refetchInterval: live ? false : EXCHANGE_POLL_MS,
+    queryFn: async () => {
+      try {
+        return await unwrap(
+          api.GET("/exchange/books/{lot_id}", {
+            params: { path: { lot_id: lotId ?? 0 }, query: { depth: 20 } },
+          }),
+        );
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return null;
+        throw e;
+      }
+    },
+  });
+
+export const useMySpotOrders = (trader: string | undefined, state: "open" | "all" = "open", live = false) =>
+  useQuery({
+    queryKey: [...EXCHANGE_KEY, "orders", trader, state],
+    enabled: Boolean(trader),
+    refetchInterval: live ? false : EXCHANGE_POLL_MS,
+    queryFn: () =>
+      unwrap(api.GET("/exchange/orders", { params: { query: { trader: trader ?? "", state } } })),
+  });
+
+export const useSpotFills = (filter: { lot?: number; trader?: string }, live = false) =>
+  useQuery({
+    queryKey: [...EXCHANGE_KEY, "fills", filter],
+    enabled: filter.lot !== undefined || Boolean(filter.trader),
+    refetchInterval: live ? false : EXCHANGE_POLL_MS,
+    queryFn: () =>
+      allPages((after) =>
+        api.GET("/exchange/fills", { params: { query: { ...filter, limit: PAGE_SIZE, after } } }),
       ),
   });

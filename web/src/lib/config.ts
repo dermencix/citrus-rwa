@@ -11,6 +11,7 @@ import {
   mockSimAbi,
   halBuyerAbi,
   citrusPriceFeedAbi,
+  citrusSpotSettlementAbi,
   simClockAbi,
 } from "../generated/contracts";
 import { type S, api, unwrap } from "./api";
@@ -57,6 +58,7 @@ export function makeContracts(cfg: AppConfig) {
     market: { address: at("CitrusMarketplace"), abi: citrusMarketplaceAbi },
     hal: { address: at("HalBuyer"), abi: halBuyerAbi },
     feed: { address: at("CitrusPriceFeed"), abi: citrusPriceFeedAbi },
+    spot: { address: at("CitrusSpotSettlement"), abi: citrusSpotSettlementAbi },
   } as const;
 }
 

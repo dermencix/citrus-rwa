@@ -6061,6 +6061,14 @@
             "type": "boolean",
             "title": "Post Only"
           },
+          "epoch": {
+            "type": "string",
+            "title": "Epoch"
+          },
+          "salt": {
+            "type": "string",
+            "title": "Salt"
+          },
           "settled": {
             "type": "integer",
             "title": "Settled"
@@ -6084,6 +6092,8 @@
           "price_per_gram",
           "valid_until_day",
           "post_only",
+          "epoch",
+          "salt",
           "settled",
           "cancelled_on_chain"
         ],

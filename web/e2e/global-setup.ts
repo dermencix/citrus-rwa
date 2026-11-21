@@ -15,6 +15,9 @@ import {
   CONTRACTS_DIR,
   DEPLOYMENTS_FILE,
   E2E_DB,
+  ENGINE_DIR,
+  ENGINE_PORT,
+  cargoBin,
   foundryBin,
   uvBin,
 } from "./env";
@@ -57,6 +60,8 @@ export default async function globalSetup() {
     stdio: "ignore",
   });
   let indexer: ChildProcess | undefined;
+  let engine: ChildProcess | undefined;
+  let settler: ChildProcess | undefined;
   try {
     await waitForPort(ANVIL_PORT);
     run(
@@ -95,13 +100,49 @@ export default async function globalSetup() {
       env: { ...process.env, ...BACKEND_ENV },
       stdio: ["ignore", log, log],
     });
+
+    // M7.5: the matching engine (its own port and the E2E database) and the exchange operator.
+    run(cargoBin(), ["build", "--quiet"], ENGINE_DIR);
+    const results = path.join(CONTRACTS_DIR, "..", "web", "test-results");
+    const engineLog = openSync(path.join(results, "e2e-engine.log"), "w");
+    engine = spawn(
+      path.join(
+        ENGINE_DIR,
+        "target",
+        "debug",
+        "citrus-engine" + (process.platform === "win32" ? ".exe" : ""),
+      ),
+      [],
+      {
+        cwd: ENGINE_DIR,
+        env: {
+          ...process.env,
+          CITRUS_ENGINE_BIND: `127.0.0.1:${ENGINE_PORT}`,
+          CITRUS_ENGINE_DATABASE_URL: `postgresql://citrus:citrus@127.0.0.1:5432/${E2E_DB}`,
+          CITRUS_DEPLOYMENTS_FILE: BACKEND_ENV.CITRUS_DEPLOYMENTS_FILE,
+          CITRUS_CHAIN_ID: "31337",
+        },
+        stdio: ["ignore", engineLog, engineLog],
+      },
+    );
+    await waitForPort(ENGINE_PORT, 60_000);
+    const settleLog = openSync(path.join(results, "e2e-settle.log"), "w");
+    settler = spawn(uvBin(), ["run", "citrus", "settle", "--follow"], {
+      cwd: BACKEND_DIR,
+      env: { ...process.env, ...BACKEND_ENV },
+      stdio: ["ignore", settleLog, settleLog],
+    });
   } catch (error) {
+    killTree(settler);
+    killTree(engine);
     killTree(indexer);
     killTree(anvil);
     throw error;
   }
 
   return async () => {
+    killTree(settler);
+    killTree(engine);
     killTree(indexer);
     killTree(anvil);
     const deployments = path.join(CONTRACTS_DIR, DEPLOYMENTS_FILE);

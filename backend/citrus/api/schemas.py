@@ -740,6 +740,9 @@ class SpotOrderOut(BaseModel):
     price_per_gram: Wei
     valid_until_day: int
     post_only: bool
+    # The rest of the signed struct, so a wallet can cancel the order on chain (`cancel(Order)`).
+    epoch: str
+    salt: str
     # What the chain says (spot_order_states): grams settled, cancelled on chain.
     settled: int
     cancelled_on_chain: bool

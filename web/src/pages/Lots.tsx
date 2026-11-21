@@ -15,9 +15,9 @@ import {
   TableScroll,
 } from "../components/ui";
 import type { S } from "../lib/api";
-import { ALIVE, useListings, useLot, useLots } from "../lib/queries";
+import { ALIVE, useListings, useLot, useLots, useSpotBook } from "../lib/queries";
 import { useSimCalendar } from "../lib/time";
-import { formatSimPerKg } from "../lib/units";
+import { formatKg, formatSimPerKg } from "../lib/units";
 import { useCropName } from "./Seasons";
 
 const GRADES: Record<number, string> = { 1: "A", 2: "B", 3: "C" };
@@ -173,6 +173,18 @@ export function LotDetail() {
                   <SellToHal lotId={l.lot_id} maxGrams={mine.balance} />
                 </Card>
               )}
+              {l.status === "Active" && (
+                <Card
+                  title="Borsa"
+                  actions={
+                    <Link className="text-sm text-brand-700" to={`/borsa?lot=${l.lot_id}`}>
+                      Borsada aç
+                    </Link>
+                  }
+                >
+                  <ExchangeSummary lotId={l.lot_id} />
+                </Card>
+              )}
               <Card title="İlanlar">
                 {lotListings.length === 0 ? (
                   <Empty>Bu parti için aktif ilan yok.</Empty>
@@ -197,5 +209,23 @@ export function LotDetail() {
         );
       }}
     </QueryView>
+  );
+}
+
+/** Best prices of the lot's exchange book (M7.5); the full book is on /borsa. */
+function ExchangeSummary({ lotId }: { lotId: number }) {
+  const book = useSpotBook(lotId).data;
+  if (!book) return <Empty>Bu partinin borsa defteri henüz açılmadı.</Empty>;
+  const bid = book.bids[0];
+  const ask = book.asks[0];
+  return (
+    <dl className="space-y-2 text-sm">
+      <Row label="En iyi alış">
+        {bid ? `${formatSimPerKg(bid.price_per_gram)} · ${formatKg(bid.grams)}` : "—"}
+      </Row>
+      <Row label="En iyi satış">
+        {ask ? `${formatSimPerKg(ask.price_per_gram)} · ${formatKg(ask.grams)}` : "—"}
+      </Row>
+    </dl>
   );
 }

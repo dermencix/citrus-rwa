@@ -19,9 +19,23 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** Stable reason code when the API gives one (the exchange: `{detail: {code, message}}`). */
+    readonly code?: string,
   ) {
     super(message);
   }
+}
+
+/** `detail` of a FastAPI error: a string, or `{code, message}` (exchange endpoints). */
+export function errorDetail(error: unknown, fallback: string): { message: string; code?: string } {
+  if (typeof error !== "object" || error === null || !("detail" in error)) return { message: fallback };
+  const detail = error.detail;
+  if (typeof detail === "object" && detail !== null && "code" in detail) {
+    const code = String(detail.code);
+    const message = "message" in detail && detail.message ? String(detail.message) : code;
+    return { code, message };
+  }
+  return { message: String(detail) };
 }
 
 /** Largest page the API serves (`paging.PAGE_MAX`). */
@@ -50,11 +64,8 @@ export async function unwrap<T>(
 ): Promise<T> {
   const { data, error, response } = await promise;
   if (error !== undefined || data === undefined) {
-    const detail =
-      typeof error === "object" && error !== null && "detail" in error
-        ? String(error.detail)
-        : response.statusText;
-    throw new ApiError(response.status, detail);
+    const { message, code } = errorDetail(error, response.statusText);
+    throw new ApiError(response.status, message, code);
   }
   return data;
 }

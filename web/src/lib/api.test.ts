@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { allPages, ApiError } from "./api";
+import { allPages, ApiError, errorDetail } from "./api";
 
 const page = (data: number[], next?: string, status = 200) => ({
   data: status === 200 ? data : undefined,
@@ -30,5 +30,16 @@ describe("allPages", () => {
 
   it("throws on an error page", async () => {
     await expect(allPages(() => Promise.resolve(page([], undefined, 422)))).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+describe("errorDetail", () => {
+  it("reads a string detail and the exchange's {code, message}", () => {
+    expect(errorDetail({ detail: "not found" }, "x")).toEqual({ message: "not found" });
+    expect(errorDetail({ detail: { code: "insufficient_sim", message: "low" } }, "x")).toEqual({
+      code: "insufficient_sim",
+      message: "low",
+    });
+    expect(errorDetail(undefined, "Bad Gateway")).toEqual({ message: "Bad Gateway" });
   });
 });

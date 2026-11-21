@@ -15,7 +15,7 @@ Citrus, eğitim amaçlı bir tarımsal dijital ikiz + blockchain + emtia piyasas
 | `contracts/` | Foundry projesi (Solidity) | M1 ✅ · `HalBuyer` M4 ✅ · `CitrusPriceFeed` M5 ✅ · `CitrusSpotSettlement` M7.2 ✅ |
 | `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı + ağaç değerlemesi (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ · ağaç değerlemesi ✅ · M7.2 borsa indexing ✅ · M7.4 borsa entegrasyonu ✅ |
 | `scenarios/` | Senaryo YAML dosyaları: `kumluca-2026` (M1 akışı, tek ağaç), `kumluca-100` (M4 simülasyonu) | — |
-| `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ |
+| `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ · M7.5 borsa arayüzü ✅ |
 | `engine/` | Rust eşleştirme motoru (M7, ayrı süreç; [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md)) | M7.3 ✅ |
 | `scripts/` | Geliştirme ortamı script'leri | — |
 | `data/` | Gerçek veri önbelleği (`raw/`), üretilen veri setleri (`datasets/`), model kartları ve geriye dönük tahminler (`ml/`), risk raporları (`risk/`), hasat planı raporları ve koşu sonuçları (`plan/`); **git'e girmez** (ADR-0003) | — |
@@ -34,7 +34,7 @@ cd backend && uv run citrus index --follow
 cd backend && uv run citrus api
 cd engine && cargo run --release   # borsa motoru (M7.3), 127.0.0.1:8100
 cd backend && uv run citrus settle --follow   # borsa köprüsü ve uzlaşma (M7.4)
-cd web && npm run dev            # http://localhost:5173
+cd web && npm run dev            # http://localhost:5173 (/api ve /engine-ws proxy)
 ```
 
 Motor ve `settle` olmadan da her şey çalışır; yalnızca `/exchange` uçları 503 döner. `dev-reset.ps1` çalışan motoru durdurur ve `citrus exchange-reset` ile motor kaydını ve operatör tablolarını boşaltır; ardından motor ve `settle` yeniden başlatılır.
@@ -215,10 +215,10 @@ npm install
 npm run dev                # /api → 127.0.0.1:8000 proxy
 npm run gen                # kontrat ABI'leri (wagmi cli, contracts/out) + API tipleri (citrus openapi → openapi-typescript)
 npm run typecheck && npm run lint && npm run format:check && npm test
-npm run e2e                # Playwright: kendi Anvil (8550), citrus_e2e DB, API (8001) ve Vite (5174) yığınını kurar
+npm run e2e                # Playwright: kendi Anvil (8550), citrus_e2e DB, API (8001), motor (8101), `citrus settle` ve Vite (5174) yığınını kurar
 ```
 
-TypeScript 5.9'da sabit: typescript-eslint `<6.1`, openapi-typescript `^5` istiyor. `@playwright/test` 1.64.1'de sabit (1.65.0'ın `playwright-core` paketi npm'de yok); ilk kurulumda `npx playwright install chromium`. E2E Docker'daki Postgres'i ve Foundry'yi (`~/.foundry/bin`) kullanır; geliştirme yığınına (8545/8000/5173) dokunmaz.
+TypeScript 5.9'da sabit: typescript-eslint `<6.1`, openapi-typescript `^5` istiyor. `@playwright/test` 1.64.1'de sabit (1.65.0'ın `playwright-core` paketi npm'de yok); ilk kurulumda `npx playwright install chromium`. E2E Docker'daki Postgres'i, Foundry'yi (`~/.foundry/bin`) ve Rust'ı (`~/.cargo/bin`; motoru `cargo build` ile derler) kullanır; geliştirme yığınına (8545/8000/8100/5173) dokunmaz. Projeler sıralıdır: `exchange` testi `lifecycle`'ın oluşturduğu partiyi kullanır.
 
 ### Kurallar
 
@@ -230,6 +230,11 @@ TypeScript 5.9'da sabit: typescript-eslint `<6.1`, openapi-typescript `^5` istiy
 - Okuma sorgularının anahtarı `["api", …]` ile başlar; işlem sonrası hepsi yenilenir.
 - Geliştirici hesap seçici (`lib/connectors.ts`) yalnızca chain 31337'de görünür; hesap listesi `/config`'teki senaryo aktörlerinden gelir ve Anvil'in kilidi açık hesaplarını RPC üzerinden kullanır; tarayıcıda özel anahtar yoktur.
 - Rol menüleri yalnızca kolaylıktır (`lib/roles.ts` zincirden okur); yetkiyi kontrat ve API uygular.
+- Borsa (M7.5):
+  - **Sorgular:** `["api","exchange",…]` altında. Motor verisi blok taşımadığı için zincir durumu tazelemesine girmez; `lib/engineFeed.ts`'in WebSocket'i (Vite `/engine-ws` → motorun `/ws`, hedef `CITRUS_ENGINE_WS_TARGET`) event'te tazeler, akış yoksa 3 sn'de bir yoklanır.
+  - **Emir:** emir imzası bir işlem değildir; `signTypedData` + `POST /exchange/orders`. Onaylar `TxButton` ile verilir.
+  - **Taahhüt hesabı:** `lib/spotOrder.ts`'teki `buyNeed` / `sellNeed`, backend `citrus/exchange/checks.py` ile birebir aynıdır; biri değişirse öteki ve iki taraftaki testler de değişir.
+  - **Hata kodları:** API'nin borsa ret kodlarının Türkçe mesajları `EXCHANGE_MESSAGES`'tadır.
 
 ### Bitti tanımı
 

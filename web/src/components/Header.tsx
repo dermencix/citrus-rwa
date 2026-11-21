@@ -16,6 +16,7 @@ const NAV = [
   { to: "/trees", label: "Ağaçlar" },
   { to: "/seasons", label: "Sezonlar" },
   { to: "/market", label: "Pazar" },
+  { to: "/borsa", label: "Borsa" },
   { to: "/lots", label: "Partiler" },
   { to: "/analytics", label: "Analiz" },
 ];

@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.15 (M7.4 borsa entegrasyonu)  
+**Sürüm:** 0.16 (M7.5 borsa arayüzü)  
 **Tarih:** 21 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -884,6 +884,7 @@ API'de emir alma ve doğrulama, motorla bağlantı (zincir durumunu motora komut
 **M7.5 — Borsa arayüzü**
 Emir girişi (EIP-712 imza adımı), derinlik, açık emirler, işlem geçmişi, iptal ve toplu iptal; güven modeli notu.
 *Bitti sayılır:* E2E'de emir ver → eşleş → uzlaş → bakiyeler doğru; iptal çalışır.
+*Durum:* ✅ `/borsa` sayfası: partiler, canlı derinlik (motorun WS akışı Vite proxy'si ile, kesilince yoklama), emir formu (gerektiği kadar onay, EIP-712 imza, en iyi karşı fiyat), açık emirler, dolumlar ve uzlaşma durumu, motorda / zincirde / toplu iptal, güven modeli notu; parti sayfasında borsa kartı. E2E yığını motoru ve `citrus settle`'ı da kurar; borsa testi eşleşme, uzlaşma, bakiyeler ve üç iptal yolunu dener. Ayrıntılar ADR-0009'da.
 
 **M7.6 — Piyasa yapıcı ve trader botları**
 Python botları (Anvil hesapları, `eth_signTypedData_v4`), `citrus simulate` içinde isteğe bağlı; spread, derinlik, kayma ve uzlaşma gecikmesi ölçümleri; stres koşusu.
@@ -1095,3 +1096,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.13 | 21 Kasım 2026 | M7.2 uzlaşma kontratı `CitrusSpotSettlement`: dolum başına self-call ile ayrılan başarısız dolum, suçlu emri adlandıran hatalar, kontratta `SelfTrade` ve postOnly taker kuralları (#29, #30), #18–23 testli, spot projeksiyonları ve `verify` kapsamı; ADR-0009 güncellendi |
 | 0.14 | 21 Kasım 2026 | M7.3 Rust eşleştirme motoru `engine/`: saf durum makinesi, zincir durumu kayıtlı komutlarla, `engine_log` (Alembic) ve deterministik yeniden oynatma, loopback HTTP + WS, ortak EIP-712 vektörü Rust'ta da, proptest ve hız ölçümü; §14 klasör adı `engine/`; ADR-0009 güncellendi |
 | 0.15 | 21 Kasım 2026 | M7.4 entegrasyon: `/exchange` API'si ve emir kontrolleri (açık emir ve uzlaşmamış dolum taahhüdü), `sim_allowances` projeksiyonu, `citrus settle` köprü ve operatörü (nonce ile kurtarma, açık gaz), `spot_fills`/`spot_settle_batches`/`exchange_bridge_state`; `spot_orders` yapılmadı; ADR-0009 güncellendi |
+| 0.16 | 21 Kasım 2026 | M7.5 borsa arayüzü: `/borsa` sayfası, canlı derinlik, imzalı emir girişi, iptaller, güven notu; E2E'de motor ve operatör; ADR-0009 güncellendi |

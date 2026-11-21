@@ -9,6 +9,7 @@ export const CONTRACTS_DIR = path.join(REPO_DIR, "contracts");
 
 export const ANVIL_PORT = 8550;
 export const API_PORT = 8001;
+export const ENGINE_PORT = 8101; // the dev engine uses 8100
 export const WEB_PORT = 5174;
 export const DEPLOYMENTS_FILE = "./deployments/e2e.json"; // relative to contracts/ (forge fs_permissions)
 export const E2E_DB = "citrus_e2e";
@@ -20,9 +21,12 @@ export const BACKEND_ENV = {
   CITRUS_SIWE_DOMAIN: `localhost:${WEB_PORT}`,
   CITRUS_SIWE_URI: `http://localhost:${WEB_PORT}`,
   CITRUS_POLL_INTERVAL_SECONDS: "0.5",
+  CITRUS_ENGINE_URL: `http://127.0.0.1:${ENGINE_PORT}`,
 };
 
 const home = process.env.USERPROFILE ?? process.env.HOME ?? "";
 const exe = process.platform === "win32" ? ".exe" : "";
 export const foundryBin = (name: string) => path.join(home, ".foundry", "bin", name + exe);
 export const uvBin = () => path.join(home, ".local", "bin", "uv" + exe);
+export const cargoBin = () => path.join(home, ".cargo", "bin", "cargo" + exe);
+export const ENGINE_DIR = path.join(REPO_DIR, "engine");

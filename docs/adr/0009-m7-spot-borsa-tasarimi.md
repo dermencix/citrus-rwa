@@ -125,3 +125,17 @@ API, indexer ve motoru bağlayan adım. Kullanıcı kararları: köprü tek sür
 | Zincir sıfırlanması | `exchange_bridge_state` deployment kimliğini (`chain_id:start_block_hash`) tutar; değişirse operatör durur. `dev-reset.ps1` çalışan motoru durdurur ve `citrus exchange-reset` ile `engine_log`, `spot_fills`, `spot_settle_batches`, `exchange_bridge_state`'i boşaltır |
 | Motora eklenenler | `GET /orders?trader=&status=open\|all`, emir yanıtında `signature`, `GET /state` |
 | Test | `tests/integration/test_exchange.py`: gerçek Anvil + motor süreci + API + operatör; mutlu yol (`verify` temiz), bozulan dolum (`SimNotApproved` → taker bayat, satıcının emri geri döner), operatörün gönderimden sonra ölmesi (nonce'tan bulunur, bir kez uzlaşır), motorun yeniden açılması (durum ve defter aynı), zincirde iptal ve epoch |
+
+## M7.5 uygulama ayrıntıları (21 Kasım 2026)
+
+Borsa arayüzü (`web/src/pages/Exchange.tsx`, `web/src/components/exchange/*`). Kullanıcı kararları: ayrı `/borsa` sayfası; canlı akış Vite proxy'siyle; onaylar gerektiği kadar; E2E tam akış.
+
+| Konu | Uygulama |
+|---|---|
+| Sayfa | Solda aktif partiler (en iyi alış/satış), ortada derinlik ve emir formu, altta "Açık emirlerim", "Dolumlarım", "Son işlemler". Parti sayfasında en iyi fiyatlarla "Borsa" kartı. Güven modeli notu sayfada sabit |
+| Emir | `lib/spotOrder.ts`: EIP-712 domain ve tipleri, rastgele 256 bit salt, API gövdesi. Epoch kontratın `epoch(trader)`'ından okunur; imza `signTypedData` (yerelde mock connector Anvil'e iletir) ile atılır ve `POST /exchange/orders`'a gider. Piyasa emri yok: "En iyi karşı fiyat" fiyat alanını doldurur |
+| Onay | Alışta SIM onayı tam olarak API'nin taahhüt hesabına (`buyNeed`: açık alışlar + uzlaşmamış dolumlar + %1 komisyon + bu emir) yükseltilir; satışta `setApprovalForAll` bir kez. Hesap Python `checks.py` ile birebir; aynı sayılar iki tarafın testinde |
+| Canlı akış | Vite `/engine-ws` → motorun `/ws` (motor loopback'te kalır). Akış bir değişim sinyalidir: anlık görüntü veya event gelince borsa sorguları (`["api","exchange",…]`) API'den tazelenir; akış yoksa 3 sn'de bir yoklanır. Rozet: canlı / bağlanıyor / yoklama |
+| İptal | "Motorda iptal" (SIWE oturumu), "Zincirde iptal" (`cancel(Order)`; API emrin `epoch` ve `salt` alanlarını da verir), "Bütün emirlerimi zincirde iptal et" (`incrementEpoch`). Zincirdeki iptaller köprüyle motora ulaşır |
+| Hatalar | API'nin `{code, message}` detayı `ApiError.code` olur; kodların ve kontratın yeni custom error'larının Türkçe mesajları `lib/errors.ts`'te (testler eksik mesajı yakalar) |
+| E2E | `global-setup` motoru (`cargo build`, port 8101, `citrus_e2e`) ve `citrus settle --follow`'u başlatır. `exchange` projesi `lifecycle`'a bağımlıdır ve onun partisini kullanır: Ayşe onay verip satış koyar, Mehmet en iyi fiyattan alır, operatör uzlaştırır, bakiyeler doğrulanır; motorda, zincirde ve toplu iptal denenir |

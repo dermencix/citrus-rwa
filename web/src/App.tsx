@@ -5,6 +5,7 @@ import { Admin } from "./pages/Admin";
 import { Analytics } from "./pages/Analytics";
 import { Auditor } from "./pages/Auditor";
 import { Dashboard } from "./pages/Dashboard";
+import { Exchange } from "./pages/Exchange";
 import { LotDetail, Lots } from "./pages/Lots";
 import { Market } from "./pages/Market";
 import { Producer } from "./pages/Producer";
@@ -23,6 +24,7 @@ export function App() {
           <Route path="seasons" element={<Seasons />} />
           <Route path="seasons/:id" element={<SeasonDetail />} />
           <Route path="market" element={<Market />} />
+          <Route path="borsa" element={<Exchange />} />
           <Route path="lots" element={<Lots />} />
           <Route path="lots/:id" element={<LotDetail />} />
           <Route path="analytics" element={<Analytics />} />
