@@ -1,0 +1,39 @@
+[package]
+name = "citrus-engine"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Citrus spot exchange matching engine (M7.3, ADR-0009)"
+publish = false
+
+[dependencies]
+alloy-primitives = { version = "1.7", features = ["k256", "serde"] }
+alloy-sol-types = "1.7"
+axum = { version = "0.8", features = ["ws"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "signal", "net"] }
+tokio-postgres = { version = "0.7", features = ["with-serde_json-1"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+alloy-signer = "2.6"
+alloy-signer-local = { version = "2.6", features = ["mnemonic"] }
+proptest = "1.12"
+tokio-tungstenite = "0.29"
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+futures-util = "0.3"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+doc_markdown = "allow"

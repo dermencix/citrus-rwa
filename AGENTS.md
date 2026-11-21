@@ -16,7 +16,7 @@ Citrus, eğitim amaçlı bir tarımsal dijital ikiz + blockchain + emtia piyasas
 | `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı + ağaç değerlemesi (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ · ağaç değerlemesi ✅ · M7.2 borsa indexing ✅ |
 | `scenarios/` | Senaryo YAML dosyaları: `kumluca-2026` (M1 akışı, tek ağaç), `kumluca-100` (M4 simülasyonu) | — |
 | `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ |
-| `engine/` | Rust eşleştirme motoru (M7, ayrı süreç; [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md)) | planlanan, M7.3 |
+| `engine/` | Rust eşleştirme motoru (M7, ayrı süreç; [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md)) | M7.3 ✅ |
 | `scripts/` | Geliştirme ortamı script'leri | — |
 | `data/` | Gerçek veri önbelleği (`raw/`), üretilen veri setleri (`datasets/`), model kartları ve geriye dönük tahminler (`ml/`), risk raporları (`risk/`), hasat planı raporları ve koşu sonuçları (`plan/`); **git'e girmez** (ADR-0003) | — |
 | `docs/` | Tasarım dokümanı, ADR'ler, araştırma notları (`research/`) | — |
@@ -85,7 +85,7 @@ Bağımlılıklar `contracts/lib/` altında git submodule olarak sabit sürümde
 - Custom error kullan (`revert Foo()`), string revert değil.
 - Yeni bir invariant eklenirse tasarım dokümanı §8.5'e de yazılır.
 - Tekil bir fonksiyonun toplu karşılığı varsa (`chooseHarvestDay(s)`, `producerSetHarvestDay(s)`, `claim`/`claimBatch`) birinde yapılan davranış değişikliği ötekine de uygulanır; `BatchEquivalence.t.sol` ve `PlanningInvariants.t.sol` bunu yakalar. Gas'ı etkileyen değişiklikte `BatchGas` yeniden koşulup `snapshots/BatchGas.json` commit edilir.
-- Borsa emri (EIP-712 `Order`) değişirse ortak vektör `contracts/test/vectors/spot_order.json` yeniden üretilir; Solidity (`SpotOrderVector.t.sol`), Python (`tests/unit/test_spot_order.py`) ve TS (`web/src/lib/spotOrder.test.ts`) testleri aynı değerleri bekler. `CitrusSpotSettlement`'ta gas'ı etkileyen değişiklikte `SpotGas` yeniden koşulup `snapshots/SpotGas.json` commit edilir.
+- Borsa emri (EIP-712 `Order`) değişirse ortak vektör `contracts/test/vectors/spot_order.json` yeniden üretilir; Solidity (`SpotOrderVector.t.sol`), Python (`tests/unit/test_spot_order.py`), TS (`web/src/lib/spotOrder.test.ts`) ve Rust (`engine/tests/vector.rs`) testleri aynı değerleri bekler. `CitrusSpotSettlement`'ta gas'ı etkileyen değişiklikte `SpotGas` yeniden koşulup `snapshots/SpotGas.json` commit edilir.
 
 ### Bitti tanımı
 
@@ -152,6 +152,7 @@ Ayarlar `CITRUS_` önekli ortam değişkenleriyle veya `backend/.env` ile deği�
 - Karar destek paneli ([ADR-0007](docs/adr/0007-m6-4-karar-destek-paneli.md)): `harvest_recommendations*` tablolarını yalnızca `citrus simulate` (öneri ve sezon sonunda gerçekleşen), `citrus plan track` (gerçekleşen) ve gizli `citrus plan demo` (E2E gösterim verisi, yalnızca 31337) yazar; API okur. Öneri sezon açılışı itibarıyla hesaplanır, API `not_yet` ile açılıştan önce göstermez; gerçekleşen yalnızca `Finalized` sezonda döner. `web/src/lib/plan.ts`'teki `treesPerDay`, Python `allocate.trees_per_day`'in birebir portudur; biri değişirse ortak test vektörleri ikisinde de güncellenir.
 - Ağaç değerlemesi ([ADR-0008](docs/adr/0008-agac-degerlemesi.md)): `citrus/plan/valuation.py` saftır. `valuation_bases` ve `tree_valuations`'ı yalnızca `citrus simulate` yazar (gün 0 ve her sezon açılışı, as-of); API en son bilinen tabanı alır, snapshot'ı başlamış ya da günü geçmiş sezonları saymaz ve bugünden indirger. Senaryoda `valuation` yoksa hash'ler değişmez; değerleme özet hash'e hiç girmez.
 - Borsa ([ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md), M7.2): `spot_settlements`, `spot_failed_fills`, `spot_order_states`, `spot_epochs` zincir projeksiyonlarıdır (yalnızca projector yazar; `verify`'da `spot` grubu). Emirler zincirde yalnızca EIP-712 hash'iyle bilinir; trader, `Settled`'taki `makerSide`'dan çıkarılır. `FillFailed`'ın hata adı commit edilmiş ABI'lerden çözülür (deterministik). EIP-712 tipi ve imzalama `citrus/exchange/order.py`'dadır.
+- `engine_log` (M7.3) motorun sıralı olay kaydıdır: şeması Alembic'te (`EngineLog`, `citrus/db/models/offchain.py`), yalnızca Rust motoru yazar, backend okumaz. Projeksiyon değildir; `index-rebuild` ve reorg ona dokunmaz.
 - NFT metadata (tasarım §7.5): `metadata_documents` değişmez sürümlerdir; satır güncellenmez, içerik değişince yeni sürüm eklenir. Belgeler `citrus/metadata/documents.py`'de saf fonksiyonlardır ve zamanla değişen bir alan içermez (değişen veri `properties.live` bağlantısıdır). Ağaç belgelerini `citrus seed` / `citrus simulate`, parti belgelerini indexer (`publish_lots`, projeksiyondan ayrı işlemde) yazar; API okur.
 - `ml_evaluations` ve `price_forecasts` yalnızca `citrus ml run` ile yazılır; API okur. Simülasyonun önceden planladığı gelecek günlerin fiyatları API'de gösterilmez (`/analytics/prices` bugünde kesilir).
 - API okumaları istek başına tek snapshot görür (`REPEATABLE READ`); birden çok SELECT yapan uçlar indexer commit'inin ortasına düşmez. Testler de aynı oturumu kullanır (`deps.request_session`).
@@ -165,6 +166,35 @@ Ayarlar `CITRUS_` önekli ortam değişkenleriyle veya `backend/.env` ile deği�
 ### Bitti tanımı
 
 `ruff check`, `ruff format --check`, `pyright` temiz; `pytest` yeşil (integration testleri Foundry PATH'te veya `~/.foundry/bin`'de yoksa atlanır). İndexer, projeksiyon, migration veya kontrat event'lerine dokunan değişiklikte `citrus stack-check` geçer.
+
+## Motor (`engine/`)
+
+Rust (stable, `x86_64-pc-windows-msvc`; bağlayıcı için VS 2022 Build Tools, C++ iş yükü). `cargo` `~/.cargo/bin` altındadır; kurulumdan önce açılmış kabuklarda PATH'e eklenir. Komutlar `engine/` içinde:
+
+```bash
+cargo build
+cargo test                                   # Postgres testleri CITRUS_ENGINE_TEST_DATABASE_URL yoksa atlanır
+CITRUS_ENGINE_TEST_DATABASE_URL=postgresql://citrus:citrus@127.0.0.1:5432/citrus_test cargo test   # önce citrus_test'te `uv run citrus db-upgrade`
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo run --release --example bench          # hız ölçümü (docs/research/m7-3-motor.md)
+cargo run --release                          # 127.0.0.1:8100; deploy dosyasından CitrusSpotSettlement, engine_log'tan yeniden kurulum
+```
+
+Ayarlar: `CITRUS_ENGINE_BIND` (yalnızca loopback), `CITRUS_ENGINE_DATABASE_URL` (yoksa `CITRUS_DATABASE_URL`), `CITRUS_CHAIN_ID`, `CITRUS_DEPLOYMENTS_FILE`, `CITRUS_ENGINE_FEE_BPS`.
+
+### Kurallar
+
+- Kararlar [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md) "M7.3 uygulama ayrıntıları"nda. `engine.rs` saf bir durum makinesidir: G/Ç, duvar saati ve rastgelelik yok; yalnızca sıralı koleksiyonlar (`BTreeMap`), çıktıya `HashMap` iterasyonu girmez. Aynı komutlar her zaman aynı event'leri verir.
+- Reddedilen bir komut durumu değiştirmez (bütün kontroller ilk değişiklikten önce) ve kayda girmez. Uygulanan her komut yanıttan ve WS yayınından önce `engine_log`'a yazılır; yazma başarısız olursa motor durur.
+- Motor zinciri okumaz: zincir durumu kayıtlı komutlarla gelir (`AdvanceDay`, `RegisterLot`, `EpochChanged`, `CancelOnChain`, `BustFill`). Yeni bir dış bilgi gerekirse o da bir komut olur.
+- Miktar ve fiyatlar `U256` (alloy), JSON'da decimal string; adres ve hash küçük harfli hex. Ondalık yok.
+- Kabul kuralları kontratla aynı sıradadır (`CitrusSpotSettlement.settleOne`); biri değişirse öteki de değişir. Yeni bir kural eklenirse `check_invariants` ve `tests/prop.rs` genişletilir.
+- Motor yalnızca loopback'e bağlanır ve kimlik doğrulaması yoktur; tek istemcisi API'dir (M7.4).
+
+### Bitti tanımı
+
+`cargo fmt --check` ve `cargo clippy --all-targets -- -D warnings` temiz; `cargo test` yeşil (yerel Postgres ile `pg.rs` dahil; vektör testi geçer). `engine_log` şeması değişirse backend'in bitti tanımı da (Alembic, `stack-check`) geçer.
 
 ## Web (`web/`)
 

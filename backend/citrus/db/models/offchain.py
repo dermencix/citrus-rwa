@@ -4,7 +4,18 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, Numeric, SmallInteger, String, Text, func
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    SmallInteger,
+    String,
+    Text,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -240,6 +251,20 @@ class FeedEvidence(Base):
     source_hash: Mapped[str] = mapped_column(String(66), primary_key=True)
     payload: Mapped[dict[str, Any]] = mapped_column(JsonB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class EngineLog(Base):
+    """The spot matching engine's ordered event log (M7.3, ADR-0009). Written only by the Rust
+    engine (`engine/`), one row per applied command, before the command is acknowledged; the
+    engine rebuilds its books from it on start. Declared here so Alembic owns the schema. Not a
+    projection: rebuilds and reorgs never touch it. No clock column: the engine never reads one."""
+
+    __tablename__ = "engine_log"
+
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    command: Mapped[dict[str, Any]] = mapped_column(JsonB)
+    events: Mapped[list[Any]] = mapped_column(JsonB)
+    engine_version: Mapped[str] = mapped_column(Text)
 
 
 class SimulationRun(Base):

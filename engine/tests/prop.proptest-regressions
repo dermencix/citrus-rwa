@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 1583bd4d70d7328332f85f194d1ab383c477662e077a13a0d2245a56789fed4c # shrinks to ops = [Place { trader: 0, buy: false, lot: 0, grams: 500, ticks: 2490, until: None, post_only: false, stale: false }, Place { trader: 0, buy: false, lot: 0, grams: 1000, ticks: 2490, until: None, post_only: false, stale: false }, Place { trader: 0, buy: false, lot: 0, grams: 500, ticks: 2490, until: None, post_only: false, stale: false }, Place { trader: 0, buy: false, lot: 0, grams: 500, ticks: 2490, until: None, post_only: false, stale: false }, Place { trader: 0, buy: false, lot: 0, grams: 500, ticks: 2490, until: None, post_only: false, stale: false }, Place { trader: 0, buy: false, lot: 0, grams: 500, ticks: 2490, until: None, post_only: false, stale: false }, Place { trader: 0, buy: false, lot: 0, grams: 500, ticks: 2490, until: None, post_only: false, stale: false }, Place { trader: 1, buy: true, lot: 0, grams: 1000, ticks: 2490, until: None, post_only: false, stale: false }, Bust { pick: 0, culprit: 2 }]

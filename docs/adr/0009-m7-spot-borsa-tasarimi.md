@@ -89,3 +89,21 @@ stateDiagram-v2
 | Typehash | Değişmedi: `0x21aa…8116`. Python, TS ve Solidity ortak vektörü `contracts/test/vectors/spot_order.json` |
 | Indexing | M7.2'de: `spot_settlements`, `spot_failed_fills` (hata adı ABI'lerden çözülür), `spot_order_states` (hash başına `filled`, `cancelled`), `spot_epochs`; `verify`'da `spot` grubu; lot geçmişinde `Settled`. Operatör (`citrus settle`) M7.4'te |
 | Deploy | DeployLocal'da `CitrusPriceFeed`'den hemen sonra (önceki adresler değişmez); `SETTLER_ROLE` Anvil #18'de. Hazine #3, komisyon %1 |
+
+## M7.3 uygulama ayrıntıları (21 Kasım 2026)
+
+`engine/` (Rust, `citrus-engine`). Ölçümler ve testler: [m7-3-motor.md](../research/m7-3-motor.md). Kullanıcı kararları: `engine_log` şeması Alembic'te; zincir durumu kayıtlı komutlarla; WebSocket M7.3'te en sade haliyle.
+
+| Konu | Uygulama |
+|---|---|
+| Yapı | Saf durum makinesi `engine.rs`: `apply(komut) -> event'ler`. G/Ç, saat ve rastgelelik yok; yalnızca sıralı koleksiyonlar (`BTreeMap`). Reddedilen komut durumu değiştirmez (bütün kontroller ilk değişiklikten önce) ve kayda girmez |
+| Girdi komutları | `PlaceOrder`, `Cancel` (motorda), `CancelOnChain`, `EpochChanged`, `RegisterLot{lot, son gün}`, `AdvanceDay{gün}`, `BustFill{dolum, suçlu: maker/taker/none}`. Motor zinciri okumaz: SimClock günü, partinin son günü, epoch ve zincirdeki iptal ona bu komutlarla gelir. Kayda girdikleri için yeniden oynatma deterministik kalır. Gönderenler (API, indexer, `citrus settle`) M7.4'te |
+| Kabul | Sıra kontratınki gibi: yön, fiyat adımı, 1 kg, `fiyat × miktar × 10⁴` 256 bite sığar, imza trader'a geri kazanılır (domain: chain id + deploy dosyasındaki `CitrusSpotSettlement`), hash görülmemiş ve zincirde iptal edilmemiş, epoch güncel epoch'a eşit, `validUntilDay ≥ bugün`, parti kayıtlı ve açık |
+| Eşleştirme | Defter anahtarı `(fiyat, kabul sıra no)`: kısmi dolum yeri bozmaz. İşlem maker fiyatından. Kesişecek postOnly emir **tamamen reddedilir**. Gelen emir aynı trader'ın emrine gelince durur, kalanı iptal edilir (`Cancelled{source: self_trade}`); defterdeki emre dokunulmaz. `Filled` event'i komisyonun önizlemesini taşır (`floor(fiyat × gram × feeBps / 10⁴)`); asıl komisyonu kontrat alır |
+| Süre | `AdvanceDay(d)`: `validUntilDay < d` olan emirler ve son günü `< d` olan partilerin bütün emirleri `Expired` olur; o partinin defteri kapanır |
+| Bozulan dolum | Suçlu emir `Stale` olup defterden çıkar. Karşı emrin dolumu geri alınır; açıksa yerinde kalır, dolmuşsa **orijinal sıra no'suyla** geri girer. Ancak hâlâ canlı olmalıdır: zincirde iptal edilmemiş, epoch'u güncel, süresi ve partisi geçmemiş; değilse `Cancelled`/`Expired` olur. Geri gelen emir defteri kesiştirirse, kesişen çiftte eski emir maker, yeni emir taker olarak eşleşir (olmasa öyle eşleşecekti); taker postOnly ise ya da iki emir aynı trader'ınsa yeni emir iptal edilir. `none`'da iki emir de döner ve yeniden eşleşir |
+| Kayıt | `engine_log(seq, command, events, engine_version)`; saat kolonu yok. Her uygulanan komut, yanıt ve WS yayınından önce tek INSERT'le yazılır. Yazma başarısız olursa servis yeni komut almaz ve süreç exit 1 ile kapanır; yeniden açılış kayıttan kurulur (geri alma mantığı yok) |
+| Yeniden oynatma | Açılışta kayıt `seq` sırasıyla uygulanır. Bir boşluk, artık reddedilen bir komut ya da kayıttakinden farklı event'ler motoru durdurur (`ReplayError`): bu bir determinizm hatasıdır |
+| HTTP/WS | Yalnızca loopback (`127.0.0.1:8100`). `POST /commands` (422 + kod / 503), `GET /books/{lot}`, `/orders/{hash}`, `/fills?after=`, `/health`, `/ws?lot=` (anlık görüntü + o partinin ve global event'lerin `seq`'li akışı; geride kalan istemci kapatılır). Kimlik doğrulama yok; tek istemci M7.4'te API |
+| Crate'ler | alloy (`alloy-primitives`, `alloy-sol-types`), axum 0.8, tokio, tokio-postgres (`NoTls`), proptest. ethers-rs bakımda olmadığı için kullanılmadı |
+| Hız | Saf motor ~130 bin komut/sn; imza doğrulamasıyla ~3,9 bin/sn; Postgres'e yazarak ~250 komut/sn (her INSERT'te fsync). Bkz. araştırma notu |

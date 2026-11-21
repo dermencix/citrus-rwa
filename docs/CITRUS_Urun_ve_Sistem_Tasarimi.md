@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.13 (M7.2 uzlaşma kontratı)  
+**Sürüm:** 0.14 (M7.3 eşleştirme motoru)  
 **Tarih:** 21 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -333,7 +333,8 @@ flowchart LR
 | Kod üretimi | `wagmi cli` (ABI → TS), `openapi-typescript` (FastAPI → TS) | Tipler elle senkronize edilmez |
 | Konteyner | Docker Compose | Başlangıçta yalnızca PostgreSQL |
 | AI/ML (ileri) | pandas, NumPy, scikit-learn, CatBoost | Verim, fiyat ve risk modelleri |
-| Yüksek performans (ileri) | Rust | Eşleştirme motoru, veri işleme |
+| Eşleştirme motoru | Rust (stable, MSVC) + tokio + axum + alloy + tokio-postgres; cargo fmt/clippy/test, proptest | `engine/`, ayrı süreç (M7.3, ADR-0009) |
+| Yüksek performans (ileri) | Rust | Veri işleme |
 
 ### 7.2. On-chain / off-chain ayrımı
 
@@ -601,6 +602,8 @@ M6.1 ile eklenenler (off-chain, yalnızca `citrus ml run` yazar): `ml_evaluation
 M5 ile eklenenler (off-chain): `market_prices` (kaynak, işlem günü, ürün, cins, tür, ortalama/en düşük/en yüksek fiyat, hacim), `weather_daily`, `cpi_monthly`, `data_issues` (doğrulama kuralına takılan satırlar), `feed_evidence` (feed raporunun `sourceHash`'inin kaynağı). Projeksiyonlar: `price_feed_reports`; `hal_products`'a referans fiyatın kaynak günü.
 
 M7.2 ile eklenenler (P, `CitrusSpotSettlement`): `spot_settlements` (uzlaşan dolum: emir hash'leri, parti, alıcı, satıcı, maker yönü, gram, fiyat, komisyon), `spot_failed_fills` (bozulan dolum: ham revert verisi ve çözülen hata adı), `spot_order_states` (hash başına zincirdeki dolum ve iptal), `spot_epochs` (trader başına epoch).
+
+M7.3 ile eklenen (O, yalnızca Rust motoru yazar): `engine_log` (`seq`, `command`, `events`, `engine_version`): motorun sıralı olay kaydı, uygulanan her komut yanıttan önce yazılır, motor açılışta defteri buradan kurar. Şeması Alembic'te; projeksiyon değildir, rebuild silmez.
 
 M7 ile eklenecekler (M7.4, planlanan, [ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md)): `spot_orders` (imzalı emir, hash, durum, kalan miktar), `spot_fills` (eşleşme, uzlaşma durumu, tx), `engine_log` (motorun sıralı olay kaydı; yalnızca motor yazar). Bunlar off-chain; zincirdeki durum M7.2 projeksiyonlarındadır.
 
@@ -870,9 +873,10 @@ Enstrüman, emir türü, birimler, komisyon, EIP-712 emri, replay koruması, ope
 **M7.3 — Rust eşleştirme motoru**
 `engine/`: parti başına fiyat-zaman öncelikli defter, kısmi dolum, kendisiyle işlemi önleme, postOnly, gün değişiminde süre dolumu, sıralı olay kaydı ve ondan yeniden kurulum.
 *Bitti sayılır:* Birim ve rastgele girdili testler; aynı girdi sırası aynı eşleşmeleri verir; kayıttan kurulan defter canlı defterle aynı; kısa bir hız ölçümü.
+*Durum:* ✅ Saf durum makinesi, Postgres `engine_log` (Alembic) ve yeniden oynatma, loopback HTTP + `/ws`. Zincir durumu motora kayıtlı komutlarla gelir (`AdvanceDay`, `RegisterLot`, `EpochChanged`, `CancelOnChain`, `BustFill`); gönderenler M7.4'te. Testler: ortak EIP-712 vektörü (Rust da aynı özeti ve imzayı üretir), birim testleri, proptest (değişmezler, referans eşleştirici, determinizm), Postgres'ten yeniden kurulum, HTTP/WS. Saf motor ~130 bin komut/sn, Postgres'e yazarak ~250 komut/sn. Ayrıntılar ADR-0009 ve [m7-3-motor.md](research/m7-3-motor.md).
 
 **M7.4 — Backend, indexer ve motor entegrasyonu**
-API'de emir alma ve doğrulama, motorla bağlantı, `citrus settle` operatörü, emir ve dolum API uçları (zincir projeksiyonları M7.2'de), bozulan eşleşme akışı (`FillFailed`'ın suçlu emri bayat işaretlemesi), çökme sonrası kurtarma.
+API'de emir alma ve doğrulama, motorla bağlantı (zincir durumunu motora komut olarak iletmek: gün, parti kaydı, epoch, zincirde iptal, bozulan dolum), `citrus settle` operatörü, emir ve dolum API uçları (zincir projeksiyonları M7.2'de), bozulan eşleşme akışı (`FillFailed`'ın suçlu emri bayat işaretlemesi), çökme sonrası kurtarma.
 *Bitti sayılır:* İmzalı emir → eşleşme → uzlaşma → indexer → API uçtan uca testli; motor ve operatör öldürülüp başlatılınca defter ve dolumlar tutarlı.
 
 **M7.5 — Borsa arayüzü**
@@ -915,6 +919,7 @@ citrus/
 │   └── tests/
 ├── web/                      # React + Vite
 │   └── src/generated/        # wagmi ve OpenAPI'den üretilen tipler
+├── engine/                   # Rust eşleştirme motoru (M7.3)
 ├── scenarios/                # senaryo dosyaları (ağaçlar, SIM dağıtımı, parametreler)
 ├── research/
 │   ├── notebooks/
@@ -925,7 +930,7 @@ citrus/
 └── docker-compose.yml        # başlangıçta yalnızca PostgreSQL
 ```
 
-İleride `services/matching-engine/` altında Rust projesi eklenir.
+Rust eşleştirme motoru M7.3'ten beri `engine/` altındadır (ADR-0009).
 
 ---
 
@@ -1086,3 +1091,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.11 | 9 Kasım 2026 | M1 düzeltmeleri: sıfır gramlık ERC-1155 olayları indexer'ı durdurmaz; sezon kapasitesi açılışta ve snapshot'ta kontrol edilir, `Open` sezonun ayarları güncellenebilir (§8.5 #9); pazar ilanının ömrü (son gün, toplu iptal, ağaç ilanı ilk transferde biter; #24); ağaç alımında alıcının gördüğü sezon hakkı koşulu (#25); üretici hasat gününü geçmişe taşıyamaz (#26); üretici yetkisi sezona bağlı, raf ömrü taşması ve sabit ücret yapılandırmada reddedilir, constructor'lar sıfır adresi reddeder, rapor event'i göndereni taşır (#27); ADR-0010 |
 | 0.12 | 10 Kasım 2026 | Toplu planlama ve claim: `chooseHarvestDays`, `producerSetHarvestDays`, `claimBatch`, son plana göre kapasite, simülasyon ve arayüz tek işlem (#28); ADR-0011 |
 | 0.13 | 21 Kasım 2026 | M7.2 uzlaşma kontratı `CitrusSpotSettlement`: dolum başına self-call ile ayrılan başarısız dolum, suçlu emri adlandıran hatalar, kontratta `SelfTrade` ve postOnly taker kuralları (#29, #30), #18–23 testli, spot projeksiyonları ve `verify` kapsamı; ADR-0009 güncellendi |
+| 0.14 | 21 Kasım 2026 | M7.3 Rust eşleştirme motoru `engine/`: saf durum makinesi, zincir durumu kayıtlı komutlarla, `engine_log` (Alembic) ve deterministik yeniden oynatma, loopback HTTP + WS, ortak EIP-712 vektörü Rust'ta da, proptest ve hız ölçümü; §14 klasör adı `engine/`; ADR-0009 güncellendi |
