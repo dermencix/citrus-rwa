@@ -267,6 +267,59 @@ class EngineLog(Base):
     engine_version: Mapped[str] = mapped_column(Text)
 
 
+class SpotSettleBatch(Base):
+    """One `settle` transaction of the operator (`citrus settle`, M7.4). Written before the
+    transaction is sent (with the nonce it will use), so a crash between sending and recording
+    the hash is recovered from the nonce and never sends a fill twice."""
+
+    __tablename__ = "spot_settle_batches"
+
+    batch_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    nonce: Mapped[int] = mapped_column(BigInteger)
+    from_block: Mapped[int] = mapped_column(BigInteger)
+    tx_hash: Mapped[str | None] = mapped_column(String(66))
+    # sending (recorded, maybe sent) -> sent (hash known) -> done | failed (whole tx reverted)
+    status: Mapped[str] = mapped_column(String(10))
+
+
+class SpotFill(Base):
+    """A fill of the matching engine and where its settlement stands (M7.4). Written only by
+    `citrus settle`: matched -> sending -> settled | busted. The engine is the source of the orders;
+    this table is the operator's state. `fill_id` is the engine's."""
+
+    __tablename__ = "spot_fills"
+
+    fill_id: Mapped[int] = mapped_column(UintId, primary_key=True, autoincrement=False)
+    lot_id: Mapped[int] = mapped_column(UintId, index=True)
+    maker_hash: Mapped[str] = mapped_column(String(66), index=True)
+    taker_hash: Mapped[str] = mapped_column(String(66), index=True)
+    maker_side: Mapped[int] = mapped_column(SmallInteger)
+    buyer: Mapped[str] = mapped_column(String(42), index=True)
+    seller: Mapped[str] = mapped_column(String(42), index=True)
+    amount: Mapped[int] = mapped_column(UintId)
+    price_per_gram: Mapped[Decimal] = mapped_column(Uint256)
+    fee_preview: Mapped[Decimal] = mapped_column(Uint256)
+    status: Mapped[str] = mapped_column(String(10), index=True)
+    batch_id: Mapped[int | None] = mapped_column(Integer)
+    batch_index: Mapped[int | None] = mapped_column(Integer)
+    tx_hash: Mapped[str | None] = mapped_column(String(66))
+    error_name: Mapped[str | None] = mapped_column(String(64))
+    culprit: Mapped[str | None] = mapped_column(String(6))
+
+
+class ExchangeBridgeState(Base):
+    """Single row: the chain the engine's state belongs to and the operator's cursors (M7.4)."""
+
+    __tablename__ = "exchange_bridge_state"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    # chain_id:start_block_hash of the indexed deployment (X-Citrus-Deployment).
+    deployment: Mapped[str] = mapped_column(String(80))
+    # Last `OrderCancelled` passed to the engine.
+    cancel_block: Mapped[int] = mapped_column(BigInteger, default=-1)
+    cancel_log_index: Mapped[int] = mapped_column(Integer, default=-1)
+
+
 class SimulationRun(Base):
     __tablename__ = "simulation_runs"
 

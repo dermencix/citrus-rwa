@@ -223,3 +223,84 @@ async fn websocket_snapshot_then_lot_events_in_order() {
     let unknown = tokio_tungstenite::connect_async(format!("ws://{addr}/ws?lot=9")).await;
     assert!(unknown.is_err(), "an unknown lot is refused before the upgrade");
 }
+
+#[tokio::test]
+async fn trader_orders_signatures_and_state() {
+    let svc = service().await;
+    let app = router(Arc::clone(&svc));
+    svc.submit(Command::RegisterLot {
+        lot_id: U256::from(LOT),
+        expiry_day: EXPIRY,
+    })
+    .await
+    .unwrap();
+    svc.submit(Command::EpochChanged {
+        trader: signer(5).address(),
+        epoch: 2,
+    })
+    .await
+    .unwrap();
+    let e = svc.read(Clone::clone).await;
+    let a = signer(4);
+    let first = ask(a.address(), 1_000, P25, 1);
+    let second = ask(a.address(), 2_000, P25 + TICK, 2);
+    let sig = sign(&e, &first, &a);
+    svc.submit(Command::PlaceOrder {
+        order: first.clone(),
+        signature: sig.clone(),
+    })
+    .await
+    .unwrap();
+    svc.submit(Command::PlaceOrder {
+        signature: sign(&e, &second, &a),
+        order: second,
+    })
+    .await
+    .unwrap();
+    svc.submit(Command::Cancel {
+        order_hash: e.order_hash(&first),
+    })
+    .await
+    .unwrap();
+
+    let trader = format!("{:#x}", a.address());
+    let (status, open) = call(&app, "GET", &format!("/orders?trader={trader}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(open.as_array().unwrap().len(), 1);
+    assert_eq!(open[0]["remaining"], "2000");
+    let (_, all) = call(
+        &app,
+        "GET",
+        &format!(
+            "/orders?trader={}&status=all",
+            trader.to_uppercase().replacen("0X", "0x", 1)
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(
+        all.as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["status"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["cancelled", "open"]
+    );
+    assert_eq!(all[0]["signature"], citrus_engine::num::hex_bytes::encode(&sig));
+    assert_eq!(
+        call(&app, "GET", "/orders?trader=nope", None).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        call(&app, "GET", &format!("/orders?trader={trader}&status=x"), None)
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+
+    let (status, state) = call(&app, "GET", "/state", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(state["day"], 0);
+    assert_eq!(state["lots"]["1"], json!({"expiry_day": EXPIRY, "open": true}));
+    assert_eq!(state["epochs"][format!("{:#x}", signer(5).address())], "2");
+}

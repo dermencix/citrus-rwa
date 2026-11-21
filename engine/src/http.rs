@@ -1,9 +1,10 @@
 //! HTTP and WebSocket interface. The engine listens on loopback only; its one client is the API
 //! (M7.4), which checks who may send what. Numbers are decimal strings, hex is lowercase.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use alloy_primitives::{B256, U256};
+use alloy_primitives::{Address, B256, U256};
 use axum::extract::rejection::JsonRejection;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
@@ -15,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 
-use crate::engine::{Command, Engine, Fill, Level, Status};
+use crate::engine::{Command, Engine, Fill, Level, OrderState, Status};
 use crate::log::EventLog;
 use crate::num;
 use crate::order::Order;
@@ -30,7 +31,9 @@ pub fn router<L: EventLog>(service: Arc<Service<L>>) -> Router {
     Router::new()
         .route("/commands", post(command::<L>))
         .route("/books/{lot_id}", get(book::<L>))
+        .route("/orders", get(orders::<L>))
         .route("/orders/{order_hash}", get(order::<L>))
+        .route("/state", get(state::<L>))
         .route("/fills", get(fills::<L>))
         .route("/health", get(health::<L>))
         .route("/ws", get(ws::<L>))
@@ -122,35 +125,117 @@ struct OrderOut {
     #[serde(with = "num::dec")]
     remaining: U256,
     order: Order,
+    /// The trader's EIP-712 signature: the operator needs it to settle the order (M7.4).
+    #[serde(with = "num::hex_bytes")]
+    signature: Vec<u8>,
+}
+
+fn order_view(o: &OrderState) -> OrderOut {
+    OrderOut {
+        order_hash: o.hash,
+        status: match o.status {
+            Status::Open if o.filled.is_zero() => "open",
+            Status::Open => "partially_filled",
+            Status::Filled => "filled",
+            Status::Cancelled => "cancelled",
+            Status::Expired => "expired",
+            Status::Stale => "stale",
+        },
+        seq: o.seq,
+        filled: o.filled,
+        remaining: o.remaining,
+        order: o.order.clone(),
+        signature: o.signature.clone(),
+    }
 }
 
 async fn order<L: EventLog>(State(service): State<Arc<Service<L>>>, Path(hash): Path<String>) -> Response {
     let Ok(hash) = hash.parse::<B256>() else {
         return error(StatusCode::BAD_REQUEST, "bad_order_hash", "a 32-byte 0x-hex hash");
     };
-    let view = service
-        .read(|e| {
-            e.order(&hash).map(|o| OrderOut {
-                order_hash: o.hash,
-                status: match o.status {
-                    Status::Open if o.filled.is_zero() => "open",
-                    Status::Open => "partially_filled",
-                    Status::Filled => "filled",
-                    Status::Cancelled => "cancelled",
-                    Status::Expired => "expired",
-                    Status::Stale => "stale",
-                },
-                seq: o.seq,
-                filled: o.filled,
-                remaining: o.remaining,
-                order: o.order.clone(),
-            })
-        })
-        .await;
-    match view {
+    match service.read(|e| e.order(&hash).map(order_view)).await {
         Some(view) => Json(view).into_response(),
         None => error(StatusCode::NOT_FOUND, "unknown_order", "order not received"),
     }
+}
+
+#[derive(Deserialize)]
+struct OrdersQuery {
+    trader: String,
+    /// `open` (default) or `all`.
+    status: Option<String>,
+}
+
+/// `GET /orders?trader=0x..&status=open|all`: a trader's orders, oldest first.
+async fn orders<L: EventLog>(
+    State(service): State<Arc<Service<L>>>,
+    Query(q): Query<OrdersQuery>,
+) -> Response {
+    let Ok(trader) = q.trader.to_ascii_lowercase().parse::<Address>() else {
+        return error(StatusCode::BAD_REQUEST, "bad_trader", "a 20-byte 0x-hex address");
+    };
+    let open_only = match q.status.as_deref() {
+        None | Some("open") => true,
+        Some("all") => false,
+        Some(_) => return error(StatusCode::BAD_REQUEST, "bad_status", "open or all"),
+    };
+    let list: Vec<OrderOut> = service
+        .read(|e| {
+            e.orders_of(trader, open_only)
+                .into_iter()
+                .map(order_view)
+                .collect()
+        })
+        .await;
+    Json(list).into_response()
+}
+
+#[derive(Serialize)]
+struct LotOut {
+    expiry_day: u32,
+    open: bool,
+}
+
+#[derive(Serialize)]
+struct StateOut {
+    day: u32,
+    last_seq: u64,
+    /// Lot id (decimal) -> its book's last day and whether it is open.
+    lots: BTreeMap<String, LotOut>,
+    /// Trader (lowercase hex) -> the epoch the engine knows (decimal).
+    epochs: BTreeMap<String, String>,
+}
+
+/// `GET /state`: what the engine knows of the chain, for the bridge's diff (M7.4).
+async fn state<L: EventLog>(State(service): State<Arc<Service<L>>>) -> Response {
+    let out = service
+        .read(|e| {
+            let s = e.state();
+            StateOut {
+                day: s.day,
+                last_seq: s.last_seq,
+                lots: s
+                    .lots
+                    .iter()
+                    .map(|(id, lot)| {
+                        (
+                            id.to_string(),
+                            LotOut {
+                                expiry_day: lot.expiry_day,
+                                open: lot.open,
+                            },
+                        )
+                    })
+                    .collect(),
+                epochs: s
+                    .epochs
+                    .iter()
+                    .map(|(t, ep)| (format!("{t:#x}"), ep.to_string()))
+                    .collect(),
+            }
+        })
+        .await;
+    Json(out).into_response()
 }
 
 #[derive(Deserialize)]

@@ -48,6 +48,7 @@ from citrus.db.models import (
     Season,
     SeasonDayCapacity,
     SellerEpoch,
+    SimAllowance,
     SimBalance,
     SimClockState,
     SpotEpoch,
@@ -68,7 +69,7 @@ MISSING = object()  # a chain read that reverted (e.g. ownerOf of a burned tree)
 # and its approval) is checked once per group.
 GROUPS = (
     "clock",  # SimClock day
-    "authority",  # roles, operator and token approvals, seller epochs, oracle wiring
+    "authority",  # roles, operator and token approvals, SIM allowances, seller epochs, oracle wiring
     "ownership",  # tree owners, season beneficiaries, crop freezes
     "balance",  # SIM, lot balances and supply, approved/claimed/claimable grams
     "capacity",  # planned trees per day and per season, harvest days, Hal daily fills
@@ -843,6 +844,22 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
             {"epoch": (epochs.get(seller, 0), chain_epoch)},
             Record("seller_epochs", {"seller": seller}, f"/listings?seller={seller}"),
             lambda a=seller: and_(_event("CitrusMarketplace", "SellerEpochIncremented"), _has(seller=a)),
+        )
+
+    # SIM allowances (M7.4): set by Approval, spent by the marketplace and the exchange.
+    allowances = {(r.owner, r.spender): int(r.amount) for r in s.scalars(select(SimAllowance))}
+    pairs = set(allowances) | {(a["owner"], a["spender"]) for a in events("MockSIM", "Approval")}
+    pairs |= {(a["buyer"], market.address.lower()) for a in events("CitrusMarketplace", "Purchased")}
+    pairs |= {(a["buyer"], spot.address.lower()) for a in events("CitrusSpotSettlement", "Settled")}
+    pair_list = sorted(pairs)
+    allowance_chain = at_all([sim.functions.allowance(cs(o), cs(sp)) for o, sp in pair_list])
+    for (owner, spender), chain_allowance in zip(pair_list, allowance_chain, strict=True):
+        check(
+            "authority",
+            f"SIM allowance {owner} -> {spender}",
+            {"amount": (allowances.get((owner, spender), 0), chain_allowance)},
+            Record("sim_allowances", {"owner": owner, "spender": spender}),
+            lambda o=owner, sp=spender: and_(_event("MockSIM", "Approval"), _has(owner=o, spender=sp)),
         )
 
     # ---------------------------------------------------------------- Hal and feed

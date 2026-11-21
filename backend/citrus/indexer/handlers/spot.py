@@ -14,6 +14,7 @@ from web3 import Web3
 from citrus.chain.registry import ABI_DIR, CONTRACT_NAMES
 from citrus.db.models import ChainEvent, SpotEpoch, SpotFailedFill, SpotOrderState, SpotSettlement
 from citrus.indexer.handlers import get_or_create, on
+from citrus.indexer.handlers.sim import spend_allowance
 
 C = "CitrusSpotSettlement"
 BUY = 0
@@ -67,6 +68,9 @@ def settled(s: Session, e: ChainEvent) -> None:
     )
     _order(s, a["makerHash"], maker).filled += amount
     _order(s, a["takerHash"], taker).filled += amount
+    # The buyer paid through the exchange: the trade value, plus the fee when the buyer is the taker.
+    total = int(a["pricePerGram"]) * amount
+    spend_allowance(s, buyer, e.address, total + (int(a["fee"]) if maker_side != BUY else 0))
 
 
 @on(C, "FillFailed")

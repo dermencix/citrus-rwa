@@ -659,6 +659,49 @@ def feed_sync(
     _feed_sync(feeder, crop, grade)
 
 
+# ---------------------------------------------------------------------------- spot exchange (M7.4)
+
+
+@app.command()
+def settle(follow: bool = typer.Option(False, help="Keep running rounds.")) -> None:
+    """Bridge chain state to the matching engine and settle its fills (local Anvil only, account 18)."""
+    import logging
+
+    from citrus.db.session import get_engine
+    from citrus.exchange.engine_client import EngineClient, EngineError
+    from citrus.exchange.settler import SETTLER_ANVIL_INDEX, SettleError, Settler, settle_lock
+    from citrus.exchange.settler import follow as follow_settle
+
+    settings = get_settings()
+    registry = _checked_registry(settings)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    db = get_engine()
+    client = EngineClient(settings.engine_url, settings.engine_timeout_seconds)
+    try:
+        settler = Settler(registry, db, client, list(registry.w3.eth.accounts)[SETTLER_ANVIL_INDEX])
+        with settle_lock(db, registry.deployment.chain_id):
+            if follow:
+                follow_settle(settler, settings.poll_interval_seconds)
+            else:
+                typer.echo(str(settler.run_once()))
+    except (SettleError, EngineError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+
+
+@app.command("exchange-reset", hidden=True)
+def exchange_reset() -> None:
+    """Empties engine_log and the operator's tables (dev-reset, local chain only). Restart the engine."""
+    from citrus.db.session import get_engine
+    from citrus.exchange.settler import reset_exchange
+
+    if get_settings().chain_id != 31337:
+        typer.echo("error: exchange-reset only runs against a local Anvil chain (31337)", err=True)
+        raise typer.Exit(1)
+    reset_exchange(get_engine())
+    typer.echo("engine_log, spot_fills, spot_settle_batches and exchange_bridge_state emptied")
+
+
 # ---------------------------------------------------------------------------- price forecasts (M6.1)
 
 ml_app = typer.Typer(no_args_is_help=True, help="Price forecasts and their evaluation (ADR-0004).")

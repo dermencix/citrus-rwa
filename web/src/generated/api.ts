@@ -496,6 +496,103 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/exchange/orders": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Orders */
+    get: operations["list_orders_exchange_orders_get"];
+    put?: never;
+    /**
+     * Place Order
+     * @description A signed limit order. The signature is the authorization; balance, approval, lot and epoch
+     *     are checked against the indexed chain, then the engine matches it.
+     */
+    post: operations["place_order_exchange_orders_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/exchange/orders/{order_hash}/cancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Cancel Order
+     * @description Cancels an open order in the engine; only its trader (SIWE session) may. Cancelling on
+     *     chain (`CitrusSpotSettlement.cancel`) needs no one.
+     */
+    post: operations["cancel_order_exchange_orders__order_hash__cancel_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/exchange/orders/{order_hash}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Order */
+    get: operations["get_order_exchange_orders__order_hash__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/exchange/books/{lot_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Book */
+    get: operations["book_exchange_books__lot_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/exchange/fills": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Fills
+     * @description Fills of the engine and their settlement (`spot_fills`, written by `citrus settle`).
+     */
+    get: operations["fills_exchange_fills_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/accounts/{address}/portfolio": {
     parameters: {
       query?: never;
@@ -1474,6 +1571,23 @@ export interface components {
       /** Chain Id */
       chain_id: number;
     };
+    /** PlaceSpotOrderIn */
+    PlaceSpotOrderIn: {
+      order: components["schemas"]["SpotOrderIn"];
+      /** Signature */
+      signature: string;
+    };
+    /** PlacedSpotOrderOut */
+    PlacedSpotOrderOut: {
+      /** Order Hash */
+      order_hash: string;
+      /** Seq */
+      seq: number;
+      /** Events */
+      events: {
+        [key: string]: unknown;
+      }[];
+    };
     /**
      * PlanDayOut
      * @description One window day of the harvest recommendation (M6.4, ADR-0007). Values are SIM per kg of
@@ -1819,6 +1933,124 @@ export interface components {
       total_supply: string;
       /** Mints */
       mints: components["schemas"]["SimMintOut"][];
+    };
+    /** SpotBookOut */
+    SpotBookOut: {
+      /** Lot Id */
+      lot_id: number;
+      /** Open */
+      open: boolean;
+      /** Expiry Day */
+      expiry_day: number;
+      /** Day */
+      day: number;
+      /** Last Seq */
+      last_seq: number;
+      /** Bids */
+      bids: components["schemas"]["SpotLevelOut"][];
+      /** Asks */
+      asks: components["schemas"]["SpotLevelOut"][];
+    };
+    /** SpotFillOut */
+    SpotFillOut: {
+      /** Fill Id */
+      fill_id: number;
+      /** Lot Id */
+      lot_id: number;
+      /** Maker Hash */
+      maker_hash: string;
+      /** Taker Hash */
+      taker_hash: string;
+      /** Maker Side */
+      maker_side: number;
+      /** Buyer */
+      buyer: string;
+      /** Seller */
+      seller: string;
+      /** Amount */
+      amount: number;
+      /** Price Per Gram */
+      price_per_gram: string;
+      /** Fee Preview */
+      fee_preview: string;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "matched" | "sending" | "settled" | "busted";
+      /** Tx Hash */
+      tx_hash: string | null;
+      /** Error Name */
+      error_name: string | null;
+      /** Culprit */
+      culprit: string | null;
+    };
+    /** SpotLevelOut */
+    SpotLevelOut: {
+      /** Price Per Gram */
+      price_per_gram: string;
+      /** Grams */
+      grams: number;
+      /** Orders */
+      orders: number;
+    };
+    /**
+     * SpotOrderIn
+     * @description An EIP-712 `Order` as the trader signed it (camelCase, wide integers as decimal strings).
+     */
+    SpotOrderIn: {
+      /** Trader */
+      trader: string;
+      /** Side */
+      side: number;
+      /** Lotid */
+      lotId: string;
+      /** Amount */
+      amount: string;
+      /** Pricepergram */
+      pricePerGram: string;
+      /** Validuntilday */
+      validUntilDay: number;
+      /** Epoch */
+      epoch: string;
+      /** Salt */
+      salt: string;
+      /** Postonly */
+      postOnly: boolean;
+    };
+    /** SpotOrderOut */
+    SpotOrderOut: {
+      /** Order Hash */
+      order_hash: string;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "open" | "partially_filled" | "filled" | "cancelled" | "expired" | "stale";
+      /** Seq */
+      seq: number;
+      /** Filled */
+      filled: number;
+      /** Remaining */
+      remaining: number;
+      /** Trader */
+      trader: string;
+      /** Side */
+      side: number;
+      /** Lot Id */
+      lot_id: number;
+      /** Amount */
+      amount: number;
+      /** Price Per Gram */
+      price_per_gram: string;
+      /** Valid Until Day */
+      valid_until_day: number;
+      /** Post Only */
+      post_only: boolean;
+      /** Settled */
+      settled: number;
+      /** Cancelled On Chain */
+      cancelled_on_chain: boolean;
     };
     /** StockOut */
     StockOut: {
@@ -2865,6 +3097,202 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["TradeOut"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_orders_exchange_orders_get: {
+    parameters: {
+      query: {
+        trader: string;
+        state?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SpotOrderOut"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  place_order_exchange_orders_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PlaceSpotOrderIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PlacedSpotOrderOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  cancel_order_exchange_orders__order_hash__cancel_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        order_hash: string;
+      };
+      cookie?: {
+        citrus_session?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SpotOrderOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_order_exchange_orders__order_hash__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        order_hash: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SpotOrderOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  book_exchange_books__lot_id__get: {
+    parameters: {
+      query?: {
+        depth?: number;
+      };
+      header?: never;
+      path: {
+        lot_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SpotBookOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  fills_exchange_fills_get: {
+    parameters: {
+      query?: {
+        lot?: number | null;
+        trader?: string | null;
+        limit?: number;
+        after?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SpotFillOut"][];
         };
       };
       /** @description Validation Error */

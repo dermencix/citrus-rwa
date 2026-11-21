@@ -1663,6 +1663,363 @@
         }
       }
     },
+    "/exchange/orders": {
+      "post": {
+        "tags": [
+          "exchange"
+        ],
+        "summary": "Place Order",
+        "description": "A signed limit order. The signature is the authorization; balance, approval, lot and epoch\nare checked against the indexed chain, then the engine matches it.",
+        "operationId": "place_order_exchange_orders_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaceSpotOrderIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacedSpotOrderOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "exchange"
+        ],
+        "summary": "List Orders",
+        "operationId": "list_orders_exchange_orders_get",
+        "parameters": [
+          {
+            "name": "trader",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Trader"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(open|all)$",
+              "default": "open",
+              "title": "State"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SpotOrderOut"
+                  },
+                  "title": "Response List Orders Exchange Orders Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/exchange/orders/{order_hash}/cancel": {
+      "post": {
+        "tags": [
+          "exchange"
+        ],
+        "summary": "Cancel Order",
+        "description": "Cancels an open order in the engine; only its trader (SIWE session) may. Cancelling on\nchain (`CitrusSpotSettlement.cancel`) needs no one.",
+        "operationId": "cancel_order_exchange_orders__order_hash__cancel_post",
+        "parameters": [
+          {
+            "name": "order_hash",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^0x[0-9a-fA-F]{64}$",
+              "title": "Order Hash"
+            }
+          },
+          {
+            "name": "citrus_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Citrus Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpotOrderOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/exchange/orders/{order_hash}": {
+      "get": {
+        "tags": [
+          "exchange"
+        ],
+        "summary": "Get Order",
+        "operationId": "get_order_exchange_orders__order_hash__get",
+        "parameters": [
+          {
+            "name": "order_hash",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^0x[0-9a-fA-F]{64}$",
+              "title": "Order Hash"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpotOrderOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/exchange/books/{lot_id}": {
+      "get": {
+        "tags": [
+          "exchange"
+        ],
+        "summary": "Book",
+        "operationId": "book_exchange_books__lot_id__get",
+        "parameters": [
+          {
+            "name": "lot_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+              "minimum": 0,
+              "title": "Lot Id"
+            }
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 20,
+              "title": "Depth"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpotBookOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/exchange/fills": {
+      "get": {
+        "tags": [
+          "exchange"
+        ],
+        "summary": "Fills",
+        "description": "Fills of the engine and their settlement (`spot_fills`, written by `citrus settle`).",
+        "operationId": "fills_exchange_fills_get",
+        "parameters": [
+          {
+            "name": "lot",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lot"
+            }
+          },
+          {
+            "name": "trader",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Trader"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 200,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,78}(-[0-9]{1,10})?$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SpotFillOut"
+                  },
+                  "title": "Response Fills Exchange Fills Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/accounts/{address}/portfolio": {
       "get": {
         "tags": [
@@ -4312,6 +4669,51 @@
         ],
         "title": "NonceOut"
       },
+      "PlaceSpotOrderIn": {
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/SpotOrderIn"
+          },
+          "signature": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{130}$",
+            "title": "Signature"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order",
+          "signature"
+        ],
+        "title": "PlaceSpotOrderIn"
+      },
+      "PlacedSpotOrderOut": {
+        "properties": {
+          "order_hash": {
+            "type": "string",
+            "title": "Order Hash"
+          },
+          "seq": {
+            "type": "integer",
+            "title": "Seq"
+          },
+          "events": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Events"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_hash",
+          "seq",
+          "events"
+        ],
+        "title": "PlacedSpotOrderOut"
+      },
       "PlanDayOut": {
         "properties": {
           "day": {
@@ -5359,6 +5761,333 @@
           "mints"
         ],
         "title": "SimSupplyOut"
+      },
+      "SpotBookOut": {
+        "properties": {
+          "lot_id": {
+            "type": "integer",
+            "title": "Lot Id"
+          },
+          "open": {
+            "type": "boolean",
+            "title": "Open"
+          },
+          "expiry_day": {
+            "type": "integer",
+            "title": "Expiry Day"
+          },
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "last_seq": {
+            "type": "integer",
+            "title": "Last Seq"
+          },
+          "bids": {
+            "items": {
+              "$ref": "#/components/schemas/SpotLevelOut"
+            },
+            "type": "array",
+            "title": "Bids"
+          },
+          "asks": {
+            "items": {
+              "$ref": "#/components/schemas/SpotLevelOut"
+            },
+            "type": "array",
+            "title": "Asks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lot_id",
+          "open",
+          "expiry_day",
+          "day",
+          "last_seq",
+          "bids",
+          "asks"
+        ],
+        "title": "SpotBookOut"
+      },
+      "SpotFillOut": {
+        "properties": {
+          "fill_id": {
+            "type": "integer",
+            "title": "Fill Id"
+          },
+          "lot_id": {
+            "type": "integer",
+            "title": "Lot Id"
+          },
+          "maker_hash": {
+            "type": "string",
+            "title": "Maker Hash"
+          },
+          "taker_hash": {
+            "type": "string",
+            "title": "Taker Hash"
+          },
+          "maker_side": {
+            "type": "integer",
+            "title": "Maker Side"
+          },
+          "buyer": {
+            "type": "string",
+            "title": "Buyer"
+          },
+          "seller": {
+            "type": "string",
+            "title": "Seller"
+          },
+          "amount": {
+            "type": "integer",
+            "title": "Amount"
+          },
+          "price_per_gram": {
+            "type": "string",
+            "title": "Price Per Gram"
+          },
+          "fee_preview": {
+            "type": "string",
+            "title": "Fee Preview"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "matched",
+              "sending",
+              "settled",
+              "busted"
+            ],
+            "title": "Status"
+          },
+          "tx_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tx Hash"
+          },
+          "error_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Name"
+          },
+          "culprit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Culprit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fill_id",
+          "lot_id",
+          "maker_hash",
+          "taker_hash",
+          "maker_side",
+          "buyer",
+          "seller",
+          "amount",
+          "price_per_gram",
+          "fee_preview",
+          "status",
+          "tx_hash",
+          "error_name",
+          "culprit"
+        ],
+        "title": "SpotFillOut"
+      },
+      "SpotLevelOut": {
+        "properties": {
+          "price_per_gram": {
+            "type": "string",
+            "title": "Price Per Gram"
+          },
+          "grams": {
+            "type": "integer",
+            "title": "Grams"
+          },
+          "orders": {
+            "type": "integer",
+            "title": "Orders"
+          }
+        },
+        "type": "object",
+        "required": [
+          "price_per_gram",
+          "grams",
+          "orders"
+        ],
+        "title": "SpotLevelOut"
+      },
+      "SpotOrderIn": {
+        "properties": {
+          "trader": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Trader"
+          },
+          "side": {
+            "type": "integer",
+            "maximum": 255.0,
+            "minimum": 0.0,
+            "title": "Side"
+          },
+          "lotId": {
+            "type": "string",
+            "pattern": "^\\d{1,78}$",
+            "title": "Lotid"
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^\\d{1,78}$",
+            "title": "Amount"
+          },
+          "pricePerGram": {
+            "type": "string",
+            "pattern": "^\\d{1,78}$",
+            "title": "Pricepergram"
+          },
+          "validUntilDay": {
+            "type": "integer",
+            "maximum": 4294967295.0,
+            "minimum": 0.0,
+            "title": "Validuntilday"
+          },
+          "epoch": {
+            "type": "string",
+            "pattern": "^\\d{1,20}$",
+            "title": "Epoch"
+          },
+          "salt": {
+            "type": "string",
+            "pattern": "^\\d{1,78}$",
+            "title": "Salt"
+          },
+          "postOnly": {
+            "type": "boolean",
+            "title": "Postonly"
+          }
+        },
+        "type": "object",
+        "required": [
+          "trader",
+          "side",
+          "lotId",
+          "amount",
+          "pricePerGram",
+          "validUntilDay",
+          "epoch",
+          "salt",
+          "postOnly"
+        ],
+        "title": "SpotOrderIn",
+        "description": "An EIP-712 `Order` as the trader signed it (camelCase, wide integers as decimal strings)."
+      },
+      "SpotOrderOut": {
+        "properties": {
+          "order_hash": {
+            "type": "string",
+            "title": "Order Hash"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "partially_filled",
+              "filled",
+              "cancelled",
+              "expired",
+              "stale"
+            ],
+            "title": "Status"
+          },
+          "seq": {
+            "type": "integer",
+            "title": "Seq"
+          },
+          "filled": {
+            "type": "integer",
+            "title": "Filled"
+          },
+          "remaining": {
+            "type": "integer",
+            "title": "Remaining"
+          },
+          "trader": {
+            "type": "string",
+            "title": "Trader"
+          },
+          "side": {
+            "type": "integer",
+            "title": "Side"
+          },
+          "lot_id": {
+            "type": "integer",
+            "title": "Lot Id"
+          },
+          "amount": {
+            "type": "integer",
+            "title": "Amount"
+          },
+          "price_per_gram": {
+            "type": "string",
+            "title": "Price Per Gram"
+          },
+          "valid_until_day": {
+            "type": "integer",
+            "title": "Valid Until Day"
+          },
+          "post_only": {
+            "type": "boolean",
+            "title": "Post Only"
+          },
+          "settled": {
+            "type": "integer",
+            "title": "Settled"
+          },
+          "cancelled_on_chain": {
+            "type": "boolean",
+            "title": "Cancelled On Chain"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_hash",
+          "status",
+          "seq",
+          "filled",
+          "remaining",
+          "trader",
+          "side",
+          "lot_id",
+          "amount",
+          "price_per_gram",
+          "valid_until_day",
+          "post_only",
+          "settled",
+          "cancelled_on_chain"
+        ],
+        "title": "SpotOrderOut"
       },
       "StockOut": {
         "properties": {

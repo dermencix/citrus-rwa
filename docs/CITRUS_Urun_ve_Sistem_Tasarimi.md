@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.14 (M7.3 eşleştirme motoru)  
+**Sürüm:** 0.15 (M7.4 borsa entegrasyonu)  
 **Tarih:** 21 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -513,6 +513,7 @@ Dolum: `Eşleşti → Gönderildi → Uzlaştı | Bozuldu`. Bir dolum zincirde u
 - **Uzlaşma:** Yalnızca `SETTLER_ROLE` (operatör) `settle(Fill[])` çağırır (1–50 dolum). Her dolum kontratın kendine yaptığı bir çağrıda atomik; başarısız dolum yalnızca kendisini geri alır ve `FillFailed` ham revert verisiyle yayılır. Emre bağlı hatalar suçlu emrin hash'ini taşır ([ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md) "M7.2 uygulama ayrıntıları").
 - **İptal:** Motorda veya zincirde `cancel(order)`; hepsi için `incrementEpoch()`. Zincirdeki iptal operatöre ihtiyaç duymaz.
 - **Emanetsiz:** Kontrat uzlaşmada onayla çeker. Zincirde başarısız olan dolum "bozuldu" sayılır, suçlu emir bayat işaretlenir.
+- **Emir alma (M7.4):** API emri imzaya, partinin durumuna, epoch'a, zincirde iptale ve bakiye ile onaya göre indexlenmiş durumdan kontrol eder. Bakiye ve onay, aynı taraftaki açık emirleri ve uzlaşmamış dolumları da karşılamalı; alışta taker komisyonu da ayrılır. Geçen emir motora gider. Zincir durumunu motora ve dolumları zincire `citrus settle` taşır.
 
 ### 8.5. Kontrat invariant'ları
 
@@ -605,7 +606,7 @@ M7.2 ile eklenenler (P, `CitrusSpotSettlement`): `spot_settlements` (uzlaşan do
 
 M7.3 ile eklenen (O, yalnızca Rust motoru yazar): `engine_log` (`seq`, `command`, `events`, `engine_version`): motorun sıralı olay kaydı, uygulanan her komut yanıttan önce yazılır, motor açılışta defteri buradan kurar. Şeması Alembic'te; projeksiyon değildir, rebuild silmez.
 
-M7 ile eklenecekler (M7.4, planlanan, [ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md)): `spot_orders` (imzalı emir, hash, durum, kalan miktar), `spot_fills` (eşleşme, uzlaşma durumu, tx), `engine_log` (motorun sıralı olay kaydı; yalnızca motor yazar). Bunlar off-chain; zincirdeki durum M7.2 projeksiyonlarındadır.
+M7.4 ile eklenenler ([ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md)): `sim_allowances` (P; MockSIM allowance, harcamalar pazarın ve borsanın event'lerinden düşülür), `spot_fills` (O; motorun dolumu ve uzlaşma durumu: matched → sending → settled | busted, tx, hata adı, suçlu), `spot_settle_batches` (O; operatörün `settle` işlemleri ve nonce'ları), `exchange_bridge_state` (O; deployment kimliği ve zincir iptali cursor'ı). Bu O tablolarını yalnızca `citrus settle` yazar. Planlanan `spot_orders` yapılmadı: emir durumunun tek kaynağı motordur, API onu motordan okur.
 
 Ağaç değerlemesi ile eklenenler (ADR-0008): `valuation_bases` (ürün × SimClock günü: sıradaki sezonun kg başına değeri ve kötü %10'u, senaryo sayısı, fiyat yılları, girdi özeti, iskonto oranı, ufuk, pay) ve `tree_valuations` (ağaç × gün: sezon başına beklenen gram ve hak sahibinin net SIM-wei payı). Yalnızca `citrus simulate` yazar; API okur.
 
@@ -878,6 +879,7 @@ Enstrüman, emir türü, birimler, komisyon, EIP-712 emri, replay koruması, ope
 **M7.4 — Backend, indexer ve motor entegrasyonu**
 API'de emir alma ve doğrulama, motorla bağlantı (zincir durumunu motora komut olarak iletmek: gün, parti kaydı, epoch, zincirde iptal, bozulan dolum), `citrus settle` operatörü, emir ve dolum API uçları (zincir projeksiyonları M7.2'de), bozulan eşleşme akışı (`FillFailed`'ın suçlu emri bayat işaretlemesi), çökme sonrası kurtarma.
 *Bitti sayılır:* İmzalı emir → eşleşme → uzlaşma → indexer → API uçtan uca testli; motor ve operatör öldürülüp başlatılınca defter ve dolumlar tutarlı.
+*Durum:* ✅ `/exchange` API'si (emir alma ve kontrolleri, iptal, okumalar), SIM allowance projeksiyonu ve `verify` kapsamı, `citrus settle` (köprü, 50'lik batch'ler, nonce ile kurtarma, `FillFailed` → `BustFill`), `dev-reset`'te motor sıfırlaması. Entegrasyon testi gerçek Anvil ve motor süreciyle: mutlu yol, bozulan dolum, operatörün gönderimden sonra ölmesi, motorun yeniden açılması, zincirde iptal ve epoch. Bulgu: try/catch yüzünden düğümün gaz tahmini dolumları gazsız bırakıyor; operatör gazı açıkça veriyor. Ayrıntılar ADR-0009'da.
 
 **M7.5 — Borsa arayüzü**
 Emir girişi (EIP-712 imza adımı), derinlik, açık emirler, işlem geçmişi, iptal ve toplu iptal; güven modeli notu.
@@ -1092,3 +1094,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.12 | 10 Kasım 2026 | Toplu planlama ve claim: `chooseHarvestDays`, `producerSetHarvestDays`, `claimBatch`, son plana göre kapasite, simülasyon ve arayüz tek işlem (#28); ADR-0011 |
 | 0.13 | 21 Kasım 2026 | M7.2 uzlaşma kontratı `CitrusSpotSettlement`: dolum başına self-call ile ayrılan başarısız dolum, suçlu emri adlandıran hatalar, kontratta `SelfTrade` ve postOnly taker kuralları (#29, #30), #18–23 testli, spot projeksiyonları ve `verify` kapsamı; ADR-0009 güncellendi |
 | 0.14 | 21 Kasım 2026 | M7.3 Rust eşleştirme motoru `engine/`: saf durum makinesi, zincir durumu kayıtlı komutlarla, `engine_log` (Alembic) ve deterministik yeniden oynatma, loopback HTTP + WS, ortak EIP-712 vektörü Rust'ta da, proptest ve hız ölçümü; §14 klasör adı `engine/`; ADR-0009 güncellendi |
+| 0.15 | 21 Kasım 2026 | M7.4 entegrasyon: `/exchange` API'si ve emir kontrolleri (açık emir ve uzlaşmamış dolum taahhüdü), `sim_allowances` projeksiyonu, `citrus settle` köprü ve operatörü (nonce ile kurtarma, açık gaz), `spot_fills`/`spot_settle_batches`/`exchange_bridge_state`; `spot_orders` yapılmadı; ADR-0009 güncellendi |

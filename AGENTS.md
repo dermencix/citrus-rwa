@@ -13,7 +13,7 @@ Citrus, eğitim amaçlı bir tarımsal dijital ikiz + blockchain + emtia piyasas
 | Klasör | İçerik | Durum |
 |---|---|---|
 | `contracts/` | Foundry projesi (Solidity) | M1 ✅ · `HalBuyer` M4 ✅ · `CitrusPriceFeed` M5 ✅ · `CitrusSpotSettlement` M7.2 ✅ |
-| `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı + ağaç değerlemesi (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ · ağaç değerlemesi ✅ · M7.2 borsa indexing ✅ |
+| `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı + ağaç değerlemesi (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ · ağaç değerlemesi ✅ · M7.2 borsa indexing ✅ · M7.4 borsa entegrasyonu ✅ |
 | `scenarios/` | Senaryo YAML dosyaları: `kumluca-2026` (M1 akışı, tek ağaç), `kumluca-100` (M4 simülasyonu) | — |
 | `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ |
 | `engine/` | Rust eşleştirme motoru (M7, ayrı süreç; [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md)) | M7.3 ✅ |
@@ -32,8 +32,12 @@ Ardından her biri ayrı terminalde:
 ```bash
 cd backend && uv run citrus index --follow
 cd backend && uv run citrus api
+cd engine && cargo run --release   # borsa motoru (M7.3), 127.0.0.1:8100
+cd backend && uv run citrus settle --follow   # borsa köprüsü ve uzlaşma (M7.4)
 cd web && npm run dev            # http://localhost:5173
 ```
+
+Motor ve `settle` olmadan da her şey çalışır; yalnızca `/exchange` uçları 503 döner. `dev-reset.ps1` çalışan motoru durdurur ve `citrus exchange-reset` ile motor kaydını ve operatör tablolarını boşaltır; ardından motor ve `settle` yeniden başlatılır.
 
 `-Play` verilmezse zincir yalnızca deploy edilmiş haliyle (TREE-0001 üreticide) başlar ve akış arayüzden oynanır.
 
@@ -114,6 +118,8 @@ uv run citrus data build            # AI veri setleri + veri kartları -> data/d
 uv run citrus data baseline         # naif haftalık fiyat tahmini, zamansal bölmede MAE/MAPE
 uv run citrus feed publish --crop 1 --grade 1 --price-per-kg 27.5   # feeder imzalı Hal fiyatı (yerel); sapma sınırını aşan fiyat yalnızca --admin-override --reason "..." ile
 uv run citrus feed sync --crop 1 --grade 1   # yalnızca Hal'i feed'in son fiyatına çeker (publish'te senkron başarısız olduysa)
+uv run citrus settle [--follow]      # borsa köprüsü + uzlaşma operatörü (M7.4; hesap 18, yalnızca 31337; motor 8100'de çalışmalı)
+uv run citrus exchange-reset         # (gizli, dev-reset kullanır) engine_log ve operatör tablolarını boşaltır
 uv run citrus ml run                # fiyat tahmini: bütün kesimlerde eğit, değerlendir, tahminleri + model kartlarını yaz (~1,5 dk)
 uv run citrus ml report             # son değerlendirmenin özet tablosu
 uv run citrus ml ablation           # hangi veri grubu işe yarıyor: grup setleri başına aynı değerlendirme (~8 dk, kaydetmez)
@@ -142,7 +148,7 @@ Ayarlar `CITRUS_` önekli ortam değişkenleriyle veya `backend/.env` ile deği�
 - Başlangıç kontrolü (`citrus/indexer/checks.py`): deploy dosyası (varlığı, chain id'si, adreslerde kod), node'un chain id'si, ABI'lerin `contracts/out` ile ve handler'larla uyumu. `citrus index`, `index-rebuild` ve `verify` ölümcül bir sorunda exit 1 ile durur; API sorunları açılışta loglar ve `/health`'te (`degraded`) gösterir, okumaya devam eder. API deploy dosyasını değişiklik zamanına göre yeniden okur.
 - Şema değişikliği = yeni Alembic migration (`uv run alembic revision --autogenerate -m "..."`).
 - Backend özel anahtar tutmaz ve API işlem göndermez; yetki zincirdeki rollerden (`role_assignments`) okunur.
-- İstisnalar `citrus simulate` ve `citrus feed` (fiyat feeder'ı): yerel aktör araçlarıdır, Anvil'in kilidi açık hesaplarından `eth_sendTransaction` ile işlem gönderir (anahtar yok). Yalnızca chain 31337'de ve boş (senaryo modunda deploy edilmiş) zincirde çalışır. Rastgelelik senaryo seed'i + NumPy PCG64; aynı seed aynı özet hash'ini vermelidir. Kararlar: [ADR-0002](docs/adr/0002-m4-simulasyon-kararlari.md).
+- İstisnalar `citrus simulate`, `citrus feed` (fiyat feeder'ı) ve `citrus settle` (borsa operatörü): yerel aktör araçlarıdır, Anvil'in kilidi açık hesaplarından `eth_sendTransaction` ile işlem gönderir (anahtar yok). Yalnızca chain 31337'de ve boş (senaryo modunda deploy edilmiş) zincirde çalışır. Rastgelelik senaryo seed'i + NumPy PCG64; aynı seed aynı özet hash'ini vermelidir. Kararlar: [ADR-0002](docs/adr/0002-m4-simulasyon-kararlari.md).
 - Feeder, raporu Anvil hesabı 17 ile `eth_signTypedData_v4` üzerinden imzalar; raporun `sourceHash`'i `feed_evidence`'taki kanıt belgesinin keccak'ıdır. Kontrat imza, gün sırası, bayatlık ve sapma sınırını uygular (ADR-0003).
 - Gerçek veri (ADR-0003): her kaynak `citrus/data/sources/<ad>.py`'de; ayrıştırıcılar saftır ve `tests/data_fixtures.py`'deki **sentetik** örneklerle ağsız test edilir. Gerçek indirmeler (`data/raw/`) ve türetilmiş setler (`data/datasets/`) lisans belirsiz olduğu için commit edilmez. İndirici kaynağa nazik davranır (istekler arası ≥ 1 sn, yalnızca eksik günler).
 - Gerçek veri tabloları (`market_prices`, `weather_daily`, `cpi_monthly`, `fx_daily`, `supply_annual`, `data_issues`, `data_files`) yalnızca `citrus data` komutlarıyla yazılır; API yalnızca okur. Doğrulama kuralına takılan satır silinmez, `data_issues`'a yazılır ve serilere girmez.
@@ -152,6 +158,10 @@ Ayarlar `CITRUS_` önekli ortam değişkenleriyle veya `backend/.env` ile deği�
 - Karar destek paneli ([ADR-0007](docs/adr/0007-m6-4-karar-destek-paneli.md)): `harvest_recommendations*` tablolarını yalnızca `citrus simulate` (öneri ve sezon sonunda gerçekleşen), `citrus plan track` (gerçekleşen) ve gizli `citrus plan demo` (E2E gösterim verisi, yalnızca 31337) yazar; API okur. Öneri sezon açılışı itibarıyla hesaplanır, API `not_yet` ile açılıştan önce göstermez; gerçekleşen yalnızca `Finalized` sezonda döner. `web/src/lib/plan.ts`'teki `treesPerDay`, Python `allocate.trees_per_day`'in birebir portudur; biri değişirse ortak test vektörleri ikisinde de güncellenir.
 - Ağaç değerlemesi ([ADR-0008](docs/adr/0008-agac-degerlemesi.md)): `citrus/plan/valuation.py` saftır. `valuation_bases` ve `tree_valuations`'ı yalnızca `citrus simulate` yazar (gün 0 ve her sezon açılışı, as-of); API en son bilinen tabanı alır, snapshot'ı başlamış ya da günü geçmiş sezonları saymaz ve bugünden indirger. Senaryoda `valuation` yoksa hash'ler değişmez; değerleme özet hash'e hiç girmez.
 - Borsa ([ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md), M7.2): `spot_settlements`, `spot_failed_fills`, `spot_order_states`, `spot_epochs` zincir projeksiyonlarıdır (yalnızca projector yazar; `verify`'da `spot` grubu). Emirler zincirde yalnızca EIP-712 hash'iyle bilinir; trader, `Settled`'taki `makerSide`'dan çıkarılır. `FillFailed`'ın hata adı commit edilmiş ABI'lerden çözülür (deterministik). EIP-712 tipi ve imzalama `citrus/exchange/order.py`'dadır.
+- Borsa entegrasyonu (ADR-0009 M7.4):
+  - **API:** `/exchange` emirleri motora iletir (`citrus/exchange/engine_client.py`, `CITRUS_ENGINE_URL`). Emri kabul etmeden önce `citrus/exchange/checks.py` ile indexlenmiş durumdan kontrol eder: bakiye ve onay, aynı taraftaki açık emirleri ve uzlaşmamış dolumları da karşılamalı. API yine işlem göndermez ve tablo yazmaz; emir durumunun tek kaynağı motordur (`spot_orders` yok).
+  - **Operatör:** `spot_fills`, `spot_settle_batches` ve `exchange_bridge_state`'i yalnızca `citrus settle` yazar. Batch, nonce'uyla gönderilmeden önce kaydedilir; operatör gazı açıkça verir (düğüm tahmini try/catch yüzünden yetersiz kalır).
+  - **Allowance:** `sim_allowances` projeksiyonu harcamayı `Purchased` ve `Settled` event'lerinden düşer. Yeni bir kontrat SIM'i `transferFrom` ile çekerse onun event'i de `spend_allowance`'a bağlanır.
 - `engine_log` (M7.3) motorun sıralı olay kaydıdır: şeması Alembic'te (`EngineLog`, `citrus/db/models/offchain.py`), yalnızca Rust motoru yazar, backend okumaz. Projeksiyon değildir; `index-rebuild` ve reorg ona dokunmaz.
 - NFT metadata (tasarım §7.5): `metadata_documents` değişmez sürümlerdir; satır güncellenmez, içerik değişince yeni sürüm eklenir. Belgeler `citrus/metadata/documents.py`'de saf fonksiyonlardır ve zamanla değişen bir alan içermez (değişen veri `properties.live` bağlantısıdır). Ağaç belgelerini `citrus seed` / `citrus simulate`, parti belgelerini indexer (`publish_lots`, projeksiyondan ayrı işlemde) yazar; API okur.
 - `ml_evaluations` ve `price_forecasts` yalnızca `citrus ml run` ile yazılır; API okur. Simülasyonun önceden planladığı gelecek günlerin fiyatları API'de gösterilmez (`/analytics/prices` bugünde kesilir).
@@ -229,4 +239,4 @@ TypeScript 5.9'da sabit: typescript-eslint `<6.1`, openapi-typescript `^5` istiy
 
 - Özel anahtar, `.env` veya mnemonic commit edilmez. Yerel script'ler yalnızca Anvil'in herkese açık test mnemonic'ini kullanır ve `chainid == 31337` kontrolü yapar.
 - Proje mainnet'e deploy edilmez.
-- (M7) `SETTLER_ROLE` DeployLocal'da Anvil hesabı 18'e verilir (M7.2); `citrus settle` M7.4'te gelir. Borsa operatörü `citrus settle`, `citrus simulate` ve `citrus feed` gibi yerel bir aktör aracıdır: yalnızca chain 31337'de, Anvil'in kilidi açık hesabı 18 ile ve yalnızca `SETTLER_ROLE` üzerinden `settle` gönderir; anahtar tutmaz. Emir yapısı ve kurallar [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md)'dadır.
+- (M7) `SETTLER_ROLE` DeployLocal'da Anvil hesabı 18'e verilir (M7.2). Borsa operatörü `citrus settle`, `citrus simulate` ve `citrus feed` gibi yerel bir aktör aracıdır: yalnızca chain 31337'de, Anvil'in kilidi açık hesabı 18 ile ve yalnızca `SETTLER_ROLE` üzerinden `settle` gönderir; anahtar tutmaz. Emir yapısı ve kurallar [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md)'dadır.

@@ -696,3 +696,83 @@ class TreeValueDetailOut(BaseModel):
     basis: ValuationBasisOut | None = None
     tree: TreeValueOut | None = None
     flows: list[ValueFlowOut] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------- spot exchange (M7.4, ADR-0009)
+
+
+class SpotOrderIn(BaseModel):
+    """An EIP-712 `Order` as the trader signed it (camelCase, wide integers as decimal strings)."""
+
+    trader: str = Field(pattern=r"^0x[0-9a-fA-F]{40}$")
+    side: int = Field(ge=0, le=255)
+    lotId: str = Field(pattern=r"^\d{1,78}$")
+    amount: str = Field(pattern=r"^\d{1,78}$")
+    pricePerGram: str = Field(pattern=r"^\d{1,78}$")
+    validUntilDay: int = Field(ge=0, le=UINT32_MAX)
+    epoch: str = Field(pattern=r"^\d{1,20}$")
+    salt: str = Field(pattern=r"^\d{1,78}$")
+    postOnly: bool
+
+
+class PlaceSpotOrderIn(BaseModel):
+    order: SpotOrderIn
+    signature: str = Field(pattern=r"^0x[0-9a-fA-F]{130}$")
+
+
+class PlacedSpotOrderOut(BaseModel):
+    order_hash: str
+    seq: int
+    # The engine's events for this order (accepted, fills, rested, ...), as the engine sends them.
+    events: list[dict[str, Any]]
+
+
+class SpotOrderOut(BaseModel):
+    order_hash: str
+    status: Literal["open", "partially_filled", "filled", "cancelled", "expired", "stale"]
+    seq: int
+    filled: int  # grams matched in the engine
+    remaining: int
+    trader: str
+    side: int
+    lot_id: int
+    amount: int
+    price_per_gram: Wei
+    valid_until_day: int
+    post_only: bool
+    # What the chain says (spot_order_states): grams settled, cancelled on chain.
+    settled: int
+    cancelled_on_chain: bool
+
+
+class SpotLevelOut(BaseModel):
+    price_per_gram: Wei
+    grams: int
+    orders: int
+
+
+class SpotBookOut(BaseModel):
+    lot_id: int
+    open: bool
+    expiry_day: int
+    day: int
+    last_seq: int
+    bids: list[SpotLevelOut]
+    asks: list[SpotLevelOut]
+
+
+class SpotFillOut(BaseModel):
+    fill_id: int
+    lot_id: int
+    maker_hash: str
+    taker_hash: str
+    maker_side: int
+    buyer: str
+    seller: str
+    amount: int
+    price_per_gram: Wei
+    fee_preview: Wei
+    status: Literal["matched", "sending", "settled", "busted"]
+    tx_hash: str | None
+    error_name: str | None
+    culprit: str | None

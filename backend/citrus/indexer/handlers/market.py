@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from citrus.db.models import ChainEvent, Listing, SellerEpoch, Trade
 from citrus.indexer.handlers import find, get_or_create, on
+from citrus.indexer.handlers.sim import spend_allowance
 
 C = "CitrusMarketplace"
 ASSET_TYPES = ["Tree", "Harvest"]
@@ -70,3 +71,5 @@ def purchased(s: Session, e: ChainEvent) -> None:
             fee=Decimal(e.args["fee"]),
         )
     )
+    # The buyer paid the total through the marketplace: two transferFroms from its allowance.
+    spend_allowance(s, e.args["buyer"], e.address, int(e.args["totalPrice"]))

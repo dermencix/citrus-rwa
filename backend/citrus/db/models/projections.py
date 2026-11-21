@@ -37,6 +37,19 @@ class SimBalance(Base):
     balance: Mapped[Decimal] = mapped_column(Uint256, default=0)
 
 
+class SimAllowance(Base):
+    """MockSIM.allowance(owner, spender) (M7.4). OZ v5 lowers it in `transferFrom` without an
+    `Approval` event, so the spends are taken from the spenders' own events: the marketplace's
+    `Purchased` and the spot exchange's `Settled` (the only SIM `transferFrom` callers). An
+    unlimited (2**256 - 1) allowance is never lowered. `verify` compares with the chain."""
+
+    __tablename__ = "sim_allowances"
+
+    owner: Mapped[str] = mapped_column(String(42), primary_key=True)
+    spender: Mapped[str] = mapped_column(String(42), primary_key=True)
+    amount: Mapped[Decimal] = mapped_column(Uint256)
+
+
 class SimSupplyEvent(Base):
     __tablename__ = "sim_supply_events"
 
@@ -358,6 +371,7 @@ PROJECTION_TABLES = [
     RoleAssignment,
     SimClockState,
     SimBalance,
+    SimAllowance,
     SimSupplyEvent,
     TreeOwnership,
     CropFreeze,

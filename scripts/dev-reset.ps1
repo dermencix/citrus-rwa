@@ -5,11 +5,15 @@
 
 .DESCRIPTION
   Safe to run repeatedly. A running `citrus index --follow` notices the new chain (it looks like a
-  reorg) and rebuilds its projections on its own.
+  reorg) and rebuilds its projections on its own. The spot exchange (M7.4) cannot: a running
+  matching engine is stopped and its log, with the operator's tables, is emptied (exchange-reset);
+  start the engine and `citrus settle --follow` again afterwards.
 
   Afterwards start, each in its own terminal:
     cd backend; uv run citrus index --follow
     cd backend; uv run citrus api
+    cd engine;  cargo run --release        (spot exchange engine, M7.3)
+    cd backend; uv run citrus settle --follow  (exchange bridge and settlement, M7.4)
     cd web;     npm run dev        -> http://localhost:5173
 
 .PARAMETER Play
@@ -72,6 +76,11 @@ if ($Stop) {
 
 Invoke-Step "Postgres" { docker compose -f (Join-Path $root "docker-compose.yml") up -d --wait }
 
+Invoke-Step "Matching engine (stop)" {
+  # Its in-memory books belong to the old chain; it rebuilds from the (emptied) log on start.
+  Get-Process citrus-engine -ErrorAction SilentlyContinue | Stop-Process -Force
+}
+
 Invoke-Step "Anvil (restart)" {
   Get-Process anvil -ErrorAction SilentlyContinue | Stop-Process -Force
   $anvil = (Get-Command anvil).Source
@@ -110,6 +119,7 @@ try {
 Push-Location (Join-Path $root "backend")
 try {
   Invoke-Step "Database migrations" { uv run citrus db-upgrade }
+  Invoke-Step "Exchange reset" { uv run citrus exchange-reset }
   if ($scenarioFile) {
     # Real data lives in the same database and survives resets; ingest picks up new raw files only.
     if (Test-Path (Join-Path $root "data\raw")) {

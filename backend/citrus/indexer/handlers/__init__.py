@@ -100,7 +100,6 @@ def handler_for(contract: str, event: str) -> Handler | None:
 # startup check (`citrus.indexer.checks`) reports the gap before indexing starts.
 IGNORED_EVENTS: dict[tuple[str, str], str] = {
     **{(c, "RoleAdminChanged"): "role hierarchy is fixed at deploy" for c in CONTRACT_NAMES},
-    ("MockSIM", "Approval"): "allowances are read from the chain by the wallet flow",
     ("CitrusHarvestToken", "URI"): "metadata URLs are served by the API (design doc §7.5)",
     ("CitrusTreeNFT", "BaseURISet"): "metadata URLs are served by the API (design doc §7.5)",
     ("CitrusMarketplace", "FeeSet"): "the fee is part of each Trade event",

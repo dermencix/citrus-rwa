@@ -981,6 +981,18 @@ impl Engine {
 
     // ----------------------------------------------------------------------------- reads
 
+    /// A trader's orders, oldest first; only open ones if `open_only`.
+    pub fn orders_of(&self, trader: Address, open_only: bool) -> Vec<&OrderState> {
+        let mut found: Vec<&OrderState> = self
+            .state
+            .orders
+            .values()
+            .filter(|o| o.order.trader == trader && (!open_only || o.status == Status::Open))
+            .collect();
+        found.sort_by_key(|o| o.seq);
+        found
+    }
+
     pub fn order(&self, hash: &B256) -> Option<&OrderState> {
         self.state.orders.get(hash)
     }

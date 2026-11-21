@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     scenario_file: Path = REPO_ROOT / "scenarios" / "kumluca-2026.yaml"
     public_base_url: str = "http://localhost:8000"
 
+    # M7.4 spot exchange: the Rust matching engine (engine/, loopback only) and the taker fee the
+    # API assumes when it checks a buyer's SIM (CitrusSpotSettlement.feeBps, 1% in DeployLocal).
+    engine_url: str = "http://127.0.0.1:8100"
+    engine_timeout_seconds: float = 2.0
+    exchange_fee_bps: int = 100
+
     # M5 real data (ADR-0003). Raw downloads and built datasets stay out of git.
     data_dir: Path = REPO_ROOT / "data"
     http_delay_seconds: float = 1.0  # politeness delay between requests to a data source

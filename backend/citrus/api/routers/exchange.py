@@ -1,0 +1,228 @@
+"""Spot exchange (M7.4, ADR-0009): order intake, cancels and reads.
+
+The engine (`engine/`) holds the orders; the API checks an order against the indexed chain state
+(`citrus.exchange.checks`) and forwards it. The API still sends no transactions and writes no
+table: the engine logs what it accepts, `citrus settle` settles the fills.
+"""
+
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from sqlalchemy import select
+
+from citrus.api import schemas
+from citrus.api.deps import UINT256_MAX, CurrentUser, Db, DeploymentDep, IdPath, SettingsDep, today
+from citrus.api.paging import PageDep
+from citrus.api.views import normalize_address
+from citrus.config import Settings, get_settings
+from citrus.db.models import SpotFill, SpotOrderState
+from citrus.exchange.checks import Context, check_order
+from citrus.exchange.engine_client import EngineClient, EngineError
+from citrus.exchange.order import Order
+
+router = APIRouter(prefix="/exchange", tags=["exchange"])
+
+HASH_PATTERN = r"^0x[0-9a-fA-F]{64}$"
+
+
+def get_engine_client(settings: Annotated[Settings, Depends(get_settings)]) -> EngineClient:
+    return EngineClient(settings.engine_url, settings.engine_timeout_seconds)
+
+
+EngineDep = Annotated[EngineClient, Depends(get_engine_client)]
+
+
+def _engine_failure(exc: EngineError) -> HTTPException:
+    code = status.HTTP_503_SERVICE_UNAVAILABLE if exc.status == 503 else status.HTTP_422_UNPROCESSABLE_CONTENT
+    if exc.status in (400, 404):
+        code = exc.status
+    return HTTPException(code, {"code": exc.code, "message": exc.message})
+
+
+def _settlement(deployment: Any) -> str:
+    address = deployment.addresses.get("CitrusSpotSettlement")
+    if address is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "no CitrusSpotSettlement in the deployment")
+    return address.lower()
+
+
+def _order_out(db: Db, o: dict[str, Any]) -> schemas.SpotOrderOut:
+    order = o["order"]
+    chain = db.get(SpotOrderState, o["order_hash"])
+    return schemas.SpotOrderOut(
+        order_hash=o["order_hash"],
+        status=o["status"],
+        seq=int(o["seq"]),
+        filled=int(o["filled"]),
+        remaining=int(o["remaining"]),
+        trader=order["trader"],
+        side=int(order["side"]),
+        lot_id=int(order["lotId"]),
+        amount=int(order["amount"]),
+        price_per_gram=order["pricePerGram"],
+        valid_until_day=int(order["validUntilDay"]),
+        post_only=bool(order["postOnly"]),
+        settled=chain.filled if chain else 0,
+        cancelled_on_chain=bool(chain and chain.cancelled),
+    )
+
+
+@router.post("/orders", status_code=status.HTTP_201_CREATED)
+def place_order(
+    body: schemas.PlaceSpotOrderIn,
+    db: Db,
+    settings: SettingsDep,
+    deployment: DeploymentDep,
+    engine: EngineDep,
+) -> schemas.PlacedSpotOrderOut:
+    """A signed limit order. The signature is the authorization; balance, approval, lot and epoch
+    are checked against the indexed chain, then the engine matches it."""
+    o = body.order
+    order = Order(
+        trader=normalize_address(o.trader),
+        side=o.side,
+        lot_id=int(o.lotId),
+        amount=int(o.amount),
+        price_per_gram=int(o.pricePerGram),
+        valid_until_day=o.validUntilDay,
+        epoch=int(o.epoch),
+        salt=int(o.salt),
+        post_only=o.postOnly,
+    )
+    if (
+        max(order.lot_id, order.amount, order.price_per_gram, order.salt) > UINT256_MAX
+        or order.epoch >= 2**64
+    ):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, {"code": "out_of_range", "message": ""})
+    signature = bytes.fromhex(body.signature[2:])
+    ctx = Context(deployment.chain_id, _settlement(deployment), today(db), settings.exchange_fee_bps)
+    try:
+        open_orders = engine.orders(order.trader.lower())
+        order_hash, rejection = check_order(db, ctx, order, signature, open_orders)
+        if rejection is not None:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, {"code": rejection.code, "message": rejection.message}
+            )
+        applied = engine.place_order(order, signature)
+    except EngineError as exc:
+        raise _engine_failure(exc) from exc
+    return schemas.PlacedSpotOrderOut(order_hash=order_hash, seq=applied["seq"], events=applied["events"])
+
+
+@router.post("/orders/{order_hash}/cancel")
+def cancel_order(
+    order_hash: Annotated[str, Path(pattern=HASH_PATTERN)], user: CurrentUser, db: Db, engine: EngineDep
+) -> schemas.SpotOrderOut:
+    """Cancels an open order in the engine; only its trader (SIWE session) may. Cancelling on
+    chain (`CitrusSpotSettlement.cancel`) needs no one."""
+    h = order_hash.lower()
+    try:
+        current = engine.order(h)
+        if current is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown order")
+        if current["order"]["trader"] != user:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "only the order's trader may cancel it")
+        engine.cancel(h)
+        after = engine.order(h)
+    except EngineError as exc:
+        raise _engine_failure(exc) from exc
+    assert after is not None
+    return _order_out(db, after)
+
+
+@router.get("/orders")
+def list_orders(
+    trader: str,
+    db: Db,
+    engine: EngineDep,
+    state: Annotated[str, Query(pattern=r"^(open|all)$")] = "open",
+) -> list[schemas.SpotOrderOut]:
+    try:
+        orders = engine.orders(normalize_address(trader), open_only=state == "open")
+    except EngineError as exc:
+        raise _engine_failure(exc) from exc
+    return [_order_out(db, o) for o in orders]
+
+
+@router.get("/orders/{order_hash}")
+def get_order(
+    order_hash: Annotated[str, Path(pattern=HASH_PATTERN)], db: Db, engine: EngineDep
+) -> schemas.SpotOrderOut:
+    try:
+        o = engine.order(order_hash.lower())
+    except EngineError as exc:
+        raise _engine_failure(exc) from exc
+    if o is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown order")
+    return _order_out(db, o)
+
+
+@router.get("/books/{lot_id}")
+def book(
+    lot_id: IdPath, engine: EngineDep, depth: Annotated[int, Query(ge=1, le=200)] = 20
+) -> schemas.SpotBookOut:
+    try:
+        b = engine.book(lot_id, depth)
+    except EngineError as exc:
+        raise _engine_failure(exc) from exc
+    if b is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no book for this lot")
+    return schemas.SpotBookOut(
+        lot_id=int(b["lot_id"]),
+        open=b["open"],
+        expiry_day=b["expiry_day"],
+        day=b["day"],
+        last_seq=b["last_seq"],
+        bids=[
+            schemas.SpotLevelOut(
+                price_per_gram=lv["price_per_gram"], grams=int(lv["grams"]), orders=lv["orders"]
+            )
+            for lv in b["bids"]
+        ],
+        asks=[
+            schemas.SpotLevelOut(
+                price_per_gram=lv["price_per_gram"], grams=int(lv["grams"]), orders=lv["orders"]
+            )
+            for lv in b["asks"]
+        ],
+    )
+
+
+@router.get("/fills")
+def fills(
+    db: Db,
+    page: PageDep,
+    lot: Annotated[int | None, Query(ge=0, le=UINT256_MAX)] = None,
+    trader: str | None = None,
+) -> list[schemas.SpotFillOut]:
+    """Fills of the engine and their settlement (`spot_fills`, written by `citrus settle`)."""
+    query = select(SpotFill)
+    if lot is not None:
+        query = query.where(SpotFill.lot_id == lot)
+    if trader is not None:
+        who = normalize_address(trader)
+        query = query.where((SpotFill.buyer == who) | (SpotFill.seller == who))
+    if (after := page.after_id()) is not None:
+        query = query.where(SpotFill.fill_id > after)
+    rows = page.take(
+        db.scalars(query.order_by(SpotFill.fill_id).limit(page.fetch)).all(), lambda f: str(f.fill_id)
+    )
+    return [
+        schemas.SpotFillOut(
+            fill_id=f.fill_id,
+            lot_id=f.lot_id,
+            maker_hash=f.maker_hash,
+            taker_hash=f.taker_hash,
+            maker_side=f.maker_side,
+            buyer=f.buyer,
+            seller=f.seller,
+            amount=f.amount,
+            price_per_gram=str(int(f.price_per_gram)),
+            fee_preview=str(int(f.fee_preview)),
+            status=f.status,  # type: ignore[arg-type]
+            tx_hash=f.tx_hash,
+            error_name=f.error_name,
+            culprit=f.culprit,
+        )
+        for f in rows
+    ]

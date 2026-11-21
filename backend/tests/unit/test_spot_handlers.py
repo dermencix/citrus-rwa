@@ -2,11 +2,13 @@
 
 from decimal import Decimal
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from web3 import Web3
 
 from citrus.db.models import ChainEvent, SpotEpoch, SpotFailedFill, SpotOrderState, SpotSettlement
+from citrus.indexer.handlers.sim import approval
 from citrus.indexer.handlers.spot import (
     epoch_incremented,
     error_name,
@@ -20,6 +22,7 @@ SELLER = "0x" + "bb" * 20
 H1 = "0x" + "01" * 32
 H2 = "0x" + "02" * 32
 H3 = "0x" + "03" * 32
+SPOT = "0x" + "5e" * 20
 PRICE = 25 * 10**15
 
 
@@ -31,6 +34,20 @@ def _event(name: str, args: dict[str, object], log_index: int = 0) -> ChainEvent
         block_number=10,
         log_index=log_index,
         tx_hash="0x" + "ff" * 32,
+        address=SPOT,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _unlimited_allowance(db: Session) -> None:
+    """Settled spends the buyer's SIM allowance for the exchange (test_sim_allowances.py)."""
+    approval(
+        db,
+        ChainEvent(
+            contract="MockSIM",
+            event_name="Approval",
+            args={"owner": BUYER, "spender": SPOT, "value": str(2**256 - 1)},
+        ),
     )
 
 
