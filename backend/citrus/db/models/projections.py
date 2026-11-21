@@ -299,6 +299,61 @@ class OracleConfig(Base):
     max_deviation_bps: Mapped[int | None] = mapped_column(Integer)
 
 
+class SpotSettlement(Base):
+    """CitrusSpotSettlement.Settled: one settled fill of the spot exchange (M7.2, ADR-0009)."""
+
+    __tablename__ = "spot_settlements"
+
+    block_number: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    log_index: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tx_hash: Mapped[str] = mapped_column(String(66))
+    maker_hash: Mapped[str] = mapped_column(String(66), index=True)
+    taker_hash: Mapped[str] = mapped_column(String(66), index=True)
+    lot_id: Mapped[int] = mapped_column(UintId, index=True)
+    buyer: Mapped[str] = mapped_column(String(42), index=True)
+    seller: Mapped[str] = mapped_column(String(42), index=True)
+    maker_side: Mapped[int] = mapped_column(SmallInteger)  # 0 = buy, 1 = sell
+    amount: Mapped[int] = mapped_column(Grams)
+    price_per_gram: Mapped[Decimal] = mapped_column(Uint256)  # the maker's price
+    fee: Mapped[Decimal] = mapped_column(Uint256)  # paid by the taker
+
+
+class SpotFailedFill(Base):
+    """CitrusSpotSettlement.FillFailed: a fill the operator sent that did not settle ("busted")."""
+
+    __tablename__ = "spot_failed_fills"
+
+    block_number: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    log_index: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tx_hash: Mapped[str] = mapped_column(String(66))
+    maker_hash: Mapped[str] = mapped_column(String(66), index=True)
+    taker_hash: Mapped[str] = mapped_column(String(66), index=True)
+    lot_id: Mapped[int] = mapped_column(UintId, index=True)
+    reason: Mapped[str] = mapped_column(Text)  # raw revert data, 0x-hex
+    # Custom error decoded from `reason` with the contracts' ABIs; None if it is not one of theirs.
+    error_name: Mapped[str | None] = mapped_column(String(64))
+
+
+class SpotOrderState(Base):
+    """What the chain knows of a signed spot order: CitrusSpotSettlement.filled and .cancelled."""
+
+    __tablename__ = "spot_order_states"
+
+    order_hash: Mapped[str] = mapped_column(String(66), primary_key=True)
+    trader: Mapped[str] = mapped_column(String(42), index=True)
+    filled: Mapped[int] = mapped_column(Grams, default=0)
+    cancelled: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class SpotEpoch(Base):
+    """CitrusSpotSettlement.epoch: orders signed under an older epoch no longer settle."""
+
+    __tablename__ = "spot_epochs"
+
+    trader: Mapped[str] = mapped_column(String(42), primary_key=True)
+    epoch: Mapped[int] = mapped_column(UintId)
+
+
 PROJECTION_TABLES = [
     RoleAssignment,
     SimClockState,
@@ -324,4 +379,8 @@ PROJECTION_TABLES = [
     PriceFeedReport,
     PriceFeedLatest,
     OracleConfig,
+    SpotSettlement,
+    SpotFailedFill,
+    SpotOrderState,
+    SpotEpoch,
 ]

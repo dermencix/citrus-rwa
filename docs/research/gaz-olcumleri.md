@@ -58,3 +58,27 @@ Yerel Anvil'de gas bedavadır. Bu sayılar toplu işlem sınırı ve olası opti
   - toplu çağrı, tekil adımlarından biri reddedilecekse reddedilir ve hiçbir şey değişmez;
   - üretici yolu ve `claimBatch` için de aynı karşılaştırma yapılır.
   - **Mutasyon kontrolü:** Toplu yolda `planned` sayacı bozulunca dört fuzz testinden üçü düştü.
+
+## Borsa uzlaşması (M7.2)
+
+**Tarih:** 21 Kasım 2026 · **Kaynak:** `contracts/test/gas/SpotGas.t.sol` → `contracts/snapshots/SpotGas.json` · **İlgili karar:** [ADR-0009](../adr/0009-m7-spot-borsa-tasarimi.md)
+
+Yöntem yukarıdakiyle aynı (yürütme + taban ücret + calldata). Her dolum 1 kg; her dolumun kendi maker (satıcı) ve taker (alıcı) emri var, yani her dolum iki yeni `filled` kaydı yazar. Aynı satıcı ve alıcı, komisyon %1.
+
+| İşlem | Toplam gas | Dolum başına |
+|---|---|---|
+| `settle`, 1 dolum | 253.874 | 253.874 |
+| `settle`, 5 dolum | 678.636 | 135.727 |
+| `settle`, 10 dolum | 1.209.588 | 120.958 |
+| `settle`, 50 dolum | 5.458.990 | 109.179 |
+| `settle`, 1 başarısız dolum (bozuk imza) | 77.132 | |
+| `cancel` | 70.683 | |
+| `incrementEpoch` | 66.438 | |
+| Karşılaştırma: pazarda 1 kg alım (`buy`, ilan hazır) | 177.668 | |
+
+**Okuma:**
+- **Dolum başına ~110 bin gas'ın büyük kısmı depolama ve transfer:** iki yeni `filled` kaydı (~44 bin), üç token transferi (SIM satıcıya, SIM hazineye, ERC-1155 alıcıya), iki `ecrecover` ve dolum başına ~1 KB calldata (iki emir ve iki imza).
+- **Tek dolum pahalı görünüyor (254 bin):** İlk dolum alıcının ve satıcının SIM ve parti bakiyelerine, hazineye ilk kez yazar; bu soğuk yazmalar sonraki dolumlarda tekrarlanmaz. Gerçek kullanımda da bir defterin ilk işlemi benzer bedeli öder.
+- **Self-call'un bedeli küçük:** Başarısız bir dolum 77 bin gas'a mal oluyor, bunun 21 bini taban ücret. `try this.settleOne` her dolumda calldata'yı yeniden kopyalar ama dolum başına maliyetin küçük bir parçası.
+- **`MAX_FILLS = 50` yeterli:** 50 dolum ~5,5 milyon gas, blok sınırının (30 milyon) çok altında.
+- **Doğruluk:** `SpotInvariants.t.sol` için mutasyon denemesi yapıldı: `PostOnlyTaker`, `SelfTrade`, `StaleEpoch`, iptal ve taker kalan miktarı kontrollerinden biri çıkarılınca invariant'lardan en az biri düştü. İlk sürümde postOnly kontrolünün çıkarılması yakalanmamıştı (rastgele çiftlerde geçerli bir postOnly taker çok nadirdi); handler'ın kesişen çiftlerinin dörtte biri artık postOnly taker taşıyor.

@@ -1,0 +1,27 @@
+{
+  "description": "Shared EIP-712 vector for CitrusSpotSettlement orders (ADR-0009). Checked by contracts/test/SpotOrderVector.t.sol, backend/tests/unit/test_spot_order.py and web/src/lib/spotOrder.test.ts. The trader is Anvil's public test mnemonic account 4; no private key is stored. Wide integers are decimal strings.",
+  "mnemonic": "test test test test test test test test test test test junk",
+  "traderIndex": 4,
+  "domain": {
+    "name": "CitrusSpotSettlement",
+    "version": "1",
+    "chainId": "31337",
+    "verifyingContract": "0x000000000000000000000000000000000000c175"
+  },
+  "order": {
+    "trader": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+    "side": "1",
+    "lotId": "1",
+    "amount": "146000",
+    "pricePerGram": "27350000000000000",
+    "validUntilDay": "500",
+    "epoch": "0",
+    "salt": "1606938044258990275541962092341162602522202993782792835301377",
+    "postOnly": true
+  },
+  "typeHash": "0x21aa0063e1522d008b1a596ff301a611aedb7c6cc4f499ea693300d770be8116",
+  "domainSeparator": "0xfe6ac1bf9ee725de4ffeb8e37b2bf68105bc474ac9e157859b1367cb0b8f4848",
+  "structHash": "0xc0e362ac055b786f9f61c31905d8e51acf7c752b74f395049ddc20809498bbbb",
+  "digest": "0xba529994cb047fcebcedbe837a6442407ddf3ca4d94a42c2337e71fd17781b7e",
+  "signature": "0x783462af446346429bb6e99ac6d0a942aa6bef0baf7a26c75ba6aba8213ff6845364762c01d7cd19aebf5bf9495b12a977a7df2ed1a7a259faf337ca13e961ab1b"
+}

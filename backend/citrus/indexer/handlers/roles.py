@@ -15,6 +15,7 @@ ROLE_NAMES = [
     "PRICE_SETTER_ROLE",
     "FEEDER_ROLE",
     "ORACLE_ADMIN_ROLE",
+    "SETTLER_ROLE",
 ]
 ROLE_BY_HASH = {"0x" + Web3.keccak(text=name).hex().removeprefix("0x"): name for name in ROLE_NAMES}
 ROLE_BY_HASH["0x" + "00" * 32] = "DEFAULT_ADMIN_ROLE"

@@ -12,8 +12,8 @@ Citrus, eğitim amaçlı bir tarımsal dijital ikiz + blockchain + emtia piyasas
 
 | Klasör | İçerik | Durum |
 |---|---|---|
-| `contracts/` | Foundry projesi (Solidity) | M1 ✅ · `HalBuyer` M4 ✅ · `CitrusPriceFeed` M5 ✅ |
-| `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı + ağaç değerlemesi (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ · ağaç değerlemesi ✅ |
+| `contracts/` | Foundry projesi (Solidity) | M1 ✅ · `HalBuyer` M4 ✅ · `CitrusPriceFeed` M5 ✅ · `CitrusSpotSettlement` M7.2 ✅ |
+| `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı + ağaç değerlemesi (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ · ağaç değerlemesi ✅ · M7.2 borsa indexing ✅ |
 | `scenarios/` | Senaryo YAML dosyaları: `kumluca-2026` (M1 akışı, tek ağaç), `kumluca-100` (M4 simülasyonu) | — |
 | `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ |
 | `engine/` | Rust eşleştirme motoru (M7, ayrı süreç; [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md)) | planlanan, M7.3 |
@@ -62,10 +62,12 @@ forge build
 forge test            # tüm testler
 forge test -vvv --match-contract Lifecycle
 forge test --match-contract BatchGas   # tekil/toplu gas -> snapshots/BatchGas.json (commit edilir; FORGE_SNAPSHOT_CHECK=true sapmada düşürür)
+forge test --match-contract SpotGas    # borsa uzlaşması gas -> snapshots/SpotGas.json (commit edilir)
 forge fmt
 anvil                 # ayrı terminalde
 forge script script/DeployLocal.s.sol --rpc-url http://127.0.0.1:8545 --broadcast
 forge script script/PlayLifecycle.s.sol --rpc-url http://127.0.0.1:8545 --broadcast  # §5 akışını oynatır
+forge script script/PlaySpotFill.s.sol --rpc-url http://127.0.0.1:8545 --broadcast  # PlayLifecycle sonrası birkaç borsa event'i (M7.2)
 ```
 
 `DEPLOYMENTS_FILE` ortam değişkeni deploy çıktısının yolunu değiştirir (varsayılan `./deployments/31337.json`; `fs_permissions` nedeniyle `./deployments/` altında olmalı).
@@ -83,6 +85,7 @@ Bağımlılıklar `contracts/lib/` altında git submodule olarak sabit sürümde
 - Custom error kullan (`revert Foo()`), string revert değil.
 - Yeni bir invariant eklenirse tasarım dokümanı §8.5'e de yazılır.
 - Tekil bir fonksiyonun toplu karşılığı varsa (`chooseHarvestDay(s)`, `producerSetHarvestDay(s)`, `claim`/`claimBatch`) birinde yapılan davranış değişikliği ötekine de uygulanır; `BatchEquivalence.t.sol` ve `PlanningInvariants.t.sol` bunu yakalar. Gas'ı etkileyen değişiklikte `BatchGas` yeniden koşulup `snapshots/BatchGas.json` commit edilir.
+- Borsa emri (EIP-712 `Order`) değişirse ortak vektör `contracts/test/vectors/spot_order.json` yeniden üretilir; Solidity (`SpotOrderVector.t.sol`), Python (`tests/unit/test_spot_order.py`) ve TS (`web/src/lib/spotOrder.test.ts`) testleri aynı değerleri bekler. `CitrusSpotSettlement`'ta gas'ı etkileyen değişiklikte `SpotGas` yeniden koşulup `snapshots/SpotGas.json` commit edilir.
 
 ### Bitti tanımı
 
@@ -148,6 +151,7 @@ Ayarlar `CITRUS_` önekli ortam değişkenleriyle veya `backend/.env` ile deği�
 - Hasat planı ([ADR-0006](docs/adr/0006-m6-3-hasat-plani.md)): `citrus/plan/` saf modüllerdir (`store.py` hariç DB okumaz). Senaryolar (hava yılı × fiyat yılı) yalnızca karar tarihinden önce bilinen veriyi kullanır; yeni bir girdi eklenirse `tests/plan/test_scenarios.py`'deki as-of testi genişletilir. Karar zincir dışında verilir ve hak sahibi başına tek `chooseHarvestDays` ile yazılır (ADR-0011; üretici varsayılanları `producerSetHarvestDays`). `harvest_policy` ve `hal.budget_per_marketing_year_sim` yokken davranış ve hash'ler değişmez. Politika karşılaştırmaları aynı seed'le eşli koşulur; sonuçlar "simülasyon içinde" diye etiketlenir.
 - Karar destek paneli ([ADR-0007](docs/adr/0007-m6-4-karar-destek-paneli.md)): `harvest_recommendations*` tablolarını yalnızca `citrus simulate` (öneri ve sezon sonunda gerçekleşen), `citrus plan track` (gerçekleşen) ve gizli `citrus plan demo` (E2E gösterim verisi, yalnızca 31337) yazar; API okur. Öneri sezon açılışı itibarıyla hesaplanır, API `not_yet` ile açılıştan önce göstermez; gerçekleşen yalnızca `Finalized` sezonda döner. `web/src/lib/plan.ts`'teki `treesPerDay`, Python `allocate.trees_per_day`'in birebir portudur; biri değişirse ortak test vektörleri ikisinde de güncellenir.
 - Ağaç değerlemesi ([ADR-0008](docs/adr/0008-agac-degerlemesi.md)): `citrus/plan/valuation.py` saftır. `valuation_bases` ve `tree_valuations`'ı yalnızca `citrus simulate` yazar (gün 0 ve her sezon açılışı, as-of); API en son bilinen tabanı alır, snapshot'ı başlamış ya da günü geçmiş sezonları saymaz ve bugünden indirger. Senaryoda `valuation` yoksa hash'ler değişmez; değerleme özet hash'e hiç girmez.
+- Borsa ([ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md), M7.2): `spot_settlements`, `spot_failed_fills`, `spot_order_states`, `spot_epochs` zincir projeksiyonlarıdır (yalnızca projector yazar; `verify`'da `spot` grubu). Emirler zincirde yalnızca EIP-712 hash'iyle bilinir; trader, `Settled`'taki `makerSide`'dan çıkarılır. `FillFailed`'ın hata adı commit edilmiş ABI'lerden çözülür (deterministik). EIP-712 tipi ve imzalama `citrus/exchange/order.py`'dadır.
 - NFT metadata (tasarım §7.5): `metadata_documents` değişmez sürümlerdir; satır güncellenmez, içerik değişince yeni sürüm eklenir. Belgeler `citrus/metadata/documents.py`'de saf fonksiyonlardır ve zamanla değişen bir alan içermez (değişen veri `properties.live` bağlantısıdır). Ağaç belgelerini `citrus seed` / `citrus simulate`, parti belgelerini indexer (`publish_lots`, projeksiyondan ayrı işlemde) yazar; API okur.
 - `ml_evaluations` ve `price_forecasts` yalnızca `citrus ml run` ile yazılır; API okur. Simülasyonun önceden planladığı gelecek günlerin fiyatları API'de gösterilmez (`/analytics/prices` bugünde kesilir).
 - API okumaları istek başına tek snapshot görür (`REPEATABLE READ`); birden çok SELECT yapan uçlar indexer commit'inin ortasına düşmez. Testler de aynı oturumu kullanır (`deps.request_session`).
@@ -195,4 +199,4 @@ TypeScript 5.9'da sabit: typescript-eslint `<6.1`, openapi-typescript `^5` istiy
 
 - Özel anahtar, `.env` veya mnemonic commit edilmez. Yerel script'ler yalnızca Anvil'in herkese açık test mnemonic'ini kullanır ve `chainid == 31337` kontrolü yapar.
 - Proje mainnet'e deploy edilmez.
-- (M7, taslak; M7.2/M7.4'te yürürlüğe girer) Borsa operatörü `citrus settle`, `citrus simulate` ve `citrus feed` gibi yerel bir aktör aracıdır: yalnızca chain 31337'de, Anvil'in kilidi açık hesabı 18 ile ve yalnızca `SETTLER_ROLE` üzerinden `settle` gönderir; anahtar tutmaz. Emir yapısı ve kurallar [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md)'dadır.
+- (M7) `SETTLER_ROLE` DeployLocal'da Anvil hesabı 18'e verilir (M7.2); `citrus settle` M7.4'te gelir. Borsa operatörü `citrus settle`, `citrus simulate` ve `citrus feed` gibi yerel bir aktör aracıdır: yalnızca chain 31337'de, Anvil'in kilidi açık hesabı 18 ile ve yalnızca `SETTLER_ROLE` üzerinden `settle` gönderir; anahtar tutmaz. Emir yapısı ve kurallar [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md)'dadır.

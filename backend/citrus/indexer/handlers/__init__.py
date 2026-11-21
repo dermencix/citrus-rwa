@@ -106,6 +106,9 @@ IGNORED_EVENTS: dict[tuple[str, str], str] = {
     ("CitrusMarketplace", "FeeSet"): "the fee is part of each Trade event",
     ("CitrusMarketplace", "TreasurySet"): "the treasury is part of each SIM transfer",
     ("CitrusPriceFeed", "EIP712DomainChanged"): "the signing domain is read from the chain by the feeder",
+    ("CitrusSpotSettlement", "FeeSet"): "the fee is part of each Settled event",
+    ("CitrusSpotSettlement", "TreasurySet"): "the treasury is part of each SIM transfer",
+    ("CitrusSpotSettlement", "EIP712DomainChanged"): "the order domain is fixed at deploy",
 }
 
 
@@ -115,7 +118,18 @@ class UnhandledEvent(RuntimeError):
 
 
 # Import modules for their @on registrations.
-from citrus.indexer.handlers import clock, feed, hal, harvest, market, roles, seasons, sim, trees  # noqa: E402
+from citrus.indexer.handlers import (  # noqa: E402
+    clock,
+    feed,
+    hal,
+    harvest,
+    market,
+    roles,
+    seasons,
+    sim,
+    spot,
+    trees,
+)
 
 __all__ = [
     "HANDLERS",
@@ -135,5 +149,6 @@ __all__ = [
     "roles",
     "seasons",
     "sim",
+    "spot",
     "trees",
 ]

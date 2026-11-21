@@ -32,6 +32,7 @@ CONTRACT_NAMES = (
     "CitrusMarketplace",
     "HalBuyer",
     "CitrusPriceFeed",
+    "CitrusSpotSettlement",
 )
 ABI_DIR = Path(__file__).parent / "abis"
 

@@ -10,12 +10,14 @@ import {CitrusSeasonManager} from "../src/CitrusSeasonManager.sol";
 import {CitrusMarketplace} from "../src/CitrusMarketplace.sol";
 import {HalBuyer} from "../src/HalBuyer.sol";
 import {CitrusPriceFeed} from "../src/CitrusPriceFeed.sol";
+import {CitrusSpotSettlement} from "../src/CitrusSpotSettlement.sol";
 
 /// @notice Deploys and seeds Citrus on a local Anvil node and writes addresses to deployments/31337.json.
 ///
 /// Accounts come from Anvil's public test mnemonic:
 ///   0 admin, 1 producer, 2 auditor, 3 treasury, 4 ayse, 5 mehmet, 6 buyer,
-///   7-16 scenario investors (citrus simulate), 17 price feeder (M5; signs feed reports)
+///   7-16 scenario investors (citrus simulate), 17 price feeder (M5; signs feed reports),
+///   18 exchange operator (M7; SETTLER_ROLE, settles matched spot orders)
 contract DeployLocal is Script {
     string internal constant ANVIL_MNEMONIC = "test test test test test test test test test test test junk";
     string internal constant DEPLOYMENTS_DIR = "./deployments";
@@ -27,6 +29,7 @@ contract DeployLocal is Script {
     uint32 internal constant FEED_HEARTBEAT_DAYS = 14;
     uint16 internal constant FEED_MAX_DEVIATION_BPS = 3_000; // 30% (ADR-0003)
     uint32 internal constant FEEDER_ACCOUNT = 17;
+    uint32 internal constant SETTLER_ACCOUNT = 18;
 
     error NotAnvil(uint256 chainId);
 
@@ -43,6 +46,7 @@ contract DeployLocal is Script {
         address mehmet = _account(5);
         address buyer = _account(6);
         address feeder = _account(FEEDER_ACCOUNT);
+        address settler = _account(SETTLER_ACCOUNT);
 
         vm.startBroadcast(adminKey);
 
@@ -58,8 +62,12 @@ contract DeployLocal is Script {
         HalBuyer hal = new HalBuyer(admin, sim, harvest, clock);
         // M5: the Hal's reference prices can follow this signed feed (HalBuyer.syncFromFeed).
         CitrusPriceFeed feed = new CitrusPriceFeed(admin, clock, FEED_HEARTBEAT_DAYS, FEED_MAX_DEVIATION_BPS);
+        // M7: deployed right after the feed and before any role grant, so the earlier addresses stay the
+        // same and its own address does not depend on SEED.
+        CitrusSpotSettlement spot = new CitrusSpotSettlement(admin, clock, sim, harvest, treasury, FEE_BPS);
         feed.grantRole(feed.FEEDER_ROLE(), feeder);
         hal.setPriceFeed(feed);
+        spot.grantRole(spot.SETTLER_ROLE(), settler);
 
         trees.grantRole(trees.SEASON_MANAGER_ROLE(), address(seasons));
         harvest.grantRole(harvest.LOT_MANAGER_ROLE(), address(seasons));
@@ -88,7 +96,8 @@ contract DeployLocal is Script {
         vm.serializeAddress(obj, "CitrusSeasonManager", address(seasons));
         vm.serializeAddress(obj, "CitrusMarketplace", address(market));
         vm.serializeAddress(obj, "HalBuyer", address(hal));
-        string memory json = vm.serializeAddress(obj, "CitrusPriceFeed", address(feed));
+        vm.serializeAddress(obj, "CitrusPriceFeed", address(feed));
+        string memory json = vm.serializeAddress(obj, "CitrusSpotSettlement", address(spot));
         // Tests point this at another file under ./deployments so they don't clobber the dev deployment.
         string memory path = vm.envOr("DEPLOYMENTS_FILE", string(DEFAULT_DEPLOYMENTS_FILE));
         vm.createDir(DEPLOYMENTS_DIR, true);

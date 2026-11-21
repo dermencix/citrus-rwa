@@ -6,7 +6,8 @@ Which events belong to an object:
   producer overrides, its harvest reports and their approval/rejection (`CitrusSeasonManager`),
   and every event of its marketplace listings.
 - Lot: its creation and ERC-1155 transfers (`CitrusHarvestToken`), the approved reports that fed it
-  and their submissions, claims, Hal purchases, and every event of its marketplace listings.
+  and their submissions, claims, Hal purchases, its settled spot exchange fills (M7.2; failed fills
+  change nothing and are left out), and every event of its marketplace listings.
 
 Reports and listings are found through the projections (same snapshot), their events in the raw
 table. Only events the projections already include are returned (up to the projection cursor), so
@@ -86,6 +87,7 @@ def lot_filter(s: Session, lot_id: int) -> ColumnElement[bool]:
         and_(_event("CitrusSeasonManager", "ReportApproved", "Claimed"), _has(lotId=lid)),
         and_(_event("CitrusSeasonManager", "ReportSubmitted"), _any_of("reportId", reports)),
         and_(_event("HalBuyer", "HalPurchase"), _has(lotId=lid)),
+        and_(_event("CitrusSpotSettlement", "Settled"), _has(lotId=lid)),
         and_(
             ChainEvent.contract == "CitrusMarketplace",
             _any_of("listingId", _listing_ids(s, LOT_ASSET, lot_id)),

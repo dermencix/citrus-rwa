@@ -1,0 +1,14 @@
+{
+  "cancel_total": "70683",
+  "increment_epoch_total": "66438",
+  "marketplace_buy_1_total": "177668",
+  "settle_10_per_fill": "120958",
+  "settle_10_total": "1209588",
+  "settle_1_per_fill": "253874",
+  "settle_1_total": "253874",
+  "settle_50_per_fill": "109179",
+  "settle_50_total": "5458990",
+  "settle_5_per_fill": "135727",
+  "settle_5_total": "678636",
+  "settle_failed_1_total": "77132"
+}

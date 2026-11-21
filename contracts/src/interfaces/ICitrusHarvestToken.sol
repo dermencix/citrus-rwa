@@ -21,4 +21,5 @@ enum LotStatus {
 interface ICitrusHarvestToken {
     function getOrCreateLot(LotSpec calldata spec) external returns (uint256 lotId);
     function mint(address to, uint256 lotId, uint256 grams) external;
+    function lotStatus(uint256 lotId) external view returns (LotStatus);
 }

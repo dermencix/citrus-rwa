@@ -4,7 +4,7 @@ A temporary database on the development Postgres server and a fresh Anvil on a f
 development stack (8545, `citrus`) and the test databases are never touched. On that stack:
 
 1. migrations from an empty schema, then a model/migration drift check (`alembic check`);
-2. DeployLocal + the M1 lifecycle (PlayLifecycle);
+2. DeployLocal + the M1 lifecycle (PlayLifecycle) + a few spot exchange events (PlaySpotFill);
 3. startup checks (deployment, node, ABIs vs `contracts/out` and handlers);
 4. index; index again (nothing new, projections unchanged);
 5. verify at the indexed block and the money supply / stock reports;
@@ -163,6 +163,7 @@ def run_stack_check(
             registry, check_settings = lc.registry, lc.settings
 
             step("M1 lifecycle", lambda: lc.forge_script("script/PlayLifecycle.s.sol") or "PlayLifecycle")
+            step("spot fills", lambda: lc.forge_script("script/PlaySpotFill.s.sol") or "PlaySpotFill")
 
             def startup() -> str:
                 problems = startup_problems(registry, check_settings)

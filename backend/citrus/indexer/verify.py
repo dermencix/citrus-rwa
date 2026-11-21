@@ -50,6 +50,8 @@ from citrus.db.models import (
     SellerEpoch,
     SimBalance,
     SimClockState,
+    SpotEpoch,
+    SpotOrderState,
     TreeOwnership,
     TreeSeason,
 )
@@ -76,6 +78,7 @@ GROUPS = (
     "listing",  # marketplace listings
     "hal",  # Hal product configuration
     "feed",  # price feed latest values
+    "spot",  # spot exchange: filled and cancelled orders, trader epochs
 )
 Group = Literal[
     "clock",
@@ -89,6 +92,7 @@ Group = Literal[
     "listing",
     "hal",
     "feed",
+    "spot",
 ]
 Status = Literal["match", "differences", "not_comparable"]
 EventFilter = Callable[[], ColumnElement[bool]]
@@ -335,6 +339,7 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
     market = registry.contract("CitrusMarketplace")
     hal = registry.contract("HalBuyer")
     feed = registry.contract("CitrusPriceFeed")
+    spot = registry.contract("CitrusSpotSettlement")
     cs = Web3.to_checksum_address
 
     clock_state = s.get(SimClockState, 1)
@@ -916,6 +921,48 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
             lambda c=crop_id, g=grade: and_(
                 _event("CitrusPriceFeed", "PriceReported"), _has(cropId=c, grade=g)
             ),
+        )
+
+    # ---------------------------------------------------------------- spot exchange (M7.2)
+    # Orders live off chain; the chain knows them by hash. The hashes come from the projection and
+    # from every event that names one, so a fill or cancel the projection missed still shows up.
+    order_rows = {r.order_hash: r for r in s.scalars(select(SpotOrderState))}
+    order_hashes = set(order_rows)
+    for a in events("CitrusSpotSettlement", "Settled"):
+        order_hashes |= {a["makerHash"], a["takerHash"]}
+    order_hashes |= {a["orderHash"] for a in events("CitrusSpotSettlement", "OrderCancelled")}
+    order_list = sorted(order_hashes)
+    filled_chain = at_all([spot.functions.filled(h) for h in order_list])
+    cancelled_chain = at_all([spot.functions.cancelled(h) for h in order_list])
+    for order_hash, chain_filled, chain_cancelled in zip(
+        order_list, filled_chain, cancelled_chain, strict=True
+    ):
+        order = order_rows.get(order_hash)
+        check(
+            "spot",
+            f"spot order {order_hash}",
+            {
+                "filled": (order.filled if order else 0, chain_filled),
+                "cancelled": (order.cancelled if order else False, chain_cancelled),
+            },
+            Record("spot_order_states", {"order_hash": order_hash}),
+            lambda h=order_hash: or_(
+                and_(_event("CitrusSpotSettlement", "Settled"), _has(makerHash=h)),
+                and_(_event("CitrusSpotSettlement", "Settled"), _has(takerHash=h)),
+                and_(_event("CitrusSpotSettlement", "OrderCancelled"), _has(orderHash=h)),
+            ),
+        )
+    spot_epochs = {r.trader: r.epoch for r in s.scalars(select(SpotEpoch))}
+    epoch_events = events("CitrusSpotSettlement", "EpochIncremented")
+    traders = sorted(set(spot_epochs) | {a["trader"] for a in epoch_events})
+    spot_epoch_chain = at_all([spot.functions.epoch(cs(t)) for t in traders])
+    for trader, chain_epoch in zip(traders, spot_epoch_chain, strict=True):
+        check(
+            "spot",
+            f"spot epoch {trader}",
+            {"epoch": (spot_epochs.get(trader, 0), chain_epoch)},
+            Record("spot_epochs", {"trader": trader}),
+            lambda t=trader: and_(_event("CitrusSpotSettlement", "EpochIncremented"), _has(trader=t)),
         )
 
     if report.differences:

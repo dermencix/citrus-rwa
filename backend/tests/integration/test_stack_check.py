@@ -48,6 +48,7 @@ def test_stack_check_passes_and_cleans_up(stack_settings: Settings) -> None:
         "migrations",
         "chain + deploy",
         "M1 lifecycle",
+        "spot fills",
         "startup checks",
         "index",
         "index again",

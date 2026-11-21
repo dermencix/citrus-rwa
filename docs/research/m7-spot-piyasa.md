@@ -73,3 +73,8 @@ Web uygulamasının wagmi `mock` connector'ı `eth_signTypedData_v4` isteğini d
 - **M7.2:** `settle` dolum başına atomik ama toplu çağrıda başarısız dolumu ayıklamalı: kendi kendine dış çağrı ya da ön kontrol, M7.2'de karşılaştırılıp seçilecek. Komisyonun "taker alıcıysa ödemeye eklenir, satıcıysa gelirinden kesilir" kuralı için toplam korunur testi.
 - **M7.3:** Rust araç zinciri bu makinede kurulu değil; kurulum M7.3 başında kullanıcıya sorulacak.
 - **M7.6:** Piyasa yapıcının fiyat çapası Hal teklifi ve feed fiyatı olabilir. İnce defterlerde spread ve derinlik ölçümleri parti başına değil ürün başına özetlenmeli.
+
+## 6. M7.2'de verilen kararlar (21 Kasım 2026)
+
+- **Başarısız dolumu ayırma:** Kendi kendine dış çağrı (`try this.settleOne`) ve ön kontrol birlikte seçildi. Ön kontrol bozulan dolumun suçlu emrini hash'iyle adlandırır; self-call ön kontrolün yakalayamadığı transfer hatalarını (ör. ERC-1155 almayan alıcı) da yalnızca o dolumla sınırlar. Ayrıntılar ve ölçümler: ADR-0009 "M7.2 uygulama ayrıntıları", [gas ölçümleri](gaz-olcumleri.md#borsa-uzlaşması-m72).
+- **Ortak test vektörü:** `contracts/test/vectors/spot_order.json`. Solidity, Python (`eth_account`) ve TS (viem) aynı typehash'i, domain separator'ı, özeti ve deterministik imzayı üretiyor. Anvil'de Python'un `eth_signTypedData_v4` ile imzaladığı emirler kontratta uzlaşıyor (`backend/tests/integration/test_spot_settlement.py`).

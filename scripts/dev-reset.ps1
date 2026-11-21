@@ -13,7 +13,8 @@
     cd web;     npm run dev        -> http://localhost:5173
 
 .PARAMETER Play
-  Also play the M1 lifecycle (contracts/script/PlayLifecycle.s.sol) so every screen has data.
+  Also play the M1 lifecycle (contracts/script/PlayLifecycle.s.sol) and a few spot fills
+  (PlaySpotFill.s.sol) so every screen has data.
 
 .PARAMETER Scenario
   Simulate a scenario v2 instead of the M1 single-tree setup: deploys an empty chain (SEED=false)
@@ -76,7 +77,8 @@ Invoke-Step "Anvil (restart)" {
   $anvil = (Get-Command anvil).Source
   # Created through WMI so Anvil is not tied to this terminal: a process started with Start-Process
   # stays in the caller's job object and dies when that terminal (or tool) closes.
-  # 20 accounts: role accounts 0-6 plus the scenario investors 7-16.
+  # 20 accounts: role accounts 0-6, the scenario investors 7-16, the price feeder 17 and the exchange
+  # operator 18 (SETTLER_ROLE, M7).
   $created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
     CommandLine = "`"$anvil`" --port 8545 --accounts 20 --silent"
   }
@@ -101,6 +103,7 @@ try {
   } finally { Remove-Item Env:SEED }
   if ($Play) {
     Invoke-Step "Play M1 lifecycle" { forge script script/PlayLifecycle.s.sol --rpc-url $rpc --broadcast --quiet }
+    Invoke-Step "Play spot fills (M7.2)" { forge script script/PlaySpotFill.s.sol --rpc-url $rpc --broadcast --quiet }
   }
 } finally { Pop-Location }
 
