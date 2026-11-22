@@ -158,3 +158,24 @@ M7.6 dört alt aşamaya bölündü: M7.6.1 piyasa yapıcı, M7.6.2 trader botlar
 | Sermaye | `citrus bots mm-setup`: sınırsız SIM onayı (allowance projeksiyonu düşmez), borsa ve Hal için `setApprovalForAll`, eksik sermaye yöneticinin "market maker" gerekçeli mint'iyle |
 
 §19 "Piyasa yapıcı teşvikleri" açık kalır: M7.6.3 ölçümlerinden sonra karar verilir.
+
+## M7.6.2 uygulama ayrıntıları (22 Kasım 2026)
+
+Trader botları ve kum havuzu. Modeller, parametreler ve sonuçlar: [m7-6-2-trader-botlari.md](../research/m7-6-2-trader-botlari.md).
+
+**Kullanıcı kararları:**
+- beş tür, ortak bir çatı altında: heterojen trader (gürültü / temelci / momentumcu / bilgili), tüketici, Hal arbitrajcısı;
+- tüketici aldığını elinde tutar;
+- Python kum havuzu + gerçek motorla aynılık testi;
+- tek süreç, 30 hesap.
+
+| Konu | Uygulama |
+|---|---|
+| Çatı | `common.py`: botların ortak görünümü (`MarketView`, `AccountView`), eylemleri (`Actions`) ve tamsayı aritmetiği. `Strategy.decide(market, account) -> Decision`. Strateji saftır; rastgelelik bot başına NumPy PCG64, seed config'ten. Aynı strateji canlı yığında, kum havuzunda ve (M7.6.4) `simulate`'te çalışır |
+| G/Ç | `client.py` (API istemcisi, `BotAccount`: koy / iptal / Hal satışı / kurulum, hesap başına advisory kilit), `reader.py` (piyasa turda bir kez okunur; hesap okuyucusu dolumları cursor'la bir kez okur ve ortalama alış fiyatını tutar) |
+| Ortak sınırlar | `traders/base.py`: adım ve en az 1 kg, son günler (`exit.py`, MM ile ortak), açığa satış yok, Hal tabanı, parti ve toplam pozisyon, sermaye (`buy_cost`), günlük emir ve tutar, stop-loss, kendi emriyle buluşmama. Taker emri karşı derinlikle boyutlanır |
+| Filo | `fleet.py`: YAML config (`scenarios/bots/dev.yaml`), turda piyasa bir kez okunur, her bot sırayla karar verir ve uygular; bir botun hatası diğerlerini durdurmaz. `citrus bots setup / run / cancel-all`; `bots mm` aynen kalır |
+| Hesaplar | Anvil 30 hesapla başlar (dev-reset, testler, E2E): 19 MM, 20–29 trader'lar. Sermaye yöneticinin "trader bot" gerekçeli mint'i. Tüketici Hal onayı almaz |
+| Tüketim | Tüketici satmaz ve Hal'e gitmez; token'lar son güne kadar onda kalır. Kum havuzu özetinde "tüketildi" diye bozulmadan ayrı sayılır; tüketicinin kâr/zararı hesaplanmaz |
+| Kum havuzu | `sandbox.py`: motor kurallarıyla defter, API kurallarıyla emir kabulü, kontrat kuralıyla uzlaşma, Hal formülü, kotası ve bütçesi, gün saati, fiyat yolu, borsa dışı Hal satışları (`background_kg`), korunum kontrolü her tur. `citrus bots sandbox` |
+| Aynılık | Kum havuzu koşusu gerçek API ve motorda eylem eylem oynatılır: cevaplar, dolumlar ve son bakiyeler aynı. Fark: bozulan dolumda kum havuzu karşı emri deftere geri koymaz. `engine.rs` veya `checks.py` değişirse `sandbox.py` de değişir |

@@ -1,0 +1,56 @@
+# Exchange bots on the local dev chain (M7.6.2): `citrus bots setup|run --config ../scenarios/bots/dev.yaml`.
+# Anvil accounts: 19 market maker, 20-29 traders (`scripts/dev-reset.ps1` starts 30 accounts).
+# Models, parameters and their sources: docs/research/m7-6-piyasa-yapici.md, m7-6-2-trader-botlari.md.
+seed: 1
+bots:
+  - name: mm
+    kind: market_maker
+    account: 19
+    capital_sim: 100000
+
+  # Gode–Sunder ZI-C: random expectations around the reference, never above value or below the Hal.
+  - name: noise-1
+    kind: trader
+    preset: noise
+    account: 20
+    capital_sim: 5000
+  - name: noise-2
+    kind: trader
+    preset: noise
+    account: 21
+    capital_sim: 5000
+    params: { sigma_bps: 500 }
+
+  # Chiarella–Iori components on their own.
+  - name: fundamentalist
+    kind: trader
+    preset: fundamentalist
+    account: 22
+    capital_sim: 10000
+  - name: chartist
+    kind: trader
+    preset: chartist
+    account: 23
+    capital_sim: 8000
+  - name: informed
+    kind: trader
+    preset: informed # the M6.1 forecast where there is one (kumluca-100), else the reference
+    account: 24
+    capital_sim: 10000
+
+  # Demand: wholesalers who consume what they buy.
+  - name: consumer-1
+    kind: consumer
+    account: 25
+    capital_sim: 20000
+    params: { daily_demand_g: 30000 }
+  - name: consumer-2
+    kind: consumer
+    account: 26
+    capital_sim: 15000
+    params: { daily_demand_g: 20000, wtp_min_bps: 9800, wtp_max_bps: 11000 }
+
+  - name: arbitrage
+    kind: arbitrage
+    account: 27
+    capital_sim: 20000

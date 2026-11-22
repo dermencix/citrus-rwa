@@ -1,0 +1,24 @@
+# The sandbox (M7.6.2): `citrus bots sandbox --config ../scenarios/bots/sandbox.yaml [--days N] [--seed S]`.
+# A thin market like kumluca-100's: a few lots of one product, 2-3 holders each, the Hal as the
+# outside option; holders outside the exchange sell 240 kg a day to the Hal (60% of its quota). The same bot config format as dev.yaml (accounts are only labels here).
+seed: 1
+market:
+  days: 30
+  rounds_per_day: 12
+  settle_delay_rounds: 1
+  hal_budget_sim: 200000
+  products:
+    - { crop: 1, grade: 1, price_sim_per_kg: 25, walk_sigma_bps: 150, hal: { daily_limit_kg: 400, slope_bps: 4000, background_kg: 240 } }
+  lots:
+    - { id: 1, crop: 1, start_day: 0, expiry_day: 34, endowment_kg: { noise-1: 150, noise-2: 100, fundamentalist: 60 } }
+    - { id: 2, crop: 1, start_day: 10, expiry_day: 50, endowment_kg: { noise-1: 120, chartist: 80 } }
+bots:
+  - { name: mm, kind: market_maker, account: 19, capital_sim: 100000 }
+  - { name: noise-1, kind: trader, preset: noise, account: 20, capital_sim: 5000 }
+  - { name: noise-2, kind: trader, preset: noise, account: 21, capital_sim: 5000, params: { sigma_bps: 500 } }
+  - { name: fundamentalist, kind: trader, preset: fundamentalist, account: 22, capital_sim: 10000 }
+  - { name: chartist, kind: trader, preset: chartist, account: 23, capital_sim: 8000 }
+  - { name: informed, kind: trader, preset: informed, account: 24, capital_sim: 10000 }
+  - { name: consumer-1, kind: consumer, account: 25, capital_sim: 20000, params: { daily_demand_g: 30000 } }
+  - { name: consumer-2, kind: consumer, account: 26, capital_sim: 15000, params: { daily_demand_g: 20000, wtp_min_bps: 9800, wtp_max_bps: 11000 } }
+  - { name: arbitrage, kind: arbitrage, account: 27, capital_sim: 20000 }

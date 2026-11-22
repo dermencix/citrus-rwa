@@ -789,7 +789,7 @@ def bots_mm(
                 typer.echo(f"  · {note}")
 
     try:
-        with bot_lock(get_engine(), runner.registry.deployment.chain_id):
+        with bot_lock(get_engine(), runner.registry.deployment.chain_id, runner.account):
             if follow:
                 follow_rounds(runner, interval or get_settings().poll_interval_seconds, on_round=show)
             else:
@@ -815,6 +815,146 @@ def bots_mm_cancel_all(
             raise typer.Exit(1) from exc
     if chain:
         typer.echo(f"new epoch on chain; tx {runner.cancel_all_on_chain()}")
+
+
+DEFAULT_BOTS_CONFIG = REPO_ROOT / "scenarios" / "bots" / "dev.yaml"
+DEFAULT_SANDBOX_CONFIG = REPO_ROOT / "scenarios" / "bots" / "sandbox.yaml"
+
+
+def _fleet(config: Path, names: list[str]) -> Any:
+    """The bots of a config file on this node (local Anvil only, no keys)."""
+    from citrus.bots.client import BotError
+    from citrus.bots.fleet import Fleet, load_config, only
+
+    settings = get_settings()
+    registry = _checked_registry(settings)
+    try:
+        fleet = Fleet(
+            registry,
+            only(load_config(config), names),
+            api_url=settings.bot_api_url,
+            fee_bps=settings.exchange_fee_bps,
+        )
+        fleet.check()
+    except (BotError, ValueError, OSError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    return fleet
+
+
+@bots_app.command("setup")
+def bots_setup(
+    config: Path = typer.Option(DEFAULT_BOTS_CONFIG, help="Bot config (YAML)"),
+    bot: list[str] = typer.Option([], "--bot", help="Only these bots (repeatable)"),
+) -> None:
+    """Approvals and capital (`capital_sim`) of every bot in the config. Only sends what is missing."""
+    from citrus.chain.actor import TxReverted
+
+    fleet = _fleet(config, bot)
+    try:
+        done = fleet.setup(next(iter(fleet.registry.w3.eth.accounts)))
+    except TxReverted as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    for name, lines in done.items():
+        typer.echo(f"{name}: {'; '.join(lines) if lines else 'nothing to do'}")
+
+
+@bots_app.command("run")
+def bots_run(
+    config: Path = typer.Option(DEFAULT_BOTS_CONFIG, help="Bot config (YAML)"),
+    bot: list[str] = typer.Option([], "--bot", help="Only these bots (repeatable)"),
+    follow: bool = typer.Option(False, help="Keep running rounds."),
+    as_json: bool = typer.Option(False, "--json", help="Print each bot's round as JSON."),
+    interval: float | None = typer.Option(None, help="Seconds between rounds (default: poll interval)"),
+    notes: bool = typer.Option(False, help="Also print why bots did not trade."),
+) -> None:
+    """Run the market maker and the trader bots of a config, in turn, in one process (M7.6.2)."""
+    import json
+    import logging
+
+    from citrus.bots.client import ApiRefused, ApiUnavailable, BotError, RoundReport
+    from citrus.bots.fleet import follow as follow_rounds
+    from citrus.db.session import get_engine
+
+    fleet = _fleet(config, bot)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+
+    def show(reports: list[RoundReport]) -> None:
+        for report in reports:
+            typer.echo(json.dumps(report.to_json(), ensure_ascii=False) if as_json else str(report))
+            if notes and not as_json:
+                for note in report.notes:
+                    typer.echo(f"  - {note}")
+
+    try:
+        with fleet.locks(get_engine()):
+            if follow:
+                follow_rounds(fleet, interval or get_settings().poll_interval_seconds, on_round=show)
+            else:
+                show(fleet.run_once())
+    except (BotError, ApiUnavailable, ApiRefused) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+
+
+@bots_app.command("cancel-all")
+def bots_cancel_all(
+    config: Path = typer.Option(DEFAULT_BOTS_CONFIG, help="Bot config (YAML)"),
+    bot: list[str] = typer.Option([], "--bot", help="Only these bots (repeatable)"),
+    chain: bool = typer.Option(False, help="Also void every signed order on chain (incrementEpoch)."),
+) -> None:
+    """Cancel the bots' open orders in the engine (and, with --chain, on chain)."""
+    from citrus.bots.client import ApiRefused, ApiUnavailable
+
+    fleet = _fleet(config, bot)
+    try:
+        for name, n in fleet.cancel_all().items():
+            typer.echo(f"{name}: cancelled {n} order(s) in the engine")
+    except (ApiUnavailable, ApiRefused) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        if not chain:
+            raise typer.Exit(1) from exc
+    if chain:
+        for name, tx in fleet.cancel_all_on_chain().items():
+            typer.echo(f"{name}: new epoch on chain; tx {tx}")
+
+
+@bots_app.command("sandbox")
+def bots_sandbox(
+    config: Path = typer.Option(DEFAULT_SANDBOX_CONFIG, help="Sandbox config (YAML: market + bots)"),
+    days: int | None = typer.Option(None, help="Days to run (default: the config's)"),
+    seed: int | None = typer.Option(None, help="Seed (default: the config's)"),
+    as_json: bool = typer.Option(False, "--json", help="Print the summary as JSON."),
+) -> None:
+    """Run the bots in the in-memory exchange (no chain, no API): seeded and fast (M7.6.2)."""
+    import json
+
+    import yaml
+
+    from citrus.bots.sandbox import SandboxError, parse_sandbox
+
+    try:
+        sb = parse_sandbox(yaml.safe_load(config.read_text(encoding="utf-8")) or {}, seed=seed, days=days)
+        summary = sb.run().summary()
+    except (SandboxError, ValueError, OSError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    if as_json:
+        typer.echo(json.dumps(summary, indent=2, ensure_ascii=False))
+        return
+    for key, value in summary.items():
+        if key == "pnl_sim":
+            typer.echo("pnl (SIM, marked at the reference):")
+            for name, pnl in value.items():
+                typer.echo(f"  {name:<16} {pnl:>12,.2f}")
+        elif key == "consumers":
+            typer.echo("consumers (bought, average price):")
+            for name, c in value.items():
+                avg = c["avg_price_sim_per_kg"]
+                typer.echo(f"  {name:<16} {c['bought_kg']:>9,.1f} kg  {avg or 0:>7.2f} SIM/kg")
+        else:
+            typer.echo(f"{key:<22} {value}")
 
 
 # ---------------------------------------------------------------------------- price forecasts (M6.1)

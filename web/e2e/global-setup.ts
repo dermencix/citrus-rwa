@@ -56,7 +56,7 @@ const run = (cmd: string, args: string[], cwd: string, env: Record<string, strin
   execFileSync(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: "pipe" });
 
 export default async function globalSetup() {
-  const anvil = spawn(foundryBin("anvil"), ["--port", String(ANVIL_PORT), "--accounts", "20", "--silent"], {
+  const anvil = spawn(foundryBin("anvil"), ["--port", String(ANVIL_PORT), "--accounts", "30", "--silent"], {
     stdio: "ignore",
   });
   let indexer: ChildProcess | undefined;

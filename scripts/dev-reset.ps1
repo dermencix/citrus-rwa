@@ -86,10 +86,10 @@ Invoke-Step "Anvil (restart)" {
   $anvil = (Get-Command anvil).Source
   # Created through WMI so Anvil is not tied to this terminal: a process started with Start-Process
   # stays in the caller's job object and dies when that terminal (or tool) closes.
-  # 20 accounts: role accounts 0-6, the scenario investors 7-16, the price feeder 17 and the exchange
-  # operator 18 (SETTLER_ROLE, M7).
+  # 30 accounts: role accounts 0-6, the scenario investors 7-16, the price feeder 17, the exchange
+  # operator 18 (SETTLER_ROLE, M7), the market maker 19 and the trader bots 20-29 (M7.6).
   $created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
-    CommandLine = "`"$anvil`" --port 8545 --accounts 20 --silent"
+    CommandLine = "`"$anvil`" --port 8545 --accounts 30 --silent"
   }
   if ($created.ReturnValue -ne 0) { throw "Could not start Anvil (WMI return value $($created.ReturnValue))" }
   Wait-Port 8545

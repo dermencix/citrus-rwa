@@ -13,8 +13,8 @@ Citrus, eğitim amaçlı bir tarımsal dijital ikiz + blockchain + emtia piyasas
 | Klasör | İçerik | Durum |
 |---|---|---|
 | `contracts/` | Foundry projesi (Solidity) | M1 ✅ · `HalBuyer` M4 ✅ · `CitrusPriceFeed` M5 ✅ · `CitrusSpotSettlement` M7.2 ✅ |
-| `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı + ağaç değerlemesi (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ · ağaç değerlemesi ✅ · M7.2 borsa indexing ✅ · M7.4 borsa entegrasyonu ✅ · M7.6.1 piyasa yapıcı ✅ |
-| `scenarios/` | Senaryo YAML dosyaları: `kumluca-2026` (M1 akışı, tek ağaç), `kumluca-100` (M4 simülasyonu) | — |
+| `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı + ağaç değerlemesi (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ · ağaç değerlemesi ✅ · M7.2 borsa indexing ✅ · M7.4 borsa entegrasyonu ✅ · M7.6.1 piyasa yapıcı ✅ · M7.6.2 trader botları ✅ |
+| `scenarios/` | Senaryo YAML dosyaları: `kumluca-2026` (M1 akışı, tek ağaç), `kumluca-100` (M4 simülasyonu); `bots/` borsa botu config'leri (`dev.yaml` filo, `sandbox.yaml` kum havuzu) | — |
 | `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ · M7.5 borsa arayüzü ✅ |
 | `engine/` | Rust eşleştirme motoru (M7, ayrı süreç; [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md)) | M7.3 ✅ |
 | `scripts/` | Geliştirme ortamı script'leri | — |
@@ -34,7 +34,7 @@ cd backend && uv run citrus index --follow
 cd backend && uv run citrus api
 cd engine && cargo run --release   # borsa motoru (M7.3), 127.0.0.1:8100
 cd backend && uv run citrus settle --follow   # borsa köprüsü ve uzlaşma (M7.4)
-cd backend && uv run citrus bots mm-setup && uv run citrus bots mm --follow   # isteğe bağlı: piyasa yapıcı (M7.6.1)
+cd backend && uv run citrus bots setup && uv run citrus bots run --follow   # isteğe bağlı: piyasa yapıcı + trader botları (M7.6; scenarios/bots/dev.yaml)
 cd web && npm run dev            # http://localhost:5173 (/api ve /engine-ws proxy)
 ```
 
@@ -56,7 +56,7 @@ Motor ve `settle` olmadan da her şey çalışır; yalnızca `/exchange` uçlar�
 cd backend && uv run citrus data fetch all   # hal.gov.tr geçmişi (~3.400 bülten) saatler sürer, kaldığı yerden devam eder
 ```
 
-Anvil terminalden bağımsız bir süreç olarak 20 hesapla başlar (17 = fiyat feeder'ı). Script'i istediğin zaman tekrar çalıştırabilirsin; çalışan indexer yeni zinciri reorg olarak algılayıp kendini sıfırlar.
+Anvil terminalden bağımsız bir süreç olarak 30 hesapla başlar (17 = fiyat feeder'ı, 18 = borsa operatörü, 19 = piyasa yapıcı, 20–29 = trader botları). Script'i istediğin zaman tekrar çalıştırabilirsin; çalışan indexer yeni zinciri reorg olarak algılayıp kendini sıfırlar.
 
 ## Kontratlar (`contracts/`)
 
@@ -124,6 +124,10 @@ uv run citrus exchange-reset         # (gizli, dev-reset kullanır) engine_log v
 uv run citrus bots mm-setup [--capital SIM]   # piyasa yapıcı (hesap 19): onaylar + eksik sermaye için yönetici mint'i
 uv run citrus bots mm [--follow] [--json] [--params dosya.yaml]   # Hal referansı etrafında kotasyon (M7.6.1; API ve motor çalışmalı)
 uv run citrus bots mm-cancel-all [--chain]   # botun emirlerini motorda (ve --chain ile zincirde, incrementEpoch) iptal et
+uv run citrus bots setup [--config ../scenarios/bots/dev.yaml] [--bot ad]   # filonun onayları + eksik sermayesi (M7.6.2)
+uv run citrus bots run [--config ...] [--follow] [--json] [--notes] [--bot ad]   # piyasa yapıcı + trader botları tek süreçte
+uv run citrus bots cancel-all [--config ...] [--chain]   # filonun emirlerini iptal et
+uv run citrus bots sandbox [--config ../scenarios/bots/sandbox.yaml] [--days N] [--seed S] [--json]   # botlar bellekteki borsada (zincirsiz, saniyeler)
 uv run citrus ml run                # fiyat tahmini: bütün kesimlerde eğit, değerlendir, tahminleri + model kartlarını yaz (~1,5 dk)
 uv run citrus ml report             # son değerlendirmenin özet tablosu
 uv run citrus ml ablation           # hangi veri grubu işe yarıyor: grup setleri başına aynı değerlendirme (~8 dk, kaydetmez)
@@ -170,6 +174,8 @@ Ayarlar `CITRUS_` önekli ortam değişkenleriyle veya `backend/.env` ile deği�
   - **Strateji:** `citrus/bots/market_maker.py` saftır (`Snapshot → Plan`; G/Ç, saat, rastgelelik yok); M7.6.4'te `simulate` içine olduğu gibi girer. Parametreler `params.py`'de aralıklarıyla; yeni parametrenin gerekçesi araştırma notuna yazılır. Yeni bir kural eklenirse `tests/bots/test_market_maker.py`'deki `check_invariants` genişletilir.
   - **Yürütücü:** `citrus/bots/runner.py` sıradan bir kullanıcıdır: emirleri API'ye gönderir, iptalleri SIWE oturumuyla yapar; tablo yazmaz. Yerel aktör aracıdır: yalnızca 31337, Anvil hesabı 19.
   - **Taahhüt:** sermaye hesabı `checks.buy_cost` ile birebir; `checks.py` değişirse strateji de değişir.
+  - **Trader'lar (M7.6.2, [m7-6-2-trader-botlari.md](docs/research/m7-6-2-trader-botlari.md)):** `citrus/bots/traders/` saftır; rastgelelik bot başına NumPy PCG64 (seed config'ten). Risk ve bütçe sınırları `traders/base.py`'de ortaktır; yeni bir kural eklenirse `tests/bots/test_traders.py`'deki `check_invariants` genişletilir. Son günler kuralı `exit.py`'de MM ile ortaktır.
+  - **Kum havuzu:** `citrus/bots/sandbox.py`, motorun (`engine.rs`) eşleştirme, API'nin (`checks.py`) kabul ve kontratın uzlaşma kurallarıyla aynıdır; biri değişirse kum havuzu da değişir. `tests/integration/test_sandbox_fidelity.py` bir koşuyu gerçek motorda oynatıp aynılığı denetler. Gerçekçilik ölçütleri `tests/bots/test_sandbox.py`'dedir; sonuçlar araştırma notuna yazılır.
 - `engine_log` (M7.3) motorun sıralı olay kaydıdır: şeması Alembic'te (`EngineLog`, `citrus/db/models/offchain.py`), yalnızca Rust motoru yazar, backend okumaz. Projeksiyon değildir; `index-rebuild` ve reorg ona dokunmaz.
 - NFT metadata (tasarım §7.5): `metadata_documents` değişmez sürümlerdir; satır güncellenmez, içerik değişince yeni sürüm eklenir. Belgeler `citrus/metadata/documents.py`'de saf fonksiyonlardır ve zamanla değişen bir alan içermez (değişen veri `properties.live` bağlantısıdır). Ağaç belgelerini `citrus seed` / `citrus simulate`, parti belgelerini indexer (`publish_lots`, projeksiyondan ayrı işlemde) yazar; API okur.
 - `ml_evaluations` ve `price_forecasts` yalnızca `citrus ml run` ile yazılır; API okur. Simülasyonun önceden planladığı gelecek günlerin fiyatları API'de gösterilmez (`/analytics/prices` bugünde kesilir).
@@ -253,4 +259,4 @@ TypeScript 5.9'da sabit: typescript-eslint `<6.1`, openapi-typescript `^5` istiy
 - Özel anahtar, `.env` veya mnemonic commit edilmez. Yerel script'ler yalnızca Anvil'in herkese açık test mnemonic'ini kullanır ve `chainid == 31337` kontrolü yapar.
 - Proje mainnet'e deploy edilmez.
 - (M7) `SETTLER_ROLE` DeployLocal'da Anvil hesabı 18'e verilir (M7.2). Borsa operatörü `citrus settle`, `citrus simulate` ve `citrus feed` gibi yerel bir aktör aracıdır: yalnızca chain 31337'de, Anvil'in kilidi açık hesabı 18 ile ve yalnızca `SETTLER_ROLE` üzerinden `settle` gönderir; anahtar tutmaz. Emir yapısı ve kurallar [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md)'dadır.
-- (M7.6) Piyasa yapıcı `citrus bots` da yerel bir aktör aracıdır: yalnızca chain 31337'de, Anvil'in kilidi açık hesabı 19 ile; rolü yoktur, sıradan bir kullanıcı gibi emir verir. Sermayesi yöneticinin "market maker" gerekçeli mint'iyle gelir.
+- (M7.6) Borsa botları (`citrus bots`) da yerel aktör araçlarıdır: yalnızca chain 31337'de, Anvil'in kilidi açık hesaplarıyla (19 piyasa yapıcı, 20–29 trader'lar); rolleri yoktur, sıradan kullanıcılar gibi emir verirler. Sermayeleri yöneticinin "market maker" / "trader bot" gerekçeli mint'iyle gelir.

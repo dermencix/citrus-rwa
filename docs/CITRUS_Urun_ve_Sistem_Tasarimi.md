@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.17 (M7.6.1 piyasa yapıcı)  
+**Sürüm:** 0.18 (M7.6.2 trader botları)  
 **Tarih:** 21 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -907,6 +907,23 @@ M7.6 dört alt aşamaya bölündü:
 
 Model ve ileri algoritmalar: [m7-6-piyasa-yapici.md](research/m7-6-piyasa-yapici.md); kararlar ADR-0009'da.
 
+*M7.6.2 durumu:* ✅ Trader botları ortak bir çatıda:
+- Chiarella–Iori tipi heterojen trader; gürültü (Gode–Sunder ZI-C), temelci, momentumcu ve bilgili (M6.1 tahmini) ayarlarıyla;
+- tüketici alıcı (günlük talep, ödeme isteği, tazelik; aldığını tüketir);
+- Hal arbitrajcısı (marjinal kâr).
+
+Ortak risk ve bütçe sınırları API kuralıyla. Tek süreçlik filo: `citrus bots setup / run / cancel-all`, `scenarios/bots/dev.yaml`; Anvil 30 hesap (20–29 trader'lar).
+
+Kum havuzu (`citrus bots sandbox`): motor ve API kurallarıyla bellekte borsa; gerçek motorla aynılığı testli. Gerçekçilik ölçütleri seed'li olarak testlerde:
+- ZI-C verimliliği %85, ZI-U %22;
+- talep spread'le düşer;
+- arbitraj Hal altındaki satışı temizler;
+- temelciler fiyatı referansa çeker;
+- momentumcular trendi taşır;
+- ince piyasada 0 ret, 0 bozulan dolum.
+
+Ayrıntılar: [m7-6-2-trader-botlari.md](research/m7-6-2-trader-botlari.md).
+
 ### 13.2. Ek araştırma (isteğe bağlı)
 
 - Rust ile sıfırdan mini blockchain (blok, hash, Merkle tree, PoW/PoS kavramları); Citrus'tan ayrı bir eğitim projesi olarak.
@@ -1122,3 +1139,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.15 | 21 Kasım 2026 | M7.4 entegrasyon: `/exchange` API'si ve emir kontrolleri (açık emir ve uzlaşmamış dolum taahhüdü), `sim_allowances` projeksiyonu, `citrus settle` köprü ve operatörü (nonce ile kurtarma, açık gaz), `spot_fills`/`spot_settle_batches`/`exchange_bridge_state`; `spot_orders` yapılmadı; ADR-0009 güncellendi |
 | 0.16 | 21 Kasım 2026 | M7.5 borsa arayüzü: `/borsa` sayfası, canlı derinlik, imzalı emir girişi, iptaller, güven notu; E2E'de motor ve operatör; ADR-0009 güncellendi |
 | 0.17 | 22 Kasım 2026 | M7.6 dört alt aşamaya bölündü; M7.6.1 piyasa yapıcı (`citrus/bots/`, `citrus bots`): Hal çapası, envanter çarpıtması, sermaye ve envanter sınırları, Hal'e çıkış; §13.2'ye ileri bot algoritmaları; ADR-0009 güncellendi |
+| 0.18 | 22 Kasım 2026 | M7.6.2 trader botları: heterojen trader (gürültü / temelci / momentumcu / bilgili), tüketici, Hal arbitrajcısı; ortak sınırlar, filo (`citrus bots run`), kum havuzu ve gerçek motorla aynılık testi, gerçekçilik testleri; Anvil 30 hesap; ADR-0009 güncellendi |

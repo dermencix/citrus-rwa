@@ -72,14 +72,14 @@ class LocalChain:
 
 @contextmanager
 def local_chain(port: int, settings: Settings, *, seed: bool = True) -> Iterator[LocalChain]:
-    """Starts Anvil (20 accounts: role accounts + scenario investors) and runs DeployLocal. Stops the
+    """Starts Anvil (30 accounts: role accounts, scenario investors and bots) and runs DeployLocal. Stops the
     node and removes its deployments file on exit."""
     anvil, forge = foundry_bin("anvil"), foundry_bin("forge")
     if anvil is None or forge is None:
         raise FoundryMissing("Foundry (anvil, forge) not found on PATH or in ~/.foundry/bin")
     deployments_file = f"./deployments/test-{port}.json"
     process = subprocess.Popen(
-        [anvil, "--port", str(port), "--accounts", "20", "--chain-id", str(ANVIL_CHAIN_ID), "--silent"]
+        [anvil, "--port", str(port), "--accounts", "30", "--chain-id", str(ANVIL_CHAIN_ID), "--silent"]
     )
     try:
         wait_for_port(port)

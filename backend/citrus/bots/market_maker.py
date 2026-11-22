@@ -33,35 +33,54 @@ Model, in short (docs/research/m7-6-piyasa-yapici.md):
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 
+from citrus.bots.common import (
+    BPS,
+    AccountView,
+    Actions,
+    Decision,
+    HalProduct,
+    HalSale,
+    Level,
+    MarketView,
+    OwnOrder,
+    PendingFill,
+    Quote,
+    ceil_div,
+    ceil_tick,
+    floor_tick,
+    hal_sellable,
+    hal_total,
+    max_buy_grams,
+    others,
+    side_name,
+)
+from citrus.bots.exit import ExitLot, hal_exit, in_hal_exit
 from citrus.bots.params import MarketMakerParams
 from citrus.exchange.checks import buy_cost
 from citrus.exchange.order import BUY, MIN_ORDER_GRAMS, PRICE_TICK, SELL
-from citrus.simulation.model import hal_quote
 
-BPS = 10_000
+# Re-exported: the M7.6.1 names of the shared types and helpers.
+__all__ = [
+    "HalProduct",
+    "HalSale",
+    "Level",
+    "LotView",
+    "OwnOrder",
+    "PendingFill",
+    "Plan",
+    "Quote",
+    "Snapshot",
+    "ceil_tick",
+    "floor_tick",
+    "hal_sellable",
+    "hal_total",
+    "max_buy_grams",
+    "plan",
+]
+_others = others
 
 
 # ---------------------------------------------------------------------------- inputs
-
-
-@dataclass(frozen=True, slots=True)
-class HalProduct:
-    """`HalBuyer.product(crop, grade)` and today's purchases of it."""
-
-    ref_price_per_gram: int  # 0 if the product is not configured
-    daily_limit_g: int
-    slope_bps: int
-    bought_today_g: int
-
-    @property
-    def room_g(self) -> int:
-        return max(0, self.daily_limit_g - self.bought_today_g)
-
-
-@dataclass(frozen=True, slots=True)
-class Level:
-    price_per_gram: int
-    grams: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,26 +93,6 @@ class LotView:
     bids: tuple[Level, ...]  # the whole book, best first, the bot's own orders included
     asks: tuple[Level, ...]
     inventory_g: int  # lot tokens the bot holds (indexed)
-
-
-@dataclass(frozen=True, slots=True)
-class OwnOrder:
-    order_hash: str
-    lot_id: int
-    side: int
-    price_per_gram: int
-    remaining: int
-    valid_until_day: int
-
-
-@dataclass(frozen=True, slots=True)
-class PendingFill:
-    """A matched fill of the bot that is not settled (or busted) yet."""
-
-    lot_id: int
-    side: int  # the bot's side
-    amount: int
-    cost: int  # SIM a buy pays at settlement (fee included when it took); 0 for a sell
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,24 +115,6 @@ class Snapshot:
 
 
 @dataclass(frozen=True, slots=True)
-class Quote:
-    lot_id: int
-    side: int
-    level: int
-    price_per_gram: int
-    amount: int
-    valid_until_day: int
-
-
-@dataclass(frozen=True, slots=True)
-class HalSale:
-    lot_id: int
-    grams: int
-    min_price_per_gram: int
-    expected_total: int
-
-
-@dataclass(frozen=True, slots=True)
 class Plan:
     cancel: tuple[str, ...]  # order hashes, cancelled before anything is placed
     place: tuple[Quote, ...]
@@ -151,62 +132,11 @@ class Plan:
 # ---------------------------------------------------------------------------- arithmetic
 
 
-def floor_tick(price: int) -> int:
-    return price - price % PRICE_TICK
-
-
-def ceil_tick(price: int) -> int:
-    return -(-price // PRICE_TICK) * PRICE_TICK
-
-
-def _ceil_div(a: int, b: int) -> int:
-    return -(-a // b)
-
-
 def level_sizes(p: MarketMakerParams) -> list[int]:
     sizes = [p.size_g]
     for _ in range(1, p.levels):
         sizes.append(sizes[-1] * p.size_growth_bps // BPS)
     return sizes
-
-
-def hal_total(product: HalProduct | None, grams: int, hal_budget: int) -> int | None:
-    """What the Hal would pay for `grams` now, or None if it cannot take them (not configured,
-    daily quota, budget)."""
-    if product is None or product.ref_price_per_gram == 0 or grams <= 0 or grams > product.room_g:
-        return None
-    total = hal_quote(
-        product.ref_price_per_gram, product.bought_today_g, grams, product.daily_limit_g, product.slope_bps
-    )
-    return total if total <= hal_budget else None
-
-
-def hal_sellable(product: HalProduct, grams: int, hal_budget: int) -> int:
-    """The most of `grams` the Hal can take now (quota and budget)."""
-    hi = min(grams, product.room_g)
-    if hi <= 0 or product.ref_price_per_gram == 0:
-        return 0
-    if hal_total(product, hi, hal_budget) is not None:
-        return hi
-    lo = 0  # hal_total(lo) fits (0 trivially), hal_total(hi) does not
-    while hi - lo > 1:
-        mid = (lo + hi) // 2
-        if hal_total(product, mid, hal_budget) is not None:
-            lo = mid
-        else:
-            hi = mid
-    return lo
-
-
-def max_buy_grams(price: int, notional: int, pending_cost: int, budget: int, fee_bps: int) -> int:
-    """The most grams at `price` that keep buy_cost(notional + price*g) + pending within budget."""
-    room = budget - pending_cost
-    if room <= 0 or buy_cost(notional, fee_bps) > room:
-        return 0
-    grams = max(0, (room * BPS // (BPS + fee_bps) - notional) // price)
-    while grams > 0 and buy_cost(notional + price * grams, fee_bps) > room:
-        grams -= 1
-    return grams
 
 
 # ---------------------------------------------------------------------------- the strategy
@@ -243,23 +173,9 @@ def _anchor(product: HalProduct | None, feed_price: int) -> int:
     return feed_price
 
 
-def _others(levels: Iterable[Level], own: Iterable[OwnOrder], side: int) -> list[Level]:
-    """The book side without the bot's own open orders."""
-    mine: dict[int, int] = {}
-    for o in own:
-        if o.side == side:
-            mine[o.price_per_gram] = mine.get(o.price_per_gram, 0) + o.remaining
-    out = []
-    for lv in levels:
-        grams = lv.grams - mine.get(lv.price_per_gram, 0)
-        if grams > 0:
-            out.append(Level(lv.price_per_gram, grams))
-    return out
-
-
 def _bid_targets(st: _LotState, p: MarketMakerParams, snap: Snapshot, skew: int, valid: int) -> list[Quote]:
     mid = st.mid
-    others_asks = _others(st.lot.asks, st.own, SELL)
+    others_asks = others(st.lot.asks, st.own, SELL)
     best_ask = min((lv.price_per_gram for lv in others_asks), default=None)
     cap = floor_tick(mid * (BPS - p.min_half_spread_bps - skew) // BPS)
     out: list[Quote] = []
@@ -286,7 +202,7 @@ def _ask_targets(
     st: _LotState, p: MarketMakerParams, snap: Snapshot, skew: int, valid: int, best_own_bid: int | None
 ) -> list[Quote]:
     mid = st.mid
-    others_bids = _others(st.lot.bids, st.own, BUY)
+    others_bids = others(st.lot.bids, st.own, BUY)
     best_bid = max((lv.price_per_gram for lv in others_bids), default=None)
     floor_price = max(best_bid or 0, best_own_bid or 0)
     discount = p.exit_discount_bps if st.days_left <= p.exit_days else 0
@@ -298,11 +214,11 @@ def _ask_targets(
         if amount < MIN_ORDER_GRAMS:
             break
         price = ceil_tick(
-            _ceil_div(mid * (BPS + p.half_spread_bps - skew - discount + i * p.level_step_bps), BPS)
+            ceil_div(mid * (BPS + p.half_spread_bps - skew - discount + i * p.level_step_bps), BPS)
         )
         hal = hal_total(st.product, amount, snap.hal_budget)
         if hal is not None:
-            price = max(price, ceil_tick(_ceil_div(hal, amount)))  # never under the Hal
+            price = max(price, ceil_tick(ceil_div(hal, amount)))  # never under the Hal
         if floor_price and price <= floor_price:
             price = floor_price + PRICE_TICK  # post-only, and above the bot's own bids
         if prev is not None and price <= prev:
@@ -359,7 +275,7 @@ class _Limits:
 
         def take(c: _Candidate, grams: int, why: str) -> bool:
             if grams < c.amount and (c.order_hash is not None or grams < MIN_ORDER_GRAMS):
-                dropped.append((c, f"lot {c.lot_id} {_side_name(c.side)} L{c.level}: {why}"))
+                dropped.append((c, f"lot {c.lot_id} {side_name(c.side)} L{c.level}: {why}"))
                 return False
             accepted.append(c if grams == c.amount else replace(c, amount=grams))
             return True
@@ -388,10 +304,6 @@ class _Limits:
             if take(c, grams, "over the free inventory"):
                 sell_room[c.lot_id] -= accepted[-1].amount
         return accepted, dropped
-
-
-def _side_name(side: int) -> str:
-    return "bid" if side == BUY else "ask"
 
 
 def plan(snap: Snapshot, p: MarketMakerParams) -> Plan:
@@ -483,38 +395,17 @@ def plan(snap: Snapshot, p: MarketMakerParams) -> Plan:
             cancel.append(c.order_hash)
 
     # Exit: the rest goes to the Hal once nothing of the lot is open or unsettled.
-    hal_sales: list[HalSale] = []
-    room_used: dict[tuple[int, int], int] = {}
-    budget_left = snap.hal_budget
-    for lot_id, st in states.items():
-        if not (0 <= st.days_left <= p.hal_exit_days) or st.lot.inventory_g == 0:
-            continue
-        if st.own or st.pending_any:
-            notes.append(f"lot {lot_id}: exit waits for its open orders and unsettled fills")
-            continue
-        if st.product is None or st.product.ref_price_per_gram == 0:
-            notes.append(f"lot {lot_id}: the Hal does not buy this product; {st.lot.inventory_g} g left")
-            continue
-        key = (st.lot.crop_id, st.lot.grade)
-        used = room_used.get(key, 0)
-        product = HalProduct(
-            st.product.ref_price_per_gram,
-            st.product.daily_limit_g,
-            st.product.slope_bps,
-            st.product.bought_today_g + used,
-        )
-        grams = hal_sellable(product, st.lot.inventory_g, budget_left)
-        if grams == 0:
-            notes.append(f"lot {lot_id}: the Hal cannot take more today; {st.lot.inventory_g} g left")
-            continue
-        total = hal_total(product, grams, budget_left)
-        assert total is not None
-        min_price = (total // grams) * (BPS - p.hal_slippage_bps) // BPS
-        hal_sales.append(HalSale(lot_id, grams, min_price, total))
-        room_used[key] = used + grams
-        budget_left -= total
-        if grams < st.lot.inventory_g:
-            notes.append(f"lot {lot_id}: the Hal takes {grams} of {st.lot.inventory_g} g today")
+    hal_sales, exit_notes = hal_exit(
+        (
+            ExitLot(lot_id, st.lot.crop_id, st.lot.grade, st.lot.inventory_g, bool(st.own) or st.pending_any)
+            for lot_id, st in states.items()
+            if in_hal_exit(st.days_left, p.hal_exit_days)
+        ),
+        snap.hal,
+        snap.hal_budget,
+        p.hal_slippage_bps,
+    )
+    notes.extend(exit_notes)
 
     final_notional = sum(c.price_per_gram * c.amount for c in accepted if c.side == BUY)
     return Plan(
@@ -531,3 +422,49 @@ def plan(snap: Snapshot, p: MarketMakerParams) -> Plan:
         buy_commitment=(buy_cost(final_notional, snap.fee_bps) if final_notional else 0) + pending_cost,
         position_g=position_total,
     )
+
+
+# ---------------------------------------------------------------------------- as a fleet member
+
+
+def snapshot_from(market: MarketView, account: AccountView) -> Snapshot:
+    """The market maker's snapshot from the views every bot shares."""
+    return Snapshot(
+        day=market.day,
+        fee_bps=market.fee_bps,
+        sim_balance=account.sim_balance,
+        sim_allowance=account.sim_allowance,
+        hal_budget=market.hal_budget,
+        hal=market.hal,
+        lots=tuple(
+            LotView(
+                lot.lot_id,
+                lot.crop_id,
+                lot.grade,
+                lot.expiry_day,
+                lot.book_open,
+                lot.bids,
+                lot.asks,
+                account.held(lot.lot_id),
+            )
+            for lot in market.lots
+        ),
+        orders=account.orders,
+        pending=account.pending,
+        feed=market.feed,
+    )
+
+
+class MarketMakerStrategy:
+    def __init__(self, params: MarketMakerParams) -> None:
+        self.params = params
+
+    def decide(self, market: MarketView, account: AccountView) -> Decision:
+        p = plan(snapshot_from(market, account), self.params)
+        return Decision(
+            Actions(p.cancel, p.place, p.hal_sales, p.notes),
+            kept=len(p.keep),
+            budget=p.budget,
+            commitment=p.buy_commitment,
+            position_g=p.position_g,
+        )
