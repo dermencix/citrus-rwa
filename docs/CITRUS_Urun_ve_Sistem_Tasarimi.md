@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.16 (M7.5 borsa arayüzü)  
+**Sürüm:** 0.17 (M7.6.1 piyasa yapıcı)  
 **Tarih:** 21 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -890,11 +890,35 @@ Emir girişi (EIP-712 imza adımı), derinlik, açık emirler, işlem geçmişi,
 Python botları (Anvil hesapları, `eth_signTypedData_v4`), `citrus simulate` içinde isteğe bağlı; spread, derinlik, kayma ve uzlaşma gecikmesi ölçümleri; stres koşusu.
 *Bitti sayılır:* Botsuz hash'ler aynı; aynı seed aynı sonucu verir; rapor yayımlanır; stres koşusunda tutarlılık kontrolleri temiz.
 
+M7.6 dört alt aşamaya bölündü:
+
+| Aşama | Kapsam | Test |
+|---|---|---|
+| M7.6.1 | Piyasa yapıcı: fiyatlama, alış/satış emirleri, envanter ve sermaye sınırları | Emirler doğru oluşuyor mu? |
+| M7.6.2 | Trader botları: farklı işlem stratejileri, bütçe ve risk sınırları | Botlar gerçekçi şekilde işlem yapıyor mu? |
+| M7.6.3 | Spread, piyasa derinliği, kayma ve uzlaşma gecikmesi ölçümleri | Metrikler doğru hesaplanıyor mu? |
+| M7.6.4 | Entegrasyon ve stres: `citrus simulate` içinde seed'li koşu; düşük likidite, yoğun emir akışı, fiyat şokları | Sistem zor koşullarda nasıl davranıyor? |
+
+*M7.6.1 durumu:* ✅ `citrus/bots/`:
+- **Saf strateji:** Hal referansı (yoksa feed) çapası, envanter çarpıtması, postOnly merdiven, Hal'e karşı alış koruması, API'nin taahhüt kuralıyla sermaye sınırı, parti ve toplam envanter sınırı, son günlerde alışı durdurma, satış indirimi ve Hal'e çıkış, tek yönlü histerezis.
+- **Yürütücü:** Anvil hesabı 19; API'den emir ve SIWE ile iptal; `sellToHal`.
+- **Komutlar:** `citrus bots mm-setup / mm / mm-cancel-all`.
+- **Testler:** elle hesaplanmış fiyatlar, Hypothesis ile değişmez testleri, gerçek zincir + motor + API ile entegrasyon.
+
+Model ve ileri algoritmalar: [m7-6-piyasa-yapici.md](research/m7-6-piyasa-yapici.md); kararlar ADR-0009'da.
+
 ### 13.2. Ek araştırma (isteğe bağlı)
 
 - Rust ile sıfırdan mini blockchain (blok, hash, Merkle tree, PoW/PoS kavramları); Citrus'tan ayrı bir eğitim projesi olarak.
 - Kendi oracle prototipi ve veri imzalama sistemi.
-- Piyasa yapıcı botları ve çok ajanlı simülasyon.
+- Piyasa yapıcı botları ve çok ajanlı simülasyon. M7.6.1'in doğrusal envanter çarpıtması bir başlangıç; aday ileri algoritmalar:
+  - tam Avellaneda–Stoikov ve Guéant–Lehalle–Fernandez-Tapia;
+  - Glosten–Milgrom tarzı bilgili trader'a karşı spread;
+  - defter dengesizliğine duyarlı kotasyon;
+  - bandit veya RL ile parametre öğrenme;
+  - birden çok piyasa yapıcının rekabeti.
+
+  Ayrıntılar: m7-6-piyasa-yapici.md.
 - Zincir üstü / zincir dışı mimari için gecikme, maliyet ve performans ölçümleri.
 
 ---
@@ -1061,7 +1085,7 @@ Bunlar ilgili milestone'a gelindiğinde küçük ADR'lerle kapatılır.
 | Eşleştirme motoru ile backend sınırı | ✅ ADR-0009 | Ayrı Rust süreci (HTTP + WebSocket); API doğrular; motor sıralı olay kaydından kurtarılır |
 | Borsa operatörü ve güven modeli | ✅ ADR-0009 | Yalnızca `SETTLER_ROLE` uzlaştırır (yerelde Anvil #18); operatör emrin limitini ve miktarını aşamaz, sırayı ve canlılığı etkileyebilir, maker'ı seçerek işlem fiyatını iki limit arasında belirler (M7.2); kullanıcı zincirde iptal edebilir |
 | Borsa komisyonu ve emir türleri | ✅ ADR-0009 | Maker %0, taker %1; yalnızca limit emir (postOnly isteğe bağlı); adım 0,01 SIM/kg, en küçük emir 1 kg |
-| Piyasa yapıcı teşvikleri | Açık | M7.6'da botların sonucuna göre |
+| Piyasa yapıcı teşvikleri | Açık | M7.6.3 ölçümlerinden sonra (M7.6.1 botu teşviksiz: maker %0) |
 | Ürün sınıfı defteri | Açık | v0.5 futures standardıyla birlikte |
 | Testnet'e deploy | Açık | v0.1 sonrası, isteğe bağlı |
 
@@ -1097,3 +1121,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.14 | 21 Kasım 2026 | M7.3 Rust eşleştirme motoru `engine/`: saf durum makinesi, zincir durumu kayıtlı komutlarla, `engine_log` (Alembic) ve deterministik yeniden oynatma, loopback HTTP + WS, ortak EIP-712 vektörü Rust'ta da, proptest ve hız ölçümü; §14 klasör adı `engine/`; ADR-0009 güncellendi |
 | 0.15 | 21 Kasım 2026 | M7.4 entegrasyon: `/exchange` API'si ve emir kontrolleri (açık emir ve uzlaşmamış dolum taahhüdü), `sim_allowances` projeksiyonu, `citrus settle` köprü ve operatörü (nonce ile kurtarma, açık gaz), `spot_fills`/`spot_settle_batches`/`exchange_bridge_state`; `spot_orders` yapılmadı; ADR-0009 güncellendi |
 | 0.16 | 21 Kasım 2026 | M7.5 borsa arayüzü: `/borsa` sayfası, canlı derinlik, imzalı emir girişi, iptaller, güven notu; E2E'de motor ve operatör; ADR-0009 güncellendi |
+| 0.17 | 22 Kasım 2026 | M7.6 dört alt aşamaya bölündü; M7.6.1 piyasa yapıcı (`citrus/bots/`, `citrus bots`): Hal çapası, envanter çarpıtması, sermaye ve envanter sınırları, Hal'e çıkış; §13.2'ye ileri bot algoritmaları; ADR-0009 güncellendi |

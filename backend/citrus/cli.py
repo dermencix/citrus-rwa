@@ -702,6 +702,121 @@ def exchange_reset() -> None:
     typer.echo("engine_log, spot_fills, spot_settle_batches and exchange_bridge_state emptied")
 
 
+# ---------------------------------------------------------------------------- exchange bots (M7.6)
+
+bots_app = typer.Typer(no_args_is_help=True, help="Exchange bots (local Anvil only; M7.6).")
+app.add_typer(bots_app, name="bots")
+
+
+def _mm_runner(params_file: Path | None = None) -> Any:
+    """The market maker on Anvil account 19, sending orders to the API (no keys)."""
+    import yaml
+
+    from citrus.bots.params import MarketMakerParams
+    from citrus.bots.runner import MM_ANVIL_INDEX, ApiClient, BotError, MarketMakerRunner
+
+    settings = get_settings()
+    registry = _checked_registry(settings)
+    try:
+        params = MarketMakerParams()
+        if params_file is not None:
+            params = MarketMakerParams.from_mapping(
+                yaml.safe_load(params_file.read_text(encoding="utf-8")) or {}
+            )
+        accounts = list(registry.w3.eth.accounts)
+        if len(accounts) <= MM_ANVIL_INDEX:
+            raise BotError(
+                f"the node has {len(accounts)} unlocked accounts; the market maker is #{MM_ANVIL_INDEX}"
+            )
+        runner = MarketMakerRunner(
+            registry,
+            ApiClient(settings.bot_api_url),
+            accounts[MM_ANVIL_INDEX],
+            params,
+            fee_bps=settings.exchange_fee_bps,
+        )
+        runner.check()
+    except (BotError, ValueError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    return runner
+
+
+@bots_app.command("mm-setup")
+def bots_mm_setup(
+    capital: str = typer.Option(
+        "100000", help="SIM the market maker should hold (topped up by an admin mint)"
+    ),
+) -> None:
+    """Approvals (SIM for the exchange, harvest tokens for the exchange and the Hal) and capital.
+    Only sends what is missing."""
+    from decimal import Decimal
+
+    from citrus.chain.actor import TxReverted
+
+    runner = _mm_runner()
+    try:
+        done = runner.setup(int(Decimal(capital) * 10**18), next(iter(runner.w3.eth.accounts)))
+    except TxReverted as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    for line in done or ["nothing to do: approvals and capital are in place"]:
+        typer.echo(line)
+
+
+@bots_app.command("mm")
+def bots_mm(
+    follow: bool = typer.Option(False, help="Keep running rounds."),
+    as_json: bool = typer.Option(False, "--json", help="Print each round as JSON."),
+    params: Path | None = typer.Option(None, help="YAML file overriding MarketMakerParams fields"),
+    interval: float | None = typer.Option(None, help="Seconds between rounds (default: poll interval)"),
+) -> None:
+    """Quote the active lots around the Hal reference (M7.6.1): one round, or --follow."""
+    import json
+    import logging
+
+    from citrus.bots.runner import ApiRefused, ApiUnavailable, BotError, RoundReport, bot_lock
+    from citrus.bots.runner import follow as follow_rounds
+    from citrus.db.session import get_engine
+
+    runner = _mm_runner(params)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+
+    def show(report: RoundReport) -> None:
+        typer.echo(json.dumps(report.to_json(), ensure_ascii=False) if as_json else str(report))
+        if not as_json:
+            for note in report.notes:
+                typer.echo(f"  · {note}")
+
+    try:
+        with bot_lock(get_engine(), runner.registry.deployment.chain_id):
+            if follow:
+                follow_rounds(runner, interval or get_settings().poll_interval_seconds, on_round=show)
+            else:
+                show(runner.run_once())
+    except (BotError, ApiUnavailable, ApiRefused) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+
+
+@bots_app.command("mm-cancel-all")
+def bots_mm_cancel_all(
+    chain: bool = typer.Option(False, help="Also void every signed order on chain (incrementEpoch)."),
+) -> None:
+    """Cancel the market maker's open orders in the engine (and, with --chain, on chain)."""
+    from citrus.bots.runner import ApiRefused, ApiUnavailable
+
+    runner = _mm_runner()
+    try:
+        typer.echo(f"cancelled {runner.cancel_all()} order(s) in the engine")
+    except (ApiUnavailable, ApiRefused) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        if not chain:
+            raise typer.Exit(1) from exc
+    if chain:
+        typer.echo(f"new epoch on chain; tx {runner.cancel_all_on_chain()}")
+
+
 # ---------------------------------------------------------------------------- price forecasts (M6.1)
 
 ml_app = typer.Typer(no_args_is_help=True, help="Price forecasts and their evaluation (ADR-0004).")

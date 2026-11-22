@@ -29,6 +29,7 @@ actors:
   - { index: 5, key: mehmet, label: Mehmet, hint: "Yatırımcı", address: "0x9965507d1a55bcc2695c58ba16fb37d819b0a4dc" }
   - { index: 6, key: buyer, label: Alıcı, hint: "Trader", address: "0x976ea74026e726554db657fa54763abd0c3a0aa9" }
   - { index: 17, key: feeder, label: Fiyat feed'i, hint: "Hal fiyatını imzalar (M5)", address: "0xbda5747bfd65f08deb54cb465eb87d40e51b197e" }
+  - { index: 19, key: market_maker, label: Piyasa yapıcı, hint: "Borsa botu (M7.6)", address: "0x8626f6940e2eb28930efb4cef49b2d1f2c9c1199" }
 
 # M1/M2 vertical slice: a single tree. M4 scales this to 100.
 trees:

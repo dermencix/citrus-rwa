@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     engine_url: str = "http://127.0.0.1:8100"
     engine_timeout_seconds: float = 2.0
     exchange_fee_bps: int = 100
+    # M7.6 bots are ordinary API clients: the API they send orders to.
+    bot_api_url: str = "http://127.0.0.1:8000"
 
     # M5 real data (ADR-0003). Raw downloads and built datasets stay out of git.
     data_dir: Path = REPO_ROOT / "data"

@@ -139,3 +139,22 @@ Borsa arayüzü (`web/src/pages/Exchange.tsx`, `web/src/components/exchange/*`).
 | İptal | "Motorda iptal" (SIWE oturumu), "Zincirde iptal" (`cancel(Order)`; API emrin `epoch` ve `salt` alanlarını da verir), "Bütün emirlerimi zincirde iptal et" (`incrementEpoch`). Zincirdeki iptaller köprüyle motora ulaşır |
 | Hatalar | API'nin `{code, message}` detayı `ApiError.code` olur; kodların ve kontratın yeni custom error'larının Türkçe mesajları `lib/errors.ts`'te (testler eksik mesajı yakalar) |
 | E2E | `global-setup` motoru (`cargo build`, port 8101, `citrus_e2e`) ve `citrus settle --follow`'u başlatır. `exchange` projesi `lifecycle`'a bağımlıdır ve onun partisini kullanır: Ayşe onay verip satış koyar, Mehmet en iyi fiyattan alır, operatör uzlaştırır, bakiyeler doğrulanır; motorda, zincirde ve toplu iptal denenir |
+
+## M7.6 uygulama ayrıntıları (22 Kasım 2026)
+
+M7.6 dört alt aşamaya bölündü: M7.6.1 piyasa yapıcı, M7.6.2 trader botları, M7.6.3 ölçümler, M7.6.4 `citrus simulate` içinde stres koşusu. Model, parametreler ve ileri iş: [m7-6-piyasa-yapici.md](../research/m7-6-piyasa-yapici.md).
+
+**M7.6.1 kullanıcı kararları:** canlı bot süreci (simulate entegrasyonu M7.6.4'te); çapa Hal referansı; yenileme API iptali + kısa ömürlü emir; son günde kalan Hal'e satılır.
+
+| Konu | Uygulama |
+|---|---|
+| Ayrıcalık | Yok. Bot sıradan bir kullanıcıdır: emirleri API'nin kontrollerinden geçer, motor ve kontrat onu ayırmaz. Strateji API'nin `buy_cost` kuralıyla hesap yapar, bu yüzden API'nin reddedeceği emir üretmez |
+| Hesap | Anvil hesabı 19. Yerel aktör aracıdır (`feed`, `settle` gibi): yalnızca 31337, kilidi açık hesap, anahtar yok. kumluca-2026'da "Piyasa yapıcı" aktörü |
+| Çapa | Hal'in referans fiyatı; Hal'de ürün yoksa feed'in taze fiyatı; ikisi de yoksa kotasyon yok |
+| Emir | Bütün kotasyonlar postOnly (maker, komisyonsuz); son gün `bugün + 1`, partinin son gününü aşmaz. Tutulan emir hedefinden agresif olamaz (tek yönlü histerezis); böylece kendi alış ve satışı kesişmez |
+| İptal | API'den, SIWE oturumuyla (`personal_sign`). Acil durumda `citrus bots mm-cancel-all --chain` → `incrementEpoch` |
+| Çıkış | Son aktif günde önce iptal, açık emir ve uzlaşmamış dolum kalmayınca `sellToHal`; Hal'in günlük kotası ve bütçesi kadar |
+| Envanter | İndexlenmiş ve zincirdeki bakiyenin küçüğü (indexer geride kalınca aynı gramları iki kez satmamak için) |
+| Sermaye | `citrus bots mm-setup`: sınırsız SIM onayı (allowance projeksiyonu düşmez), borsa ve Hal için `setApprovalForAll`, eksik sermaye yöneticinin "market maker" gerekçeli mint'iyle |
+
+§19 "Piyasa yapıcı teşvikleri" açık kalır: M7.6.3 ölçümlerinden sonra karar verilir.

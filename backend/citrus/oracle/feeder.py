@@ -14,7 +14,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Engine
 from web3 import Web3
 
-from citrus.chain.registry import Registry, RpcError, call, encode_call, rpc, send_transaction
+from citrus.chain.actor import TxReverted, send_checked
+from citrus.chain.registry import Registry, call
 from citrus.db.models import FeedEvidence
 from citrus.db.session import session_scope
 from citrus.domain.evidence import evidence_hash
@@ -76,17 +77,6 @@ def typed_data(chain_id: int, feed_address: str, r: Report) -> dict[str, Any]:
 
 
 Path = Literal["submit", "admin"]
-
-
-def _custom_error(fn: Any, message: str) -> str:
-    """` (ErrorName)` if `message` carries the selector of one of the contract's custom errors."""
-    for item in fn.contract_abi:
-        if item.get("type") != "error":
-            continue
-        signature = f"{item['name']}({','.join(i['type'] for i in item.get('inputs', []))})"
-        if Web3.keccak(text=signature)[:4].hex().removeprefix("0x") in message.lower():
-            return f" ({item['name']})"
-    return ""
 
 
 class Feeder:
@@ -177,21 +167,9 @@ class Feeder:
         # Raw JSON-RPC, as the simulation sends (citrus.chain.registry.transact). A call that would
         # revert is refused by the node's estimate; name the contract's custom error if it is one.
         try:
-            tx_hash, ok = send_transaction(self.w3, fn, sender)
-        except RpcError as exc:
-            raise FeederError(f"{fn.fn_name} reverted{_custom_error(fn, str(exc))}") from exc
-        if not ok:
-            # Anvil mines a reverting transaction; replaying it as a call returns the revert data.
-            try:
-                rpc(
-                    self.w3,
-                    "eth_call",
-                    [{"from": sender, "to": fn.address, "data": encode_call(fn)}, "latest"],
-                )
-                reason = ""
-            except RpcError as exc:
-                reason = _custom_error(fn, str(exc))
-            raise FeederError(f"{fn.fn_name} reverted{reason}; tx {tx_hash}")
+            tx_hash = send_checked(self.w3, fn, sender)
+        except TxReverted as exc:
+            raise FeederError(str(exc)) from exc
         self.tx_count += 1
         self.last_tx = tx_hash
         return tx_hash
