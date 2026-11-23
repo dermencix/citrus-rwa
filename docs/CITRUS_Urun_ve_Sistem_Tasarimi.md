@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.23 (M7.7 işlem terminali planlanıyor; §19 piyasa yapıcı teşvikleri kapandı)  
+**Sürüm:** 0.24 (M8 işlem terminali ayrı milestone, M8.1–M8.6 planı)  
 **Tarih:** 23 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -784,9 +784,10 @@ Futures sözleşmesi tekil ağaca değil, **standart parti tanımına** (ürün,
 | **v0.1** | Digital Orchard | M1–M4 (aşağıda) | Solidity, EVM, backend, Web3 frontend, test |
 | **v0.2** | Simulation & Oracle | Gerçekçi hava/risk senaryoları, periyodisite, mock oracle, denetçi onaylı yeniden planlama | Olasılık, simülasyon, oracle |
 | **v0.3** | Citrus Intelligence | Hasat ve fiyat tahmini, ağaç değerlemesi, karar destek | ML, zaman serileri, optimizasyon |
-| **v0.4** | Spot Exchange | İmzalı emirler, order book, Rust eşleştirme motoru | Rust, piyasa mikro yapısı, concurrency |
-| **v0.5** | Futures & Risk | Forward/futures, teminat, settlement, hedge; sabit ücretli ve hibrit sözleşmeler | Finansal matematik, risk |
-| **v0.6** | Autonomous Agents | AI trader, hasat agent'ı, strateji karşılaştırmaları | RL, multi-agent, oyun teorisi |
+| **v0.4** | Spot Exchange | İmzalı emirler, order book, Rust eşleştirme motoru (M7) | Rust, piyasa mikro yapısı, concurrency |
+| **v0.4.x** | Trading Terminal | Mum grafiği, ürün endeksi, göstergeler, portföy, bot ve tahmin panelleri (M8) | Piyasa verisi, görselleştirme, teknik analiz |
+| **v0.5** | Futures & Risk | Forward/futures, teminat, settlement, hedge; sabit ücretli ve hibrit sözleşmeler; standart ürün defteri (M9) | Finansal matematik, risk |
+| **v0.6** | Autonomous Agents | AI trader, hasat agent'ı, strateji karşılaştırmaları, backtest (M10) | RL, multi-agent, oyun teorisi |
 | **v0.7+** | Multi-Farm Ecosystem | Çoklu üretici, lojistik, sigorta ve finansman simülasyonları | Tedarik zinciri, mekanizma tasarımı |
 
 ### 13.1. v0.1 milestone'ları
@@ -861,7 +862,7 @@ Ağaç NFT'sinin değeri §11.3'teki indirgenmiş nakit akışıyla hesaplanır 
 
 ### 13.1.2. v0.4 milestone'ları (M7 — Spot Exchange)
 
-M7 altı adıma bölünür; M7.7 (işlem terminali) sonradan eklendi. Kararlar [ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md), araştırma [m7-spot-piyasa.md](research/m7-spot-piyasa.md). Uzlaşma kontratı motordan önce gelir: emir yapısını ve kuralları o sabitler. Botsuz simülasyon borsayı kullanmaz; hash'ler değişmez.
+M7 altı adıma bölünür; kararlar [ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md), araştırma [m7-spot-piyasa.md](research/m7-spot-piyasa.md). Uzlaşma kontratı motordan önce gelir: emir yapısını ve kuralları o sabitler. Botsuz simülasyon borsayı kullanmaz; hash'ler değişmez.
 
 **M7.1 — Spot piyasa tasarımı ve emir yaşam döngüsü**
 Enstrüman, emir türü, birimler, komisyon, EIP-712 emri, replay koruması, operatör ve güven modeli, Rust–Python sınırı; emir ve dolum durum makineleri; planlanan invariant'lar.
@@ -949,22 +950,45 @@ Ayrıntılar: [m7-6-3-piyasa-olcumleri.md](research/m7-6-3-piyasa-olcumleri.md).
 
 Ayrıntılar: [m7-6-4-stres.md](research/m7-6-4-stres.md). M7.6 tamamlandı.
 
-**M7.7 — İşlem terminali (planlanıyor)**
-Kullanıcının getirdiği öneri incelendi: mum grafiği, göstergeler, terminal ve portföy. Araştırma: [m7-7-islem-terminali.md](research/m7-7-islem-terminali.md). v0.4 spot borsanın uzantısı; futures, teminat ve standart sözleşme v0.5'te.
-- **Önerilen ilk kesim:** sim günü mumları (parti ve türetilmiş ürün endeksi; boş gün çubuk değil), hacim, Hal referansı ve M6.1 fanı, SMA/EMA/VWAP. Grafik Lightweight Charts ile, /borsa tembel yüklenir.
-- **Değişmeyenler:** kontrat, motor ve emir yapısı.
-- **Sonraya:** RSI/MACD/Bollinger, terminal düzeni ve portföy, bot panelleri; çizim araçları ve dakika mumları daha da sonra.
-- **Verilen kararlar (kullanıcı, 23 Kasım 2026):**
-  - yalnız parti defterleri; ürün fiyatı türetilmiş endeks (ürün, kalite, pazarlama yılı). Standart ürün defteri v0.5'te kalır;
-  - piyasa emri yok. Arayüzde "pazarlanabilir limit" kısayolu: en iyi karşı fiyat + kayma sınırı, kalan hemen iptal. Emir yapısı değişmez;
-  - zaman ekseni sim günü: günlük, haftalık, aylık mumlar; gün içi işlem sırası. Duvar saatli dakika mumu yok;
-  - mumlar eşleşme anından (motor kaydı). Bozulan dolum çıkar, uzlaşmamış dolum işaretli;
-  - portföyde claim edilen ürünün maliyeti claim günündeki Hal değeri; alınanın maliyeti ödenen tutar. Değer iki rakam: Hal'e satış değeri ve en iyi alış;
-  - göstergeler TypeScript'te, ortak test vektörleriyle; Python eşi gerektiğinde aynı vektörlerle;
-  - grafik Lightweight Charts 5.3 ile (Apache-2.0, atıf logosu açık); /borsa tembel yüklenir;
-  - milestone M7.7, v0.4'ün uzantısı. Önerideki M8/M9/M10 adları v0.5/v0.6/v0.7+'ya karşılık gelir; adlar o sürümler başlarken kesinleşir;
-  - gerçek Hal bülteni bandı ilk kesimden sonraya kaldı (ürün eşlemesi ve replay tarihleri önce).
-- Açık karar kalmadı; uygulama ilk kesimle başlar.
+### 13.1.3. v0.4.x milestone'u (M8 — İşlem terminali)
+
+M8, spot borsanın üstüne kurulan işlem terminalidir. İleride büyüyeceği için M7'nin bir adımı değil, kendi milestone'udur (kullanıcı kararı, 23 Kasım 2026). Araştırma, kararlar ve ayrıntılı plan: [m8-islem-terminali.md](research/m8-islem-terminali.md). Terminal kararları uygulamaya başlarken ADR-0012'ye yazılır.
+
+**Kapsam:**
+- sim günü mum grafiği (parti ve türetilmiş ürün endeksi), hacim, Hal referansı ve M6.1 fanı;
+- göstergeler;
+- terminal düzeni ve "pazarlanabilir limit" kısayolu;
+- portföy;
+- bot, tahmin ve risk panelleri.
+
+**Değişmeyenler:** kontrat, motor ve emir yapısı. Futures, teminat ve standart ürün defteri M9 / v0.5'te.
+
+**Verilen kararlar (kullanıcı, 23 Kasım 2026):**
+- yalnız parti defterleri; ürün fiyatı türetilmiş endeks (ürün, kalite, pazarlama yılı);
+- piyasa emri yok. "Pazarlanabilir limit" kısayolu: en iyi karşı fiyat + kayma sınırı, kalan hemen iptal;
+- zaman ekseni sim günü: günlük, haftalık, aylık mumlar; gün içi işlem sırası; duvar saatli dakika mumu yok;
+- mumlar eşleşme anından (motor kaydı); bozulan dolum çıkar, uzlaşmamış işaretli;
+- portföyde claim edilen ürünün maliyeti claim günündeki Hal değeri, alınanın maliyeti ödenen tutar; değer iki rakam: Hal'e satış değeri ve en iyi alış;
+- göstergeler TypeScript'te, ortak test vektörleriyle;
+- grafik Lightweight Charts 5.3 (Apache-2.0, atıf logosu açık); /borsa tembel yüklenir;
+- gerçek Hal bülteni bandı sonraya (M8.7+).
+
+M8 altı adıma bölünür. Her adım 3–5 gün; kendi başına teslim edilir ve testlidir:
+
+| Adım | Kapsam | Test |
+|---|---|---|
+| M8.1 | Piyasa verisi ve API: parti ve ürün mumları (G/H/A), ürün endeksi, işlem bandı; `/exchange/candles`, `/trades`, `/index`; as-of | Mumlar, endeks ve işlem bandı doğru mu? |
+| M8.2 | Grafik: Lightweight Charts, rota bölme; mum, hacim, Hal referansı, endeks, M6.1 fanı; canlı güncelleme | Grafik doğru, canlı ve dürüst mü? |
+| M8.3 | Göstergeler: SMA, EMA, VWAP, RSI, MACD, Bollinger; ortak vektörler, "yetersiz geçmiş" | Göstergeler doğru mu, eksik geçmişi dürüst gösteriyor mu? |
+| M8.4 | Terminal düzeni ve emir akışı: tek ekran, pazarlanabilir limit kısayolu, işlem bandı paneli | Terminalden emir doğru ve güvenle verilebiliyor mu? |
+| M8.5 | Portföy: maliyet, gerçekleşen ve gerçekleşmemiş K/Z, bekleyen dolumlar; `/portfolio/{address}` | Maliyet, değer ve K/Z doğru mu? |
+| M8.6 | Bot, tahmin ve risk panelleri; E2E terminal senaryosu ve kapanış | Terminal simülasyonu anlaşılır ve dürüst gösteriyor mu? |
+
+M8.3, M8.4 ve M8.5, M8.2'den sonra birbirinden bağımsızdır. Sonradan eklenebilecek adımlar (M8.7+):
+- gerçek Hal bülteni bandı;
+- çizim araçları;
+- göstergelerin Python eşi ve botlarla backtest köprüsü;
+- izleme listesi.
 
 ### 13.2. Ek araştırma (isteğe bağlı)
 
@@ -1187,3 +1211,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.21 | 23 Kasım 2026 | §19 stok kaynağı denemesi: hak sahibinin süresi dolan teklifinin kalanı Hal'den önce Hal tabanında ya da üstündeki alışlara satılır (`holder.last_call`, kum havuzu ve simulate); stres setine `no-last-call` kontrolü; ADR-0009 güncellendi |
 | 0.22 | 23 Kasım 2026 | §19 piyasa yapıcı teşvikleri kapandı: teşvik yok, RTS 8 tarzı yükümlülük yalnızca ölçülür (`participant_obligation`, "MM uyumu": raporlar, stres seti, `/exchange/metrics`, /borsa kartı); simulate borsa botlarını aktör olarak yazar (canlı ölçüm piyasa yapıcıyı bulur); ADR-0009 güncellendi |
 | 0.23 | 23 Kasım 2026 | M7.7 işlem terminali (§13.1.2, planlanıyor): araştırma notu, ilk kesim; kullanıcı kararları (türetilmiş ürün endeksi, pazarlanabilir limit kısayolu, sim günü mumları, eşleşme anı kaynağı, portföy maliyeti, TS göstergeleri, Lightweight Charts, M7.7 = v0.4 uzantısı, Hal bülteni bandı sonraya) |
+| 0.24 | 23 Kasım 2026 | İşlem terminali M7.7 değil, kendi milestone'u M8 (kullanıcı kararı; ileride büyüyecek): §13.1.3, sürüm tablosunda v0.4.x satırı; M8.1–M8.6 adımları (3–5 gün); sonraki milestone'lar kaydı: M9 futures (v0.5), M10 otonom ajanlar (v0.6); araştırma notu `m8-islem-terminali.md` adını aldı |

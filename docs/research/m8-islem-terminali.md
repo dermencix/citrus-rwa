@@ -1,7 +1,7 @@
-# M7.7 (öneri): işlem terminali
+# M8: işlem terminali
 
-**Durum:** araştırma ve öneri; karar değil. Kod, test ya da commit yok. Açık kararlar sonda; kullanıcıya sorulacak.
-**Tarih:** 23 Kasım 2026
+**Durum:** araştırma tamam, kararlar verildi (§9), plan M8.1–M8.6 (§8). Kod yok.
+**Tarih:** 23 Kasım 2026. İlk taslakta adı M7.7'ydi; kullanıcı ileride büyüyeceği için ayrı bir milestone (M8) yaptı.
 **Girdi:** kullanıcının başka bir asistanla yazdığı öneri. Kullanıcı emin değil ("belki şimdilik fazla karmaşık"), ama terminale yapay zekâ, botlar ve tahminler de bağlanabilsin istiyor.
 
 ## 1. Öneri, kısaca
@@ -20,7 +20,7 @@
   - üç ayrı fiyat serisi: parti işlem fiyatı, benzer partilerden ürün piyasa fiyatı, Hal referansı;
   - boş dönem için sahte OHLC yok; Hal geçmişi borsa işlemi gibi gösterilmez;
   - grafiğin sim zamanında mı duvar saatinde mi olduğu açık yazılır.
-- **Alt adımlar:** 7.7.1 piyasa verisi, 7.7.2 grafik, 7.7.3 göstergeler, 7.7.4 terminal ve portföy, 7.7.5 testler.
+- **Alt adımlar:** 7.7.1 piyasa verisi, 7.7.2 grafik, 7.7.3 göstergeler, 7.7.4 terminal ve portföy, 7.7.5 testler. Bu notta M8.1–M8.6 olarak yeniden bölündü (§8).
 - **Büyük soru:** yalnız parti defterleri mi, yanında standart ürün piyasası ("Washington B") da mı? Öneri ikincisini futures'ın temeli olarak savunuyor.
 
 ## 2. Mevcut durumla karşılaştırma
@@ -54,12 +54,10 @@
    - Teslim edilecek partinin seçimi gerekir (taze / yaşlı, son gün).
    - Kontrat ya da motor değişir.
    - Terminal için gereken "ürün fiyatı" bir **türetilmiş endeks**le, defter açmadan elde edilebilir (§4).
-3. **Numaralandırma.** Tasarım dokümanında sürümler v0.4 spot, v0.5 futures ve risk, v0.6 otonom ajanlar (AI trader), v0.7+ çoklu çiftlik. Önerinin karşılığı:
-   - M8 ≈ v0.5;
-   - M9 ≈ v0.6;
-   - "M10 çoklu piyasa ve endeksler" v0.7+'nın bir parçası (çoklu üretici, lojistik, sigorta) ve daha dar.
-
-   Ayrıca M7.7, tamamlanmış v0.4'e yeni bir adım ekler. Ya v0.4'ün uzantısı olarak açılır ya da v0.5'in hazırlığı sayılır (§6).
+3. **Numaralandırma.** Tasarım dokümanında sürümler v0.4 spot, v0.5 futures ve risk, v0.6 otonom ajanlar (AI trader), v0.7+ çoklu çiftlik. Önerinin adları (M8 futures, M9 AI trader, M10 çoklu piyasa) bu tabloya birebir oturmuyordu. Karar (§9, karar 8): terminal M8 olur. Sonraki milestone'lar birer kayar:
+   - M9 futures (v0.5);
+   - M10 otonom ajanlar ve AI trader (v0.6);
+   - M11+ çoklu çiftlik, çoklu piyasa ve endeksler (v0.7+).
 4. **Likidite.** Dakikalık mum ve RSI(14) bu piyasada anlamsız:
    - kumluca-100'de 48 parti var (medyan 146 kg, ömrü 27–67 gün), parti başına 2–3 hak sahibi;
    - kumluca-100-exchange (son çağrıyla) 188 işlem gününde 214 dolum yaptı, 17 ürün × kalite defterinde;
@@ -108,7 +106,7 @@
 - **Kotasyon endeksi** (isteğe bağlı, boş günler için ayrı seri): gün sonu defterlerinin orta fiyatı.
   - Yalnız iki taraflı defterlerden, en iyi seviyedeki miktarla ağırlıklı.
   - İşlem gibi gösterilmez, kesikli çizgi olur.
-- **Tazelik düzeltmesi:** ilk kesimde yok. Partinin son güne kalan günü ile fiyat arasındaki ilişki veriyle ölçülmeden katsayı konmaz.
+- **Tazelik düzeltmesi:** M8.1'de yok. Partinin son güne kalan günü ile fiyat arasındaki ilişki veriyle ölçülmeden katsayı konmaz.
 
 **Defter ya da kontrat gerekmez.** Endeks `tape_from_log`'un işlemlerinden saf bir fonksiyonla hesaplanır (`citrus/exchange/marketdata.py`), API okur.
 
@@ -169,78 +167,132 @@ Mevcut dürüstlük etiketleri korunur:
 - **Zaman:** `BusinessDay` ('yyyy-mm-dd') ya da UNIX saniyesi. Bir seride zaman kesin artan olmalı. Sim günü tarihe çevrilerek verilir; gün içi işlem görünümü için yukarıdaki sıra numarası.
 - **Alternatif:** mevcut SVG bileşenlerine mum çizmek. Bağımlılık yok, ama kaydırma, yakınlaştırma, artı imleç ve canlı güncelleme yeniden yazılır. Kütüphane bu iş için daha ucuz (§8, karar 7).
 
-## 8. Plan
+## 8. Plan: M8 adımları
 
-Boyut: K (≤ 1 gün), O (2–3 gün), B (≥ 4 gün), bir ajan oturumu ölçeğinde kaba tahmin.
+M8 altı adıma bölünür. Her adım:
+- kendi başına teslim edilir ve testlidir;
+- bitince bir şey görünür ya da ölçülür (M7.6'daki gibi bir test sorusu var);
+- kaba boyutu bir ajan oturumunda 3–5 gün.
 
-**1. adım: piyasa verisi (backend).** Şimdi.
-- **Kapsam:** `citrus/exchange/marketdata.py` (saf):
-  - bant işlemlerinden parti ve ürün mumları (G/H/A, sim günü, boş çubuk yok);
-  - işlem listesi (gün, sıra, fiyat, miktar, taker yönü, alıcı ve satıcı etiketi, durum: uzlaştı / bekliyor; bozulan hariç);
-  - ürün endeksi (§4).
-- **API:** `GET /exchange/candles?lot=|crop=&grade=&year=&interval=`, `GET /exchange/trades?lot=|product=`.
-  - As-of: bugünde kesilir.
-  - Hal referansı mevcut `/analytics/prices`'tan.
-- **Testler:** elle hesaplanmış mum ve VWAP; boş gün yok; bozulan dolum çıkar; kum havuzu bandıyla aynı sonuç.
-- **Dosyalar:** `citrus/exchange/marketdata.py`, `api/routers/exchange.py`, `schemas.py`, `tests/exchange/test_marketdata.py`, `npm run gen`.
-- **Boyut:** O. **Bağımlılık:** yok.
+Bunun altındaki işler (tek bir uç, tek bir bileşen) adım değil, adımın görevleridir. Bütün M8 kaba tahminle 3–4 hafta.
 
-**2. adım: grafik bileşeni (web).** Şimdi.
-- **Kapsam:** Lightweight Charts 5.3 ve `useChart` kancası; /borsa tembel yüklenir.
-  - Seriler: parti ya da ürün mumu, hacim histogramı, Hal referans çizgisi, ürün endeksi çizgisi.
-  - Zaman: sim günü tarih olarak; sim ve tarih etiketi açık.
-  - Canlı: `engineFeed` olayında son mum tazelenir.
-  - Atıf logosu ve NOTICE.
-- **Testler:** birim (veri → seri dönüşümü, boş gün), E2E (dolumdan sonra mum görünür), bundle ölçümü.
-- **Dosyalar:** `web/src/components/exchange/PriceChart.tsx`, `lib/candles.ts`, `pages/Exchange.tsx`, `package.json`.
-- **Boyut:** O. **Bağımlılık:** 1.
+| Adım | Kapsam | Test sorusu | Boyut | Bağımlılık |
+|---|---|---|---|---|
+| M8.1 | Piyasa verisi ve API | Mumlar, endeks ve işlem bandı doğru mu? | 3–4 gün | — |
+| M8.2 | Grafik | Grafik doğru, canlı ve dürüst mü? | 4–5 gün | M8.1 |
+| M8.3 | Göstergeler | Göstergeler doğru mu, eksik geçmişi dürüst gösteriyor mu? | 3–4 gün | M8.2 |
+| M8.4 | Terminal düzeni ve emir akışı | Terminalden emir doğru ve güvenle verilebiliyor mu? | 4–5 gün | M8.1, M8.2 |
+| M8.5 | Portföy | Maliyet, değer ve K/Z doğru mu? | 4–5 gün | M8.1 |
+| M8.6 | Bot, tahmin ve risk panelleri; kapanış | Terminal simülasyonu anlaşılır ve dürüst gösteriyor mu? | 3–4 gün | M8.2–M8.5 |
 
-**3. adım: Hal ve tahmin katmanları.** Şimdi (ilk kesimin parçası).
-- **Kapsam:** grafikte Hal referansı (zaten 2. adımda) ve M6.1 fanı (§6 etiketiyle); risk şeridi isteğe bağlı.
-- **Boyut:** K. **Bağımlılık:** 2.
+M8.3, M8.4 ve M8.5 birbirinden bağımsızdır; M8.2'den sonra ayrı oturumlarda yan yana yürüyebilir.
 
-**4. adım: göstergeler.** Kısmen şimdi.
-- **Kapsam:** `lib/indicators.ts`:
-  - şimdi: SMA, EMA, VWAP;
-  - sonra: RSI, MACD, Bollinger.
-- Ortak vektörler (`indicators.vectors.json`), "yetersiz geçmiş" lejantı, varsayılan yerleşim (§5).
-- **Boyut:** K–O. **Bağımlılık:** 2.
+**M8.1 — Piyasa verisi ve API** (backend)
+- **Kararlar:** ADR-0012 "İşlem terminali": §9'daki kararlar ve bu adımın veri tanımları.
+- **`citrus/exchange/marketdata.py`** (saf; ölçüm bandının `tape_from_log`'unu kullanır):
+  - parti ve ürün mumları, G/H/A, sim günü; boş dönem çubuk değil;
+  - ürün endeksi (§4): ürün × kalite × pazarlama yılı, günlük VWAP, işlem sayısı ve hacim;
+  - işlem bandı: gün, sıra, fiyat, miktar, taker yönü, alıcı ve satıcı etiketi (`actors`), durum (uzlaştı / bekliyor; bozulan çıkar).
+- **API:**
+  - `GET /exchange/candles` (parti ya da ürün; aralık);
+  - `GET /exchange/trades` (parti ya da ürün);
+  - `GET /exchange/index` (ürün).
 
-**5. adım: terminal düzeni ve portföy.** Sonra (kararlara bağlı).
-- **Düzen:** grafik, derinlik, son işlemler, emir paneli, açık emirler ve portföy aynı ekranda.
-- **Emir paneli:** mevcut form, artı (karar 2'ye göre) "pazarlanabilir limit" kısayolu: kayma sınırı ve kalanı iptal.
-- **Portföy:** parti başına miktar, maliyet (karar 5), değer (en iyi alış ve Hal'e satış değeri; ikisi ayrı), gerçekleşmemiş K/Z, bekleyen dolumlar.
-- **Boyut:** B. **Bağımlılık:** 1, 2; kararlar 2 ve 5.
+  As-of: bugünde kesilir. Sim günü → tarih eşlemesi için senaryonun başlangıç tarihi `/config`'te; yoksa eklenir.
+- **Testler:**
+  - elle hesaplanmış mum, VWAP ve endeks;
+  - boş gün çubuğu yok;
+  - bozulan dolum çıkar, uzlaşmamış işaretli;
+  - kum havuzu bandı ile canlı kayıt aynı mumları verir;
+  - as-of kesimi.
 
-**6. adım: bot ve AI panelleri.** Sonra.
-- **Kapsam:** işlem bandında bot etiketleri, MM seviyeleri, MM uyumu, "botlar ne görüyor".
-- **Boyut:** O. **Bağımlılık:** 1, 2.
+  Ardından `npm run gen`.
+- **Bitti sayılır:** API kumluca-100-exchange zincirinde ürün ve parti mumlarını, endeksi ve bandı veriyor; testler ve `verify` temiz.
 
-**7. adım: test ve doğrulama.** Her adımın içinde; sonda bir tur.
-- Ortak vektörler, E2E'ye terminal senaryosu, kumluca-100-exchange üzerinde tarayıcıda deneme.
-- **Boyut:** K. **Bağımlılık:** hepsi.
+**M8.2 — Grafik** (web)
+- **Bağımlılık ve paket:** Lightweight Charts 5.3. Rota bölme: /borsa (ve gerekirse öteki ağır sayfalar) `React.lazy` ile ayrı parça; ana parça 796 kB'tan büyümez. Atıf logosu ve NOTICE.
+- **`PriceChart`:**
+  - parti ya da ürün mumu ve hacim histogramı;
+  - Hal referans çizgisi ve ürün endeksi çizgisi;
+  - Hal referansının üstünde M6.1 fanı (§6 etiketiyle);
+  - G/H/A seçici, parti / ürün geçişi, sim günü ve tarih etiketi;
+  - gün içi işlem görünümü (sıra ekseni, §3).
+- **Canlı:** `engineFeed` olayında son mum ve band tazelenir; akış yoksa mevcut yoklama.
+- **Testler:**
+  - birim: veri → seri dönüşümü, boş gün, zamanın kesin artması;
+  - E2E: dolumdan sonra mum görünür;
+  - bundle ölçümü.
+- **Bitti sayılır:** /borsa'da mum, hacim, Hal referansı, endeks ve fan görünüyor; canlı dolum grafiğe düşüyor; ana parça büyümedi.
 
-**Sonraya bırakılanlar** (terminal kapsamı dışı):
+**M8.3 — Göstergeler** (web)
+- **`lib/indicators.ts`:** SMA, EMA, VWAP, RSI (Wilder), MACD, Bollinger; tanımlar §5'te sabit.
+- **Ortak vektörler (`indicators.vectors.json`):** elle hesaplanmış seriler ve yayımlanmış örnekler. Python eşi şimdi yok; ilk kullanan botla gelir.
+- **Arayüz:**
+  - gösterge seçici ve parametreler;
+  - RSI ve MACD için alt bölmeler;
+  - lejantta "yetersiz geçmiş (9/15 dolu çubuk)";
+  - varsayılan yerleşim §5'teki gibi (RSI/MACD parti mumunda kapalı).
+- **Bitti sayılır:** vektör testleri yeşil; az veride uydurma değer çizilmiyor; Hal referansında altı gösterge de çalışıyor.
+
+**M8.4 — Terminal düzeni ve emir akışı** (web, küçük API)
+- **Düzen:** grafik, derinlik, işlem bandı, emir paneli, açık emirler aynı ekranda; dar ekranda sekmeli.
+- **Pazarlanabilir limit kısayolu** (karar 2):
+  - varsayılan kayma sınırı ve kullanıcı ayarı;
+  - en iyi karşı fiyat + sınırla limit;
+  - imza → gönder → eşleşmeyen kalanın motorda iptali.
+  - İptal başarısız olursa kalan "defterde bekliyor" diye açıkça gösterilir ve tek tıkla iptal edilir. Kısayolun bir emir türü olmadığı arayüzde yazar.
+- **İşlem bandı paneli:** "bekliyor" etiketi, alıcı / satıcı etiketleri, kendi işlemlerini vurgulama.
+- **Testler:**
+  - birim: sınır fiyatı hesabı (adım, yuvarlama);
+  - E2E: kısayolla al, kalan iptal edilir; iptal başarısız durumu.
+- **Bitti sayılır:** kısayolla verilen emir sınırı aşmıyor ve kalan defterde bırakılmıyor; E2E yeşil.
+
+**M8.5 — Portföy** (backend + web)
+- **`citrus/exchange/portfolio.py`** (saf):
+  - parti başına miktar;
+  - maliyet: claim edilen ürün claim günündeki Hal değeri (`hal_total`, as-of); alınan ürün ödenen tutar, komisyon dahil (karar 5);
+  - gerçekleşen K/Z (borsa, pazar ve Hal satışları);
+  - gerçekleşmemiş K/Z, iki değerle: Hal'e satış değeri ve en iyi alış;
+  - bekleyen dolumlar.
+
+  Maliyet yöntemi (ortalama ya da FIFO) ADR-0012'de sabitlenir.
+- **API ve arayüz:** `GET /portfolio/{address}`; terminalde portföy paneli, parti sayfasına bağlantı.
+- **Testler:**
+  - elle hesaplanmış maliyet ve K/Z;
+  - claim → kısmi borsa satışı → Hal satışı zinciri;
+  - kumluca-100-exchange'de toplamların stok raporuyla tutarlılığı.
+- **Bitti sayılır:** bir hak sahibi ve bir botun portföyü elle hesaplananla aynı; rapor kontrolleri temiz.
+
+**M8.6 — Bot, tahmin ve risk panelleri; kapanış** (web, küçük API)
+- **Botlar:**
+  - işlem bandında ve defterde bot etiketleri, MM seviyeleri;
+  - MM uyumu (`participant_obligation`);
+  - "botlar ne görüyor": temelci ve momentumcunun girdileri, saf stratejilerin aynı okuyucusundan.
+- **Risk:** M6.2 haftalık risk şeridi ("doğrulanmamış kural modeli").
+- **Etiketler:** "simülasyon içinde", "tahmin: doğrulamada seçilen model"; doğrulanmamış modele "AI" yok.
+- **Kapanış:**
+  - E2E terminal senaryosu baştan sona;
+  - kumluca-100-exchange tarayıcıda gezinti;
+  - tasarım dokümanı ve araştırma notu sonuçları.
+- **Bitti sayılır:** paneller as-of ve etiketli; E2E yeşil; M8 durumu dokümanda.
+
+**M8 sonrasına** (M8'e sonradan eklenebilecek adımlar: M8.7+):
+- gerçek Hal bülteni bandı (karar 9; önce ürün eşlemesi ve replay tarihleri);
 - çizim araçları ve ek göstergeler;
-- duvar saatli dakika mumları (canlı kip);
-- standart ürün defteri (v0.5, futures'la birlikte);
-- AI trader ve backtest (v0.6);
-- çoklu piyasa ve endeksler (v0.7+).
+- göstergelerin Python eşi ve botlarla backtest köprüsü (M10 / v0.6'ya hazırlık);
+- birden çok grafik ve izleme listesi.
 
-**En küçük faydalı ilk kesim: 1 + 2 + 3** ve 4'ten yalnız SMA/EMA/VWAP. Toplam ~1 hafta. Sonuç:
-- /borsa'da partinin ve ürünün günlük mumları ile hacmi;
-- yanında Hal referansı ve tahmin fanı;
-- işlem bandı ve mevcut derinlik ile emir formu.
+Standart ürün defteri futures'la birlikte M9 / v0.5'te.
 
-Kontrat, motor ve emir yapısı değişmez; mevcut kararların hiçbiri açılmaz.
+**En küçük faydalı kesim: M8.1 + M8.2.** Kontrat, motor ve emir yapısı M8 boyunca değişmez.
 
-## 9. Açık kararlar (kullanıcıya sorulacak)
+## 9. Kararlar (hepsi verildi)
 
 1. **Parti defteri ve ürün piyasası.** ✅ **Karar (kullanıcı, 23 Kasım 2026): (a).** Yalnız parti defterleri, ürün fiyatı türetilmiş endeks (§4). Standart ürün defteri v0.5 futures'la birlikte kalır (ADR-0009, §19). Seçenekler şunlardı:
    - (a) yalnız parti defterleri + türetilmiş ürün endeksi;
    - (b) şimdi standart ürün defteri (kontrat + motor; v0.5 tasarımını öne çeker);
    - (c) ürün fiyatı hiç yok.
-2. **Piyasa emri.** ✅ **Karar (kullanıcı, 23 Kasım 2026): (b).** Gerçek piyasa emri yok; arayüzde "pazarlanabilir limit" kısayolu var. Arayüz en iyi karşı fiyattan kayma sınırı kadar öteye limit koyar ve eşleşmeyen kalanı hemen iptal eder. EIP-712 emri, kontrat ve motor değişmez; ADR-0009'un "yalnızca limit emir" kararı geçerli. Ayrıntılar (varsayılan kayma sınırı, iptal başarısız olursa ne gösterileceği) 5. adımda yazılır. Seçenekler şunlardı:
+2. **Piyasa emri.** ✅ **Karar (kullanıcı, 23 Kasım 2026): (b).** Gerçek piyasa emri yok; arayüzde "pazarlanabilir limit" kısayolu var. Arayüz en iyi karşı fiyattan kayma sınırı kadar öteye limit koyar ve eşleşmeyen kalanı hemen iptal eder. EIP-712 emri, kontrat ve motor değişmez; ADR-0009'un "yalnızca limit emir" kararı geçerli. Ayrıntılar (varsayılan kayma sınırı, iptal başarısız olursa ne gösterileceği) M8.4'te yazılır. Seçenekler şunlardı:
    - (a) yok, yalnız "en iyi karşı fiyat" (bugünkü durum);
    - (b) "pazarlanabilir limit" kısayolu: kayma sınırı + kalanın istemcide iptali; kontrat değişmez (öneri);
    - (c) emir yapısına IOC/market: EIP-712, kontrat, motor, dört dil vektörü.
@@ -263,19 +315,17 @@ Kontrat, motor ve emir yapısı değişmez; mevcut kararların hiçbiri açılma
    - Atıf: `attributionLogo` açık kalır, NOTICE metni Hakkında ya da alt bilgide.
    - /borsa `React.lazy` ile ayrı parçaya alınır, ana parça büyümez.
    - Mevcut SVG grafikleri (fan, çizgi, bant) yerinde kalır (§7).
-8. **Milestone.** ✅ **Karar (kullanıcı, 23 Kasım 2026):** terminal M7.7 adıyla v0.4 spot borsanın uzantısıdır; futures, teminat ya da standart sözleşme içermez. Önerinin adları sürüm tablosuna şöyle bağlanır:
-   - M8 futures → v0.5;
-   - M9 bot, backtest ve AI trader → v0.6;
-   - M10 çoklu piyasa ve endeksler → v0.7+'nın bir parçası.
-
-   Bu adlar ilgili sürüm başladığında kesinleşir.
-9. **Gerçek Hal bülteni.** ✅ **Karar (kullanıcı, 23 Kasım 2026):** ilk kesimden sonraya.
+8. **Milestone.** ✅ **Karar (kullanıcı, 23 Kasım 2026):** terminal kendi milestone'u **M8**'dir, çünkü ileride büyüyecek. Bu karar önceki "M7.7, v0.4 uzantısı" kararının yerine geçer.
+   - Sürüm tablosunda v0.4 (spot) ile v0.5 (futures) arasında kendi satırı var.
+   - Futures, teminat ve standart sözleşme içermez.
+   - Sonraki milestone'lar birer kayar: M9 futures (v0.5), M10 otonom ajanlar ve AI trader (v0.6), M11+ çoklu çiftlik, çoklu piyasa ve endeksler (v0.7+).
+9. **Gerçek Hal bülteni.** ✅ **Karar (kullanıcı, 23 Kasım 2026):** M8'in ilk adımlarından sonraya (M8.7+).
    - Sonra eklenirse, açılıp kapatılabilen bir bant olur: `market_prices`'ın günlük en düşük / en yüksek / ortalaması.
    - Etiket: "Hal bülteni (gerçek veri, ulusal; borsa işlemi değil)".
    - Önce iki iş: bülten ürün ve çeşitlerinin oyundaki ürün ve kalitelere eşlenmesi, replay'de gerçek tarihlerin sim günlerine kaydırılması.
-   - İlk kesimde grafikte yalnızca oyunun Hal referansı ve tahmin fanı var.
+   - M8.2'de grafikte yalnızca oyunun Hal referansı ve tahmin fanı var.
 
-Bütün kararlar verildi; uygulama ilk kesimle (1 + 2 + 3 ve 4'ten SMA/EMA/VWAP) başlar.
+Bütün kararlar verildi; uygulama M8.1 ile başlar (§8).
 
 ## Kaynaklar
 
