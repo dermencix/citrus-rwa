@@ -1,0 +1,16 @@
+# Price shocks: the reference falls 30% on day 20, is back on day 35 and jumps 30% on day 45.
+description: Fiyat şoku - 20. gün -%30, 35. gün geri, 45. gün +%30
+extends: baseline.yaml
+market:
+  products:
+    - crop: 1
+      grade: 1
+      price_sim_per_kg: 25
+      walk_sigma_bps: 150
+      hal: { daily_limit_kg: 400, slope_bps: 4000, background_kg: 240 }
+      shocks: [{ day: 20, bps: -3000 }, { day: 35, bps: 0 }, { day: 45, bps: 3000 }]
+windows:
+  - { name: önce (15-19), from_day: 15, days: 5 }
+  - { name: düşüş (20-24), from_day: 20, days: 5 }
+  - { name: dönüş (35-39), from_day: 35, days: 5 }
+  - { name: sıçrama (45-49), from_day: 45, days: 5 }

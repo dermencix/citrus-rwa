@@ -1,0 +1,30 @@
+# M7.6.4 stress set: the baseline. `citrus bots stress` runs every file here, this one first.
+# sandbox.yaml over 60 days with four overlapping lots, plus holders: beneficiaries who offer their
+# Hal share on the exchange for a few days first (traders/holder.py), so the market maker finds stock.
+description: Temel - sandbox.yaml, 60 gün, dört parti, hak sahibi satıcıları
+seed: 1
+market:
+  days: 60
+  rounds_per_day: 12
+  settle_delay_rounds: 1
+  settle_batches_per_round: 4   # the operator: up to 4 batches of 50 fills a round
+  settle_batch_size: 50
+  hal_budget_sim: 400000
+  products:
+    - { crop: 1, grade: 1, price_sim_per_kg: 25, walk_sigma_bps: 150, hal: { daily_limit_kg: 400, slope_bps: 4000, background_kg: 240 } }
+  lots:
+    - { id: 1, crop: 1, start_day: 0, expiry_day: 34, endowment_kg: { noise-1: 150, noise-2: 100, fundamentalist: 60, holder-1: 120, holder-2: 120 } }
+    - { id: 2, crop: 1, start_day: 10, expiry_day: 50, endowment_kg: { noise-1: 120, chartist: 80, holder-3: 120, holder-4: 120 } }
+    - { id: 3, crop: 1, start_day: 25, expiry_day: 64, endowment_kg: { noise-2: 100, fundamentalist: 60, holder-1: 120, holder-2: 120 } }
+    - { id: 4, crop: 1, start_day: 40, expiry_day: 75, endowment_kg: { noise-1: 100, holder-3: 120, holder-4: 120 } }
+bots:
+  - { name: mm, kind: market_maker, account: 19, capital_sim: 100000 }
+  - { name: noise-1, kind: trader, preset: noise, account: 20, capital_sim: 5000 }
+  - { name: noise-2, kind: trader, preset: noise, account: 21, capital_sim: 5000, params: { sigma_bps: 500 } }
+  - { name: fundamentalist, kind: trader, preset: fundamentalist, account: 22, capital_sim: 10000 }
+  - { name: chartist, kind: trader, preset: chartist, account: 23, capital_sim: 8000 }
+  - { name: informed, kind: trader, preset: informed, account: 24, capital_sim: 10000 }
+  - { name: consumer-1, kind: consumer, account: 25, capital_sim: 40000, params: { daily_demand_g: 30000 } }
+  - { name: consumer-2, kind: consumer, account: 26, capital_sim: 30000, params: { daily_demand_g: 20000, wtp_min_bps: 9800, wtp_max_bps: 11000 } }
+  - { name: arbitrage, kind: arbitrage, account: 27, capital_sim: 20000 }
+  - { name: holder, kind: holder, account: 28, copies: 4, params: { markup_bps: 300, offer_days: 5 } }

@@ -34,6 +34,7 @@ data/datasets/
 data/ml/
 data/risk/
 data/plan/
+data/metrics/
 
 # Rust engine (M7.3)
 engine/target/

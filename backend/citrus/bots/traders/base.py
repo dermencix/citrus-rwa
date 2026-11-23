@@ -308,11 +308,20 @@ class Trader:
         bids = others(lot.bids, same_lot, BUY)
         best_bid = bids[0].price_per_gram if bids else None
         take = best_bid is not None and price <= best_bid
-        if wish.take and take:
-            grams = min(grams, sum(lv.grams for lv in bids if lv.price_per_gram >= price))
-            if grams < MIN_ORDER_GRAMS:
+        # Taking only what the bids hold shrinks the order, and the Hal pays more a gram for fewer
+        # grams: the floor is checked again for the smaller amount (the price only rises, so this
+        # ends once the price passes the best bid).
+        while wish.take and take:
+            takeable = min(grams, sum(lv.grams for lv in bids if lv.price_per_gram >= price))
+            if takeable < MIN_ORDER_GRAMS:
                 return None, "too little to take at the limit"
-        elif wish.take:
+            floor = hal_floor(product, takeable, market.hal_budget)
+            grams = takeable
+            if price >= floor:
+                break
+            price = floor
+            take = best_bid is not None and price <= best_bid
+        if wish.take and not take:
             return None, "nothing to take at the limit"
         valid = market.day if take else min(market.day + p.rest_life_days, lot.expiry_day)
         return Quote(lot.lot_id, SELL, 0, price, grams, valid, post_only=not take), ""

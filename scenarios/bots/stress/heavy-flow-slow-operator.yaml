@@ -1,0 +1,6 @@
+# Heavy order flow with a slow operator: one batch of 5 fills a round, so fills queue.
+description: Yoğun emir akışı, yavaş operatör - turda tek batch, 5 dolum
+extends: heavy-flow.yaml
+market:
+  settle_batches_per_round: 1
+  settle_batch_size: 5

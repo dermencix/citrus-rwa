@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from citrus.api import schemas
 from citrus.api.deps import UINT256_MAX, CurrentUser, Db, DeploymentDep, IdPath, SettingsDep, today
@@ -25,6 +25,7 @@ from citrus.exchange.order import Order
 router = APIRouter(prefix="/exchange", tags=["exchange"])
 
 HASH_PATTERN = r"^0x[0-9a-fA-F]{64}$"
+UNPULLED_PAGE = 1_000
 
 
 def get_engine_client(settings: Annotated[Settings, Depends(get_settings)]) -> EngineClient:
@@ -39,6 +40,19 @@ def _engine_failure(exc: EngineError) -> HTTPException:
     if exc.status in (400, 404):
         code = exc.status
     return HTTPException(code, {"code": exc.code, "message": exc.message})
+
+
+def _unpulled(db: Any, engine: EngineClient) -> list[dict[str, Any]]:
+    """The engine's fills the operator has not pulled into `spot_fills` yet (none while it runs;
+    all of an outage's). They are commitments like the pulled ones (M7.6.4)."""
+    last = db.scalar(select(func.max(SpotFill.fill_id)))
+    out: list[dict[str, Any]] = []
+    while True:
+        page = engine.fills(after=None if last is None else int(last), limit=UNPULLED_PAGE)
+        out += page
+        if len(page) < UNPULLED_PAGE:
+            return out
+        last = int(page[-1]["fill_id"])
 
 
 def _settlement(deployment: Any) -> str:
@@ -102,7 +116,7 @@ def place_order(
     ctx = Context(deployment.chain_id, _settlement(deployment), today(db), settings.exchange_fee_bps)
     try:
         open_orders = engine.orders(order.trader.lower())
-        order_hash, rejection = check_order(db, ctx, order, signature, open_orders)
+        order_hash, rejection = check_order(db, ctx, order, signature, open_orders, _unpulled(db, engine))
         if rejection is not None:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT, {"code": rejection.code, "message": rejection.message}

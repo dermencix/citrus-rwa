@@ -1,0 +1,9 @@
+# Operator outage: nothing settles on days 20 and 21; then the queue clears.
+description: Operatör kesintisi - 20. ve 21. günler
+extends: baseline.yaml
+market:
+  operator_outages: [{ from_day: 20, days: 2 }]
+windows:
+  - { name: önce (15-19), from_day: 15, days: 5 }
+  - { name: kesinti (20-21), from_day: 20, days: 2 }
+  - { name: sonra (22-26), from_day: 22, days: 5 }

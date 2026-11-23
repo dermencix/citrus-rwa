@@ -42,6 +42,10 @@ class FakeEngine:
         self.orders_by_hash: dict[str, dict[str, Any]] = {}
         self.cancelled: list[str] = []
         self.fail: EngineError | None = None
+        self.unpulled: list[dict[str, Any]] = []  # fills the operator has not pulled yet
+
+    def fills(self, after: int | None = None, limit: int = 1_000) -> list[dict[str, Any]]:
+        return [f for f in self.unpulled if after is None or int(f["fill_id"]) > after][:limit]
 
     def orders(self, trader: str, *, open_only: bool = True) -> list[dict[str, Any]]:
         if self.fail:
@@ -218,6 +222,57 @@ def test_sells_count_open_orders_and_unsettled_fills(
     assert client.post("/exchange/orders", json=_body(_order(SELLER, SELL, 3_000), SELLER)).status_code == 201
     r = client.post("/exchange/orders", json=_body(_order(SELLER, SELL, 3_001, salt=2), SELLER))
     assert _code(r) == "insufficient_lot_balance"
+
+
+@pytest.mark.usefixtures("market")
+def test_fills_the_operator_has_not_pulled_count_too(
+    client: TestClient, engine_fake: FakeEngine, db: Session
+) -> None:
+    """M7.6.4: while the operator is down, fills exist only in the engine; they are commitments."""
+    seller, buyer = SELLER.address.lower(), BUYER.address.lower()
+
+    def fill(fill_id: int, grams: int, *, busted: bool = False) -> dict[str, Any]:
+        return {
+            "fill_id": str(fill_id),
+            "lot_id": "1",
+            "maker_side": SELL,
+            "buyer": buyer,
+            "seller": seller,
+            "amount": str(grams),
+            "price_per_gram": str(PRICE),
+            "fee_preview": str(grams * PRICE // 100),
+            "busted": busted,
+        }
+
+    db.add(
+        SpotFill(
+            fill_id=1,
+            lot_id=1,
+            maker_hash="0x01",
+            taker_hash="0x02",
+            maker_side=SELL,
+            buyer=buyer,
+            seller=seller,
+            amount=1_000,
+            price_per_gram=Decimal(PRICE),
+            fee_preview=Decimal(1_000 * PRICE // 100),
+            status="settled",
+        )
+    )
+    db.commit()
+    # Fill 1 was pulled (and settled): not counted again. Fills 2 and 3 wait in the engine; 4 busted.
+    engine_fake.unpulled = [fill(1, 1_000), fill(2, 3_000), fill(3, 2_000), fill(4, 9_000, busted=True)]
+    # The seller holds 10 kg: 5 kg are promised to fills 2 and 3, 5 kg are free.
+    assert client.post("/exchange/orders", json=_body(_order(SELLER, SELL, 5_000), SELLER)).status_code == 201
+    r = client.post("/exchange/orders", json=_body(_order(SELLER, SELL, 5_001, salt=2), SELLER))
+    assert _code(r) == "insufficient_lot_balance"
+    # The buyer owes 5 kg x 25 x 1.01 = 126.25 SIM: 1,000 SIM now buy 34.6 kg, not 39.6.
+    assert (
+        client.post("/exchange/orders", json=_body(_order(BUYER, BUY, 34_600, salt=3), BUYER)).status_code
+        == 201
+    )
+    r = client.post("/exchange/orders", json=_body(_order(BUYER, BUY, 34_604, salt=4), BUYER))
+    assert _code(r) == "insufficient_sim"
 
 
 @pytest.mark.usefixtures("market")

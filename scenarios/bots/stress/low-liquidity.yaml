@@ -1,0 +1,6 @@
+# Low liquidity: the market maker has a tenth of its capital and half the traders are gone.
+description: Düşük likidite - MM sermayesi %10, trader'ların yarısı yok
+extends: baseline.yaml
+bots_drop: [noise-2, chartist, informed]
+bots_set:
+  mm: { capital_sim: 10000 }

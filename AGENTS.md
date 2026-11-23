@@ -13,12 +13,12 @@ Citrus, eğitim amaçlı bir tarımsal dijital ikiz + blockchain + emtia piyasas
 | Klasör | İçerik | Durum |
 |---|---|---|
 | `contracts/` | Foundry projesi (Solidity) | M1 ✅ · `HalBuyer` M4 ✅ · `CitrusPriceFeed` M5 ✅ · `CitrusSpotSettlement` M7.2 ✅ |
-| `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı + ağaç değerlemesi (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ · ağaç değerlemesi ✅ · M7.2 borsa indexing ✅ · M7.4 borsa entegrasyonu ✅ · M7.6.1 piyasa yapıcı ✅ · M7.6.2 trader botları ✅ · M7.6.3 piyasa ölçümleri ✅ |
-| `scenarios/` | Senaryo YAML dosyaları: `kumluca-2026` (M1 akışı, tek ağaç), `kumluca-100` (M4 simülasyonu); `bots/` borsa botu config'leri (`dev.yaml` filo, `sandbox.yaml` kum havuzu) | — |
+| `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı + ağaç değerlemesi (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ · ağaç değerlemesi ✅ · M7.2 borsa indexing ✅ · M7.4 borsa entegrasyonu ✅ · M7.6.1 piyasa yapıcı ✅ · M7.6.2 trader botları ✅ · M7.6.3 piyasa ölçümleri ✅ · M7.6.4 entegrasyon ve stres ✅ |
+| `scenarios/` | Senaryo YAML dosyaları: `kumluca-2026` (M1 akışı, tek ağaç), `kumluca-100` (M4 simülasyonu), `kumluca-100-exchange` (kumluca-100 + borsa, M7.6.4); `bots/` borsa botu config'leri (`dev.yaml` filo, `sandbox.yaml` kum havuzu, `stress/` stres seti) | — |
 | `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ · M7.5 borsa arayüzü ✅ |
 | `engine/` | Rust eşleştirme motoru (M7, ayrı süreç; [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md)) | M7.3 ✅ |
 | `scripts/` | Geliştirme ortamı script'leri | — |
-| `data/` | Gerçek veri önbelleği (`raw/`), üretilen veri setleri (`datasets/`), model kartları ve geriye dönük tahminler (`ml/`), risk raporları (`risk/`), hasat planı raporları ve koşu sonuçları (`plan/`); **git'e girmez** (ADR-0003) | — |
+| `data/` | Gerçek veri önbelleği (`raw/`), üretilen veri setleri (`datasets/`), model kartları ve geriye dönük tahminler (`ml/`), risk raporları (`risk/`), hasat planı raporları ve koşu sonuçları (`plan/`), borsa ölçüm raporları (`metrics/`); **git'e girmez** (ADR-0003) | — |
 | `docs/` | Tasarım dokümanı, ADR'ler, araştırma notları (`research/`) | — |
 
 ## Her şeyi yerelde çalıştırmak
@@ -46,6 +46,7 @@ Motor ve `settle` olmadan da her şey çalışır; yalnızca `/exchange` uçlar�
 .\scripts\dev-reset.ps1 -Scenario kumluca-100            # boş deploy + citrus simulate (100 ağaç, 7 sezon; birkaç dakika)
 .\scripts\dev-reset.ps1 -Scenario kumluca-100 -Until 120 # simülasyonu 120. günde bırak, arayüzden devam et
 .\scripts\dev-reset.ps1 -Scenario kumluca-100 -Seed 7 -Policy optimizer  # M6.3 hasat politikasıyla
+.\scripts\dev-reset.ps1 -Scenario kumluca-100-exchange  # M7.6.4: botlar ve hak sahipleri borsada (motoru da başlatır; ~14 dk)
 .\scripts\compare-policies.ps1                          # M6.3: 3 seed x naive/optimizer, sonra citrus plan compare (~1 saat)
 .\scripts\dev-reset.ps1 -Stop                             # arka plandaki Anvil'i durdur
 ```
@@ -129,6 +130,7 @@ uv run citrus bots run [--config ...] [--follow] [--json] [--notes] [--bot ad]  
 uv run citrus bots cancel-all [--config ...] [--chain]   # filonun emirlerini iptal et
 uv run citrus bots sandbox [--config ../scenarios/bots/sandbox.yaml] [--days N] [--seed S] [--json] [--metrics [--out yol]]   # botlar bellekteki borsada (zincirsiz, saniyeler); --metrics piyasa kalitesi
 uv run citrus exchange metrics [--days 7] [--json] [--out yol]   # canlı borsanın piyasa kalitesi (M7.6.3; engine_log + spot_fills, motor gerekmez)
+uv run citrus bots stress [--seeds 4] [--only ad] [--days N] [--out yol]   # kum havuzu stres seti (M7.6.4, ~3,5 dk): katı kip ve kontroller -> data/metrics/stress.md (hatada exit 1)
 uv run citrus ml run                # fiyat tahmini: bütün kesimlerde eğit, değerlendir, tahminleri + model kartlarını yaz (~1,5 dk)
 uv run citrus ml report             # son değerlendirmenin özet tablosu
 uv run citrus ml ablation           # hangi veri grubu işe yarıyor: grup setleri başına aynı değerlendirme (~8 dk, kaydetmez)
@@ -168,7 +170,7 @@ Ayarlar `CITRUS_` önekli ortam değişkenleriyle veya `backend/.env` ile deği�
 - Ağaç değerlemesi ([ADR-0008](docs/adr/0008-agac-degerlemesi.md)): `citrus/plan/valuation.py` saftır. `valuation_bases` ve `tree_valuations`'ı yalnızca `citrus simulate` yazar (gün 0 ve her sezon açılışı, as-of); API en son bilinen tabanı alır, snapshot'ı başlamış ya da günü geçmiş sezonları saymaz ve bugünden indirger. Senaryoda `valuation` yoksa hash'ler değişmez; değerleme özet hash'e hiç girmez.
 - Borsa ([ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md), M7.2): `spot_settlements`, `spot_failed_fills`, `spot_order_states`, `spot_epochs` zincir projeksiyonlarıdır (yalnızca projector yazar; `verify`'da `spot` grubu). Emirler zincirde yalnızca EIP-712 hash'iyle bilinir; trader, `Settled`'taki `makerSide`'dan çıkarılır. `FillFailed`'ın hata adı commit edilmiş ABI'lerden çözülür (deterministik). EIP-712 tipi ve imzalama `citrus/exchange/order.py`'dadır.
 - Borsa entegrasyonu (ADR-0009 M7.4):
-  - **API:** `/exchange` emirleri motora iletir (`citrus/exchange/engine_client.py`, `CITRUS_ENGINE_URL`). Emri kabul etmeden önce `citrus/exchange/checks.py` ile indexlenmiş durumdan kontrol eder: bakiye ve onay, aynı taraftaki açık emirleri ve uzlaşmamış dolumları da karşılamalı. API yine işlem göndermez ve tablo yazmaz; emir durumunun tek kaynağı motordur (`spot_orders` yok).
+  - **API:** `/exchange` emirleri motora iletir (`citrus/exchange/engine_client.py`, `CITRUS_ENGINE_URL`). Emri kabul etmeden önce `citrus/exchange/checks.py` ile indexlenmiş durumdan kontrol eder: bakiye ve onay, aynı taraftaki açık emirleri ve uzlaşmamış dolumları da karşılamalı. Uzlaşmamış dolumlar `spot_fills`'tekiler ve motorun operatörce henüz çekilmemiş olanlarıdır (M7.6.4; operatör kesintisi). API yine işlem göndermez ve tablo yazmaz; emir durumunun tek kaynağı motordur (`spot_orders` yok).
   - **Operatör:** `spot_fills`, `spot_settle_batches` ve `exchange_bridge_state`'i yalnızca `citrus settle` yazar. Batch, nonce'uyla gönderilmeden önce kaydedilir; operatör gazı açıkça verir (düğüm tahmini try/catch yüzünden yetersiz kalır).
   - **Allowance:** `sim_allowances` projeksiyonu harcamayı `Purchased` ve `Settled` event'lerinden düşer. Yeni bir kontrat SIM'i `transferFrom` ile çekerse onun event'i de `spend_allowance`'a bağlanır.
 - Borsa botları ([m7-6-piyasa-yapici.md](docs/research/m7-6-piyasa-yapici.md), ADR-0009 M7.6):
@@ -176,9 +178,12 @@ Ayarlar `CITRUS_` önekli ortam değişkenleriyle veya `backend/.env` ile deği�
   - **Yürütücü:** `citrus/bots/runner.py` sıradan bir kullanıcıdır: emirleri API'ye gönderir, iptalleri SIWE oturumuyla yapar; tablo yazmaz. Yerel aktör aracıdır: yalnızca 31337, Anvil hesabı 19.
   - **Taahhüt:** sermaye hesabı `checks.buy_cost` ile birebir; `checks.py` değişirse strateji de değişir.
   - **Trader'lar (M7.6.2, [m7-6-2-trader-botlari.md](docs/research/m7-6-2-trader-botlari.md)):** `citrus/bots/traders/` saftır; rastgelelik bot başına NumPy PCG64 (seed config'ten). Risk ve bütçe sınırları `traders/base.py`'de ortaktır; yeni bir kural eklenirse `tests/bots/test_traders.py`'deki `check_invariants` genişletilir. Son günler kuralı `exit.py`'de MM ile ortaktır.
+  - **Hak sahibi satıcısı (M7.6.4):** `citrus/bots/traders/holder.py`'nin `offer_price`'ı kum havuzunda (`HolderSeller`) ve `citrus simulate`'te ortaktır.
+  - **Katı kip ve stres (M7.6.4, [m7-6-4-stres.md](docs/research/m7-6-4-stres.md)):** `citrus/bots/limits.py` her botun uyması gereken ortak kurallardır; `citrus bots stress` her kararı onunla denetler. Yeni bir ortak kural eklenirse oraya da yazılır. Stres senaryoları `scenarios/bots/stress/`'te ve `baseline`'dan türer (`extends`).
   - **Kum havuzu:** `citrus/bots/sandbox.py`, motorun (`engine.rs`) eşleştirme, API'nin (`checks.py`) kabul ve kontratın uzlaşma kurallarıyla aynıdır; biri değişirse kum havuzu da değişir. `tests/integration/test_sandbox_fidelity.py` bir koşuyu gerçek motorda oynatıp aynılığı denetler. Gerçekçilik ölçütleri `tests/bots/test_sandbox.py`'dedir; sonuçlar araştırma notuna yazılır.
 - `engine_log` (M7.3) motorun sıralı olay kaydıdır: şeması Alembic'te (`EngineLog`, `citrus/db/models/offchain.py`), yalnızca Rust motoru yazar. Backend'de tek okuyucu ölçüm modülüdür (`citrus/exchange/metrics/live.py`, salt okuma); durum ve karar için okunmaz. `logged_at` veritabanının ekleme saatidir (motor saat okumaz). Projeksiyon değildir; `index-rebuild` ve reorg ona dokunmaz.
 - Piyasa kalitesi ölçümleri ([m7-6-3-piyasa-olcumleri.md](docs/research/m7-6-3-piyasa-olcumleri.md), ADR-0009 M7.6.3): `citrus/exchange/metrics/` saftır (`live.py` hariç DB okumaz). Bir ölçü tanımsızsa None döner, sıfır değil. Yeni bir ölçü eklenirse `tests/exchange/test_metrics.py`'ye elle hesaplanmış bir örnek ve gerekiyorsa Hypothesis özelliği eklenir. `spot_fills`'in zaman damgalarını (`seen_at / sent_at / settled_at / settled_block`) yalnız `citrus settle` yazar.
+- Simulate'te borsa (M7.6.4, ADR-0009): senaryonun `exchange:` bölümü yokken `citrus simulate`'in davranışı ve hash'leri değişmez (`scenario_hash` bölümü dışarıda bırakır). Bölümle `citrus/simulation/exchange.py` motoru (boş `engine_log`), süreç içi API'yi (loopback uvicorn) ve operatörü kullanır; bot ve tuz rastgeleliği senaryo seed'indendir, duvar saati özete girmez. `extends:` ile türeyen senaryonun hash'i birleşmiş senaryonundur.
 - NFT metadata (tasarım §7.5): `metadata_documents` değişmez sürümlerdir; satır güncellenmez, içerik değişince yeni sürüm eklenir. Belgeler `citrus/metadata/documents.py`'de saf fonksiyonlardır ve zamanla değişen bir alan içermez (değişen veri `properties.live` bağlantısıdır). Ağaç belgelerini `citrus seed` / `citrus simulate`, parti belgelerini indexer (`publish_lots`, projeksiyondan ayrı işlemde) yazar; API okur.
 - `ml_evaluations` ve `price_forecasts` yalnızca `citrus ml run` ile yazılır; API okur. Simülasyonun önceden planladığı gelecek günlerin fiyatları API'de gösterilmez (`/analytics/prices` bugünde kesilir).
 - API okumaları istek başına tek snapshot görür (`REPEATABLE READ`); birden çok SELECT yapan uçlar indexer commit'inin ortasına düşmez. Testler de aynı oturumu kullanır (`deps.request_session`).

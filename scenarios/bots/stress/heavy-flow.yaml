@@ -1,0 +1,10 @@
+# Heavy order flow: ten times the traders, the operator at one batch of 50 fills a round.
+description: Yoğun emir akışı - 10 kat trader, operatör turda tek batch
+extends: baseline.yaml
+market:
+  settle_batches_per_round: 1
+  settle_batch_size: 50
+bots_add:
+  - { name: noise-x, kind: trader, preset: noise, account: 30, capital_sim: 5000, copies: 30 }
+  - { name: fundamentalist-x, kind: trader, preset: fundamentalist, account: 31, capital_sim: 10000, copies: 10 }
+  - { name: chartist-x, kind: trader, preset: chartist, account: 32, capital_sim: 8000, copies: 10 }

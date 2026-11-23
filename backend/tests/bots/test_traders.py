@@ -478,3 +478,29 @@ def test_invariants_hold_for_every_trader(
     check_invariants(t, m, a, d)
     again = trader(kind[0], kind[1], seed=seed).decide(m, a)
     assert again == d  # the same seed, market and account give the same decision
+
+
+class _Taker(Trader):
+    """Wants to sell 9 kg into the bids at a limit under the Hal floor."""
+
+    def wishes(self, market: MarketView, account: AccountView) -> list[Any]:
+        from citrus.bots.traders.base import Wish
+
+        return [Wish(3, SELL, 1_950 * PRICE_TICK, 9 * KG, True, "take")]
+
+
+def test_a_taking_sell_meets_the_hal_floor_of_the_smaller_amount_it_takes() -> None:
+    """Found by the M7.6.4 stress set: the floor was checked for the wished grams, then the order
+    shrank to the 2.2 kg the bid held, for which the Hal pays more a gram."""
+    hal = {(1, 1): HalProduct(2_582 * PRICE_TICK, 400 * KG, 4_000, 240 * KG)}
+    budget = 394_868 * SIM
+    book = LotMarket(3, 1, 1, 64, True, (Level(1_979 * PRICE_TICK, 2_200),), ())
+    m = MarketView(55, 100, budget, hal, (book,), feed={(1, 1): 2_582 * PRICE_TICK})
+    a = AccountView(ME, 0, UNLIMITED, {3: 9_083}, (), ())
+    t = _Taker(replace(make_trader("trader", preset="noise", limits={}, params={}, seed=1).base, **ALWAYS), 1)
+    floor_wished, floor_taken = hal_floor(hal[(1, 1)], 9 * KG, budget), hal_floor(hal[(1, 1)], 2_200, budget)
+    assert floor_wished < 1_979 * PRICE_TICK and floor_wished < floor_taken
+    d = t.decide(m, a)
+    for q in d.actions.place:
+        assert q.price_per_gram >= hal_floor(hal[(1, 1)], q.amount, budget)
+    check_invariants(t, m, a, d)

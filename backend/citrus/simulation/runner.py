@@ -19,7 +19,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Engine, delete
 from sqlalchemy.dialects.postgresql import insert
@@ -28,7 +28,7 @@ from web3.contract.contract import ContractFunction
 from web3.types import RPCEndpoint
 
 from citrus.chain.registry import Registry, call, transact
-from citrus.config import get_settings
+from citrus.config import Settings, get_settings
 from citrus.data.series import WeekPoint, content_hash
 from citrus.db.models import (
     Actor,
@@ -55,6 +55,7 @@ from citrus.risk.store import load_archive
 from citrus.risk.weather import Archive
 from citrus.simulation import harvest_risk, model, operations, real
 from citrus.simulation.scenario import (
+    BPS,
     DRAW_NO_CLAIM,
     DRAW_NO_PLAN,
     DRAW_REPORT_REJECTED,
@@ -78,6 +79,9 @@ from citrus.simulation.scenario import (
     scenario_hash,
     season_schedule,
 )
+
+if TYPE_CHECKING:
+    from citrus.simulation.exchange import SimExchange
 
 ANVIL_CHAIN_ID = 31337
 ASSET_TREE, ASSET_HARVEST = 0, 1
@@ -155,11 +159,18 @@ class RunResult:
     operations: dict[str, Any] = field(default_factory=dict)  # operations.build(); off the hash
     price_fill: dict[str, dict[str, int]] = field(default_factory=dict)  # crop -> fill_stats(); off the hash
     feed_paths: dict[str, int] = field(default_factory=dict)  # feed reports: submit / admin; off the hash
+    exchange: dict[str, Any] | None = None  # M7.6.4 market quality (rounds); off the hash
 
 
 class Simulator:
     def __init__(
-        self, registry: Registry, engine: Engine, scenario: ScenarioV2, *, log: Callable[[str], None]
+        self,
+        registry: Registry,
+        engine: Engine,
+        scenario: ScenarioV2,
+        *,
+        log: Callable[[str], None],
+        settings: Settings | None = None,
     ):
         if registry.deployment.chain_id != ANVIL_CHAIN_ID or registry.w3.eth.chain_id != ANVIL_CHAIN_ID:
             raise SimulationError("citrus simulate only runs on a local Anvil chain (31337)")
@@ -225,6 +236,12 @@ class Simulator:
         self.archive: Archive | None = None  # hourly weather (harvest_risk)
         self.hal_refilled: set[int] = set()  # marketing years topped up (M6.3)
         self.recommendation_dates: dict[int, date] = {}  # season index -> real as-of date (M6.4)
+        # M7.6.4: the spot exchange, only with the scenario's `exchange:` section.
+        self.exchange: SimExchange | None = None
+        if scenario.exchange is not None:
+            from citrus.simulation.exchange import SimExchange as _SimExchange
+
+            self.exchange = _SimExchange(self, settings or get_settings())
 
     # ------------------------------------------------------------------ chain helpers
 
@@ -258,7 +275,10 @@ class Simulator:
         raise SimulationError(f"unknown account {address}")
 
     def ref_price(self, crop: int, grade: int, day: int) -> int:
-        return self.prices[crop][(day, grade)]
+        price = self.prices[crop][(day, grade)]
+        if self.sc.exchange is not None and self.sc.exchange.shocks:
+            price = max(1, price * (BPS + self.sc.exchange.level_bps(day)) // BPS)  # M7.6.4 shocks
+        return price
 
     def random(self) -> float:
         return float(self.behavior_rng.random())
@@ -692,6 +712,8 @@ class Simulator:
                 key,
             )
             self.send(sim.functions.approve(market, 2**256 - 1), key)
+        if self.exchange is not None:
+            self.exchange.setup()
         self.log(f"genesis: {len(self.trees)} ağaç, {len(self.sc.actors)} aktör")
 
     def sell_trees(self) -> None:
@@ -1008,6 +1030,11 @@ class Simulator:
         to_hal = math.floor(grams * b.sell_to_hal_share)
         to_market = math.floor(grams * b.list_on_market_share)
         self.kept[key] += grams - to_hal - to_market
+        if self.exchange is not None:
+            # M7.6.4: part of the Hal share is offered on the exchange first.
+            offered = self.exchange.holder_share(to_hal, lot_id)
+            to_hal -= offered
+            self.exchange.offer(account, lot_id, offered)
         self.enqueue_hal(key, to_hal)
         if to_market > 0:
             lot = self.lots[lot_id]
@@ -1372,6 +1399,8 @@ class Simulator:
             role_id = self.read(getattr(fns, role)())
             if not self.read(fns.hasRole(role_id, self.addr[key])):
                 problems.append(f"{key} lacks {contract}.{role}")
+        if self.exchange is not None:
+            problems.extend(self.exchange.preflight())
         if problems:
             raise SimulationError("preflight failed: " + "; ".join(problems))
 
@@ -1393,8 +1422,18 @@ class Simulator:
         end = self.plan()
         last = min(end, until) if until is not None else end
 
+        if self.exchange is not None:
+            self.exchange.start()
+        try:
+            return self._run(run_id, end, last, until)
+        finally:
+            if self.exchange is not None:
+                self.exchange.stop()
+
+    def _run(self, run_id: int, end: int, last: int, until: int | None) -> RunResult:
         self.genesis()
         self.sell_trees()
+        shock_days = {s.day for s in self.sc.exchange.shocks} if self.sc.exchange else set()
         for day in range(self.today, last + 1):
             opening = [r for r in self.seasons if r.season_id == 0 and r.open_day == day]
             deadline = [
@@ -1406,6 +1445,8 @@ class Simulator:
             trader_day = day % TRADER_PERIOD == 3 and bool(self.lots)
             hal_pending = any(g > 0 for g in self.hal_queue.values())
             expiring = any(v["expiry"] < day and lot not in self.cleaned_lots for lot, v in self.lots.items())
+            exchange_day = self.exchange is not None and self.exchange.trades_on(day)
+            shock = day in shock_days and any(r.started for r in self.seasons)
             finishing = [
                 r
                 for r in self.seasons
@@ -1424,6 +1465,8 @@ class Simulator:
                 or hal_pending
                 or expiring
                 or finishing
+                or exchange_day
+                or shock
             ):
                 continue
             self.advance_to(day)
@@ -1434,12 +1477,14 @@ class Simulator:
             for r in deadline:
                 self.start_harvest(r)
                 self.update_hal_prices()
-            if hal_day:
+            if hal_day or shock:
                 self.update_hal_prices()
             # After starting today's seasons: their first harvest day may be today.
             harvesting = [r for r in self.seasons if r.started and day in r.harvest_day.values()]
             for r in harvesting:
                 self.harvest(r, run_id)
+            if exchange_day and self.exchange is not None:
+                self.exchange.trade_day()
             self.sell_to_hal()
             if trader_day:
                 self.trader_buys()
@@ -1453,6 +1498,10 @@ class Simulator:
         else:
             assert until is not None
             self.advance_to(until)  # the loop only moves the clock on days with work
+        exchange_metrics = None
+        if self.exchange is not None:
+            self.exchange.finish()
+            exchange_metrics = self.exchange.metrics()
         summary = {
             "scenario": self.sc.name,
             "seed": self.sc.seed,
@@ -1469,6 +1518,8 @@ class Simulator:
                 "seasons": len(self.seasons),
             },
         }
+        if self.exchange is not None:
+            summary["totals"]["exchange_grams"] = self.exchange.settled_grams()
         canonical = json.dumps(summary, sort_keys=True, separators=(",", ":"), default=str)
         summary_hash = hashlib.sha256(canonical.encode()).hexdigest()
         ops = self.operations()
@@ -1503,4 +1554,5 @@ class Simulator:
             operations=ops,
             price_fill=self.price_fill,
             feed_paths=self.feed_paths,
+            exchange=exchange_metrics,
         )

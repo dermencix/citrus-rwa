@@ -1,0 +1,24 @@
+# M7.6.4: kumluca-100 with the spot exchange (ADR-0009). Everything else is kumluca-100's; this file
+# only adds the `exchange:` section (and its own name). The run trades on the real matching engine:
+#   .\scripts\dev-reset.ps1 -Scenario kumluca-100-exchange   # builds and starts the engine first
+# Without the section kumluca-100 simulates and hashes exactly as before.
+extends: kumluca-100.yaml
+name: kumluca-100-exchange
+
+exchange:
+  rounds_per_day: 1 # bot rounds on each day a lot of a traded year is on the market (a round of
+  # nine bots takes about 3-4 s: dev-reset takes ~14 min instead of ~2)
+  marketing_years: [2026] # the 2026/27 season
+  # Beneficiaries offer part of the produce they would take to the Hal on the exchange first.
+  holders: { exchange_share: 0.4, markup_bps: 300, offer_days: 5 }
+  # The fleet of scenarios/bots/dev.yaml (accounts 19-27); strategies are seeded from the scenario.
+  bots:
+    - { name: mm, kind: market_maker, account: 19, capital_sim: 100000 }
+    - { name: noise-1, kind: trader, preset: noise, account: 20, capital_sim: 5000 }
+    - { name: noise-2, kind: trader, preset: noise, account: 21, capital_sim: 5000, params: { sigma_bps: 500 } }
+    - { name: fundamentalist, kind: trader, preset: fundamentalist, account: 22, capital_sim: 10000 }
+    - { name: chartist, kind: trader, preset: chartist, account: 23, capital_sim: 8000 }
+    - { name: informed, kind: trader, preset: informed, account: 24, capital_sim: 10000 }
+    - { name: consumer-1, kind: consumer, account: 25, capital_sim: 20000, params: { daily_demand_g: 30000 } }
+    - { name: consumer-2, kind: consumer, account: 26, capital_sim: 15000, params: { daily_demand_g: 20000, wtp_min_bps: 9800, wtp_max_bps: 11000 } }
+    - { name: arbitrage, kind: arbitrage, account: 27, capital_sim: 20000 }

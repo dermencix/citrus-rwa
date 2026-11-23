@@ -1,5 +1,5 @@
-"""Trader bots (M7.6.2): the heterogeneous trader and its presets, the consumer buyer and the Hal
-arbitrageur, all on the shared limits of `base.py`."""
+"""Trader bots (M7.6.2): the heterogeneous trader and its presets, the consumer buyer, the Hal
+arbitrageur and (M7.6.4) the holder seller, all on the shared limits of `base.py`."""
 
 from typing import Any
 
@@ -7,8 +7,9 @@ from citrus.bots.traders.arbitrage import ArbitrageParams, HalArbitrageur, arbit
 from citrus.bots.traders.base import Trader, TraderParams
 from citrus.bots.traders.consumer import ConsumerBuyer, ConsumerParams, consumer_trader_params
 from citrus.bots.traders.heterogeneous import PRESETS, make_heterogeneous
+from citrus.bots.traders.holder import HolderParams, HolderSeller, holder_trader_params
 
-KINDS = ("trader", "consumer", "arbitrage")
+KINDS = ("trader", "consumer", "arbitrage", "holder")
 
 
 def make_trader(
@@ -29,6 +30,9 @@ def make_trader(
     if kind == "arbitrage":
         base = replace(arbitrage_trader_params(), **limits)
         return HalArbitrageur(base, ArbitrageParams(**params), seed)
+    if kind == "holder":
+        base = replace(holder_trader_params(), **limits)
+        return HolderSeller(base, HolderParams(**params), seed)
     raise ValueError(f"unknown bot kind {kind!r}; choose from market_maker, {', '.join(KINDS)}")
 
 

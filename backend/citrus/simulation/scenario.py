@@ -32,6 +32,7 @@ STREAM_GRADE = 4
 STREAM_PRICE = 5
 STREAM_BEHAVIOR = 6
 STREAM_HAL_ORDER = 7  # daily seller order at the Hal (`hal.sale_order: shuffled`)
+STREAM_EXCHANGE = 8  # (account index): order salts on the exchange (M7.6.4)
 # Behaviour decisions under `behavior.draws: keyed`: each one has its own sub-stream of STREAM_BEHAVIOR,
 # keyed by what it decides about, so a change in event order never shifts another decision's draw.
 DRAW_TREE_ORDER = 1  # order the producer lists the trees in
@@ -237,6 +238,41 @@ class ValuationSpec(_Model):
     max_age: int = Field(default=40, ge=1, le=100)  # last tree age with a cash flow
 
 
+class ExchangeHoldersSpec(_Model):
+    """Beneficiaries offer part of their Hal share on the exchange first (`traders/holder.py`)."""
+
+    exchange_share: float = Field(default=0.4, ge=0, le=1)  # of the grams that would go to the Hal
+    markup_bps: int = Field(default=300, ge=0, le=5_000)  # over the reference; never under the Hal
+    offer_days: int = Field(default=5, ge=1, le=30)  # then what is left goes back to the Hal queue
+
+
+class ExchangeShockSpec(_Model):
+    """From `day` on the reference price is the replayed one times (1 + bps); a shock of 0 ends the
+    last. Written to the feed (the admin path when it jumps over the deviation limit)."""
+
+    day: int = Field(ge=0)
+    bps: int = Field(ge=-9_000, le=50_000)
+
+
+class ExchangeSpec(_Model):
+    """M7.6.4 (ADR-0009): the spot exchange inside `citrus simulate`, on the real engine. Absent =
+    no exchange, the M4-M6 run and hashes unchanged."""
+
+    rounds_per_day: int = Field(default=2, ge=1, le=24)
+    # Marketing years the exchange trades in (None: every one): rounds cost time.
+    marketing_years: list[int] | None = None
+    bots: list[dict[str, Any]] = Field(default_factory=list)  # scenarios/bots/dev.yaml's format
+    holders: ExchangeHoldersSpec | None = ExchangeHoldersSpec()
+    shocks: list[ExchangeShockSpec] = Field(default_factory=list)
+
+    def level_bps(self, day: int) -> int:
+        level = 0
+        for s in sorted(self.shocks, key=lambda x: x.day):
+            if day >= s.day:
+                level = s.bps
+        return level
+
+
 class ScenarioV2(_Model):
     name: str
     seed: int = Field(ge=0)
@@ -255,6 +291,7 @@ class ScenarioV2(_Model):
     harvest_risk: HarvestRiskSpec | None = None  # M6.2; absent = M4/M5 behaviour, same hashes
     harvest_policy: HarvestPolicySpec | None = None  # M6.3; absent = naive, same hashes
     valuation: ValuationSpec | None = None  # §11.3 tree value; absent = none, same hashes
+    exchange: ExchangeSpec | None = None  # M7.6.4; absent = no exchange, same hashes
 
     @model_validator(mode="after")
     def _check(self) -> ScenarioV2:
@@ -391,8 +428,21 @@ class SeasonSchedule:
 
 
 def load_scenario_v2(path: Path) -> ScenarioV2:
-    data: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8"))
-    return ScenarioV2.model_validate(data)
+    return ScenarioV2.model_validate(load_scenario_data(path))
+
+
+def load_scenario_data(path: Path, _seen: tuple[Path, ...] = ()) -> dict[str, Any]:
+    """A scenario file's mapping. `extends: other.yaml` (relative to the file) starts from that
+    scenario: the file's top-level keys replace the other's. The scenario hash is the merged one's,
+    so a scenario that extends another never changes the other's hash."""
+    path = path.resolve()
+    if path in _seen:
+        raise ValueError(f"{path.name}: extends itself")
+    data: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    parent = data.pop("extends", None)
+    if parent is None:
+        return data
+    return {**load_scenario_data(path.parent / str(parent), (*_seen, path)), **data}
 
 
 def make_rng(seed: int, *stream: int) -> Generator:
@@ -464,7 +514,7 @@ def scenario_hash(scenario: ScenarioV2) -> str:
     """sha256 hex of the scenario's canonical JSON (sorted keys, no whitespace). Keys added after M5
     are left out while unset, so older scenarios keep their hash."""
     data = scenario.model_dump(mode="json")
-    for key in ("harvest_risk", "harvest_policy", "valuation"):  # M6.2, M6.3, §11.3
+    for key in ("harvest_risk", "harvest_policy", "valuation", "exchange"):  # M6.2, M6.3, §11.3, M7.6.4
         if data.get(key) is None:
             data.pop(key, None)
     for key in ("budget_per_marketing_year_sim", "sale_order"):  # M6.3, M4 review

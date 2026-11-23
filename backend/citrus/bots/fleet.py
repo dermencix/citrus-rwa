@@ -42,7 +42,7 @@ from citrus.chain.registry import Registry, RpcError
 
 log = logging.getLogger("citrus.bots")
 
-KINDS = ("market_maker", "trader", "consumer", "arbitrage")
+KINDS = ("market_maker", "trader", "consumer", "arbitrage", "holder")
 TRADER_ACCOUNTS = range(20, 30)  # Anvil accounts for trader bots (19: market maker)
 MINT_REASONS = {"market_maker": "market maker"}
 DEFAULT_MINT_REASON = "trader bot"
@@ -157,7 +157,10 @@ class Fleet:
         api_url: str,
         fee_bps: int,
         http: Callable[[], Any] | None = None,
+        salts: Callable[[int], Callable[[], int]] | None = None,
     ) -> None:
+        """`salts(account index)` gives a bot its order salts (default: random); `citrus simulate`
+        passes seeded ones so the same seed signs the same orders."""
         self.registry = registry
         self.config = config
         accounts = list(registry.w3.eth.accounts)
@@ -177,7 +180,11 @@ class Fleet:
                     spec.name,
                     make_strategy(spec),
                     BotAccount(
-                        registry, api, address, statement=f"Citrus bot {spec.name} (local simulation)"
+                        registry,
+                        api,
+                        address,
+                        statement=f"Citrus bot {spec.name} (local simulation)",
+                        **({"salt": salts(spec.account)} if salts else {}),
                     ),
                     AccountReader(api, registry, address),
                     spec,

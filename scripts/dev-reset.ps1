@@ -23,6 +23,8 @@
 .PARAMETER Scenario
   Simulate a scenario v2 instead of the M1 single-tree setup: deploys an empty chain (SEED=false)
   and runs `citrus simulate`, e.g. -Scenario kumluca-100 (a name in scenarios/) or a YAML path.
+  A scenario with an `exchange:` section (M7.6.4, e.g. kumluca-100-exchange) trades on the matching
+  engine: the script builds it and starts it in the background before simulating (it keeps running).
   Scenarios with real data (M5: prices/weather mode replay or bootstrap) need the raw data first:
     cd backend; uv run citrus data fetch all     (hal.gov.tr history takes hours; runs once)
   The script ingests whatever is cached (idempotent) before simulating.
@@ -70,7 +72,8 @@ function Invoke-Step([string]$title, [scriptblock]$block) {
 
 if ($Stop) {
   Get-Process anvil -ErrorAction SilentlyContinue | Stop-Process -Force
-  Write-Host "Anvil stopped."
+  Get-Process citrus-engine -ErrorAction SilentlyContinue | Stop-Process -Force
+  Write-Host "Anvil (and the matching engine) stopped."
   return
 }
 
@@ -125,6 +128,22 @@ try {
     if (Test-Path (Join-Path $root "data\raw")) {
       Invoke-Step "Real data ingest" { uv run citrus data ingest }
       Invoke-Step "Real data check" { uv run citrus data check }
+    }
+    if (Select-String -Path $scenarioFile -Pattern '^exchange:' -Quiet) {
+      # M7.6.4: the run trades on the engine, which must be up with an empty log (reset above).
+      $cargo = Join-Path $HOME ".cargo\bin\cargo.exe"
+      if (-not (Test-Path $cargo)) { $cargo = (Get-Command cargo).Source }
+      $engineDir = Join-Path $root "engine"
+      Invoke-Step "Matching engine (build)" { & $cargo build --release --quiet --manifest-path (Join-Path $engineDir "Cargo.toml") }
+      Invoke-Step "Matching engine (start)" {
+        $exe = Join-Path $engineDir "target\release\citrus-engine.exe"
+        $created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+          CommandLine = "`"$exe`""; CurrentDirectory = $engineDir
+        }
+        if ($created.ReturnValue -ne 0) { throw "Could not start the engine (WMI return value $($created.ReturnValue))" }
+        Wait-Port 8100
+        Write-Host "    The engine runs in the background (127.0.0.1:8100); dev-reset stops it."
+      }
     }
     $simArgs = @("run", "citrus", "simulate", "--scenario", $scenarioFile)
     if ($Until -ge 0) { $simArgs += @("--until", "$Until") }

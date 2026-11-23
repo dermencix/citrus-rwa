@@ -1,7 +1,7 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.19 (M7.6.3 piyasa kalitesi ölçümleri)  
-**Tarih:** 21 Kasım 2026  
+**Sürüm:** 0.20 (M7.6.4 entegrasyon ve stres; M7.6 tamam)  
+**Tarih:** 23 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
 
@@ -936,6 +936,19 @@ Ayrıntılar: [m7-6-2-trader-botlari.md](research/m7-6-2-trader-botlari.md).
 
 Ayrıntılar: [m7-6-3-piyasa-olcumleri.md](research/m7-6-3-piyasa-olcumleri.md).
 
+*M7.6.4 durumu:* ✅ Entegrasyon ve stres.
+- **Simulate:** senaryoda isteğe bağlı `exchange:` bölümü. Botlar gerçek motorla, süreç içi API ve operatörle, zincirde işlem yapar. Hak sahipleri Hal paylarının bir kısmını önce borsada satar (`traders/holder.py`); fiyat şokları feed'e yazılır. Bölüm yokken davranış ve hash'ler aynı; aynı seed aynı özet hash'i. `scenarios/kumluca-100-exchange.yaml` (`extends: kumluca-100.yaml`); `dev-reset.ps1` motoru başlatır.
+- **Kum havuzu stres seti:** `citrus bots stress`: temel, MM yok, düşük likidite, yoğun akış (iki operatör kapasitesi), fiyat şoku, operatör kesintisi. Katı kipte her bot kararı denetlenir; 4 seed'de 0 ret, 0 bozulan, korunum ve determinizm temiz.
+- **Gerçek yığın:** açık yük, operatör kesintisi ve batch ortasında ölüm, yük altında motor yeniden başlatma, yönetici yolundan −%40 şok. Hiçbir dolum kaybolmadı ya da iki kez uzlaşmadı; `verify` ve raporlar temiz.
+- **Bulgular:**
+  - hak sahipleri defteri zamanın %39'unda iki taraflı yapıyor; MM'nin yokluğu bunu %12'ye düşürüyor;
+  - yoğun akış spread'i daraltıyor, operatör yetişiyor;
+  - şokta spread p90 genişliyor ama defter yarım günde yeni referansa geliyor;
+  - API'nin taahhüt kontrolü operatör çalışmazken motordaki eşleşmeleri saymıyordu; düzeltildi;
+  - kumluca-100-exchange tam koşusu (14 dk): 94 dolum, 741 kg, hepsi uzlaştı; hak sahipleri tekliflerinin %44'ünü sattı; raporlar temiz.
+
+Ayrıntılar: [m7-6-4-stres.md](research/m7-6-4-stres.md). M7.6 tamamlandı.
+
 ### 13.2. Ek araştırma (isteğe bağlı)
 
 - Rust ile sıfırdan mini blockchain (blok, hash, Merkle tree, PoW/PoS kavramları); Citrus'tan ayrı bir eğitim projesi olarak.
@@ -1114,7 +1127,7 @@ Bunlar ilgili milestone'a gelindiğinde küçük ADR'lerle kapatılır.
 | Eşleştirme motoru ile backend sınırı | ✅ ADR-0009 | Ayrı Rust süreci (HTTP + WebSocket); API doğrular; motor sıralı olay kaydından kurtarılır |
 | Borsa operatörü ve güven modeli | ✅ ADR-0009 | Yalnızca `SETTLER_ROLE` uzlaştırır (yerelde Anvil #18); operatör emrin limitini ve miktarını aşamaz, sırayı ve canlılığı etkileyebilir, maker'ı seçerek işlem fiyatını iki limit arasında belirler (M7.2); kullanıcı zincirde iptal edebilir |
 | Borsa komisyonu ve emir türleri | ✅ ADR-0009 | Maker %0, taker %1; yalnızca limit emir (postOnly isteğe bağlı); adım 0,01 SIM/kg, en küçük emir 1 kg |
-| Piyasa yapıcı teşvikleri | Açık | M7.6.3 ölçümlerinden sonra (M7.6.1 botu teşviksiz: maker %0) |
+| Piyasa yapıcı teşvikleri | Açık | M7.6.4 önerisi ([m7-6-4-stres.md](research/m7-6-4-stres.md)): RTS 8 tarzı varlık / en çok spread / en az boyut şartı, gergin pencerelerde gevşetilmeden; karşılığında maker iadesi. Stres koşularında MM teşviksiz de kârlı; asıl sınır stok. Karar bekliyor |
 | Ürün sınıfı defteri | Açık | v0.5 futures standardıyla birlikte |
 | Testnet'e deploy | Açık | v0.1 sonrası, isteğe bağlı |
 
@@ -1153,3 +1166,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.17 | 22 Kasım 2026 | M7.6 dört alt aşamaya bölündü; M7.6.1 piyasa yapıcı (`citrus/bots/`, `citrus bots`): Hal çapası, envanter çarpıtması, sermaye ve envanter sınırları, Hal'e çıkış; §13.2'ye ileri bot algoritmaları; ADR-0009 güncellendi |
 | 0.18 | 22 Kasım 2026 | M7.6.2 trader botları: heterojen trader (gürültü / temelci / momentumcu / bilgili), tüketici, Hal arbitrajcısı; ortak sınırlar, filo (`citrus bots run`), kum havuzu ve gerçek motorla aynılık testi, gerçekçilik testleri; Anvil 30 hesap; ADR-0009 güncellendi |
 | 0.19 | 22 Kasım 2026 | M7.6.3 piyasa kalitesi ölçümleri: bant + ölçüler (spread, derinlik, boyuta göre maliyet, etkin / gerçekleşen spread, kayma, Amihud, varlık, uzlaşma gecikmesi), kum havuzu ve canlı adaptör, `engine_log.logged_at` ve `spot_fills` damgaları, `citrus exchange metrics`, `/exchange/metrics`, /borsa kartı, kapasiteli operatör kuyruğu; ADR-0009 güncellendi |
+| 0.20 | 23 Kasım 2026 | M7.6.4 entegrasyon ve stres; M7.6 tamam: simulate'te borsa (`exchange:` bölümü, hak sahibi satıcıları, şoklar, `extends:`), `citrus bots stress` (katı kip, pencereler), gerçek yığın stres testleri; API taahhüt kontrolü çekilmemiş motor dolumlarını sayar; §19 piyasa yapıcı teşviklerine öneri; ADR-0009 güncellendi |

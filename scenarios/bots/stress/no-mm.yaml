@@ -1,0 +1,4 @@
+# Low liquidity, the extreme: no market maker at all.
+description: Piyasa yapıcı yok
+extends: baseline.yaml
+bots_drop: [mm]

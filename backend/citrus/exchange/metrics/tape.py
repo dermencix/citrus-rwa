@@ -116,6 +116,31 @@ class Tape:
     def products(self) -> list[Product]:
         return sorted({b.product for b in self.books} | {t.product for t in self.trades})
 
+    def window(self, t0: float, t1: float) -> Tape:
+        """The part of the tape from t0 to t1: each lot's book as it stood at t0 (re-timed to t0)
+        and every change, trade, taker order and settlement (by its match) within. Order counts
+        are not kept per time and are 0."""
+        books: list[BookState] = []
+        last: dict[int, BookState] = {}
+        for b in sorted(self.books, key=lambda s: (s.t, s.seq)):
+            if b.t <= t0:
+                last[b.lot_id] = b
+            elif b.t <= t1:
+                books.append(b)
+        carried = [
+            BookState(t0, b.seq, b.lot_id, b.product, b.bids, b.asks, b.ref, b.open)
+            for _, b in sorted(last.items())
+        ]
+        return Tape(
+            self.unit,
+            t0,
+            t1,
+            carried + books,
+            [t for t in self.trades if t0 <= t.t <= t1],
+            [o for o in self.takers if t0 <= o.t <= t1],
+            [s for s in self.settlements if t0 <= s.t_match <= t1],
+        )
+
     def product_of(self, lot_id: int) -> Product | None:
         for b in self.books:
             if b.lot_id == lot_id:

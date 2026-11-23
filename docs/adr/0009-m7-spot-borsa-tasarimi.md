@@ -199,3 +199,28 @@ Piyasa kalitesi ölçümleri. Tanımlar, kaynaklar ve sonuçlar: [m7-6-3-piyasa-
 | Kum havuzu | Koşu sırasında bant tutar; kayıt koşuyu değiştirmez. Operatör kuyruğu `settle_batches_per_round × settle_batch_size`; varsayılan sınırsız (M7.6.2 davranışı) |
 | Çıktı | `citrus exchange metrics [--days] [--json] [--out]`, `citrus bots sandbox --metrics`, `GET /exchange/metrics?days&crop&grade&lot` (motor olmadan da çalışır), /borsa'da "Piyasa kalitesi" kartı (bugün / 7 gün) |
 | Aynılık | Aynılık testi canlı bantla kum havuzu bandının defter içeriklerini ve işlem düzeyi ölçülerini karşılaştırır |
+
+## M7.6.4 uygulama ayrıntıları (23 Kasım 2026)
+
+Entegrasyon ve stres. Kurgu, kaynaklar ve sonuçlar: [m7-6-4-stres.md](../research/m7-6-4-stres.md).
+
+**Kullanıcı kararları:**
+- botlar `citrus simulate`'te gerçek motorla, zincirde çalışır; senaryoda isteğe bağlı `exchange:` bölümü;
+- hak sahipleri Hal paylarının bir kısmını önce borsada satar;
+- dört stres senaryosu: düşük likidite, yoğun emir akışı, fiyat şokları, operatör ve motor kesintisi;
+- rapor: `citrus bots stress` + simulate ölçümleri (`data/metrics/`) + araştırma notu.
+
+| Konu | Uygulama |
+|---|---|
+| Simulate | `citrus/simulation/exchange.py` (`SimExchange`). Bölüm yoksa hiç çağrılmaz; davranış ve hash'ler aynı (`scenario_hash` bölümü yokken dışarıda bırakır). İşlem görülen her gün `rounds_per_day` tur: index → operatör turu (`Settler.run_once`, süreç içi) → hak sahibi teklifleri → filo. Gün kapanışında bir operatör turu daha: bugüne kadar geçerli bir emir yarın uzlaşamaz. `marketing_years` borsanın açık olduğu yılları sınırlar |
+| API | Simulate API'yi kendi sürecinde, loopback'te bir thread'de uvicorn ile çalıştırır (koşunun veritabanı, deployment'ı ve motoru). Böylece emirler canlı yığınla aynı kontrollerden geçer. httpx yalnız geliştirme bağımlılığı olduğu için TestClient kullanılmaz |
+| Determinizm | Tek süreç, sıralı. Bot stratejileri senaryo seed'inden; emir tuzları `make_rng(seed, STREAM_EXCHANGE, hesap)` (`Fleet(salts=…)`). Duvar saati (`logged_at`, operatör damgaları) özete girmez; ölçümlerin saati tur |
+| Ön kontrol | Motor çalışıyor; `engine_log`, köprü durumu ve `spot_fills` boş; bot hesapları aktörlerle ve operatörle (18) çakışmıyor. `dev-reset.ps1` `exchange:` bölümlü senaryoda motoru derleyip arka planda başlatır |
+| Hak sahibi | `traders/holder.py` tek kaynak: teklif fiyatı `max(Hal tabanı, referans·(1+markup))`. Simulate'te `claim_and_allocate` Hal payının `exchange_share`'ini ayırır; teklif bir sonraki turda hak sahibinin hesabıyla imzalanır (Anvil'in kilidi açık hesabı) ve `offer_days` sonunda satılmayan kısım Hal kuyruğuna döner. Kum havuzunda `HolderSeller` botu |
+| Şoklar | `exchange.shocks: [{day, bps}]`: o günden itibaren referans × (1 + bps), birikimsiz. Feed'e yazılır; sapma sınırını aşan rapor yönetici yolundan (`simulation: automatic`) |
+| Özet | Yalnız bölüm varsa: `exchange_offers`, `exchange_returns`, `exchange_fills` kayıtları ve `totals.exchange_grams`. Ölçümler hash dışı (`RunResult.exchange`, `data/metrics/simulate-<ad>-<seed>.md/.json`) |
+| Senaryo kalıtımı | `extends: diğer.yaml`: üst düzey anahtarlar üzerine yazılır; hash birleşmiş senaryonundur. `kumluca-100-exchange.yaml` = kumluca-100 + `exchange:` (günde 1 tur, 2026/27) |
+| Stres seti | `scenarios/bots/stress/*.yaml` (`extends`, `bots_drop / bots_set / bots_add`, `copies: N`, `windows`). `citrus bots stress [--seeds N] [--only ad]` → `data/metrics/stress.md/.json`. Katı kip (`limits.violations`) her kararı denetler; kontroller: korunum, ret yok, bozulan yok, kuyruk boşaldı, determinizm. Kum havuzuna `operator_outages` ve birikimsiz şok listesi eklendi |
+| Ölçüm | `Tape.window(t0, t1)`: pencere başındaki defter taşınır; şok ve kesinti pencereleri ayrı ölçülür |
+| Taahhüt (düzeltme) | API taahhüt kontrolü motorun operatörce henüz çekilmemiş dolumlarını da sayar (`GET /fills?after=<spot_fills'teki son>`); operatör kesintisinde bekleyen eşleşmeler artık görünür. Formül (`buy_cost`, satışta miktar) değişmedi; web'in `buyNeed / sellNeed`'i aynı |
+| Gerçek yığın testleri | `test_exchange_stress.py`: açık yük (sabit hız, cevap beklenmez), operatör kesintisi + batch ortasında ölüm, yük altında motor yeniden başlatma, feed'in yönetici yolundan −%40 şok. Hipotez: dolum kaybolmaz ve iki kez uzlaşmaz, bozulan yok, `verify` ve raporlar temiz. Süreler yalnız yazdırılır |

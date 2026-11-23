@@ -374,3 +374,27 @@ def test_properties(states: list[BookState], raw_trades: list[tuple[int, int, in
         if r["n"]:
             assert r["realized_bps"] + r["impact_bps"] == pytest.approx(r["effective_bps"], abs=1e-6)  # type: ignore[operator]
     assert quality(tape, horizons=(1, 5)) == quality(tape, horizons=(1, 5))
+
+
+def test_a_window_carries_the_book_in_and_keeps_what_happened_within() -> None:
+    tape = Tape(
+        "round",
+        0,
+        10,
+        books=[
+            state(0, [(24.0, 1)], [(26.0, 1)]),
+            state(3, [(24.9, 1)], [(25.1, 1)]),
+            state(8, [], []),
+        ],
+        trades=[trade(2, 0, 26.0, 1, 24.0, 26.0), trade(5, 0, 25.1, 2, 24.9, 25.1)],
+        settlements=[
+            Settlement(1, 1, PROD, 5, 5, 6, 6, "settled"),
+            Settlement(0, 1, PROD, 2, 2, 3, 3, "settled"),
+        ],
+    )
+    w = tape.window(4, 9)
+    assert (w.start_t, w.end_t) == (4, 9)
+    assert [(b.t, b.best_bid) for b in w.books] == [(4, price(24.9)), (8, None)]
+    assert [t.price for t in w.trades] == [price(25.1)] and [s.fill_id for s in w.settlements] == [1]
+    q = quality(w)
+    assert q.observed == 5 and q.two_sided_share == 0.8  # two-sided from 4 to 8, empty from 8 to 9

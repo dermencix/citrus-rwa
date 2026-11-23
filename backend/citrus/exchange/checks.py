@@ -1,13 +1,17 @@
 """Order intake checks of the API (ADR-0009, M7.4): what the API verifies before an order reaches
 the engine. Everything is read from one database snapshot (projections and `spot_fills`) plus the
-trader's open orders in the engine; the chain is not read.
+trader's open orders and the fills the operator has not pulled yet, from the engine; the chain is
+not read.
 
 Balance and approval must cover this order together with what the trader has already committed on
 the same side: the remaining part of its open orders and its matched fills that are not settled
-yet. A buy also reserves the taker fee (worst case: the order may take). This does not make busted
-fills impossible (a balance can still move on chain), it makes them rare.
+yet, whether the operator has pulled them into `spot_fills` or not (M7.6.4: while the operator is
+down, fills pile up in the engine only). A buy also reserves the taker fee (worst case: the order
+may take). This does not make busted fills impossible (a balance can still move on chain), it makes
+them rare.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -56,10 +60,16 @@ def buy_cost(notional: int, fee_bps: int) -> int:
 
 
 def check_order(
-    db: Session, ctx: Context, order: Order, signature: bytes, open_orders: list[dict[str, Any]]
+    db: Session,
+    ctx: Context,
+    order: Order,
+    signature: bytes,
+    open_orders: list[dict[str, Any]],
+    unpulled: Iterable[dict[str, Any]] = (),
 ) -> tuple[str, Rejection | None]:
     """The order's hash, and why it is refused (or None). `open_orders` are the trader's open
-    orders as the engine lists them (`GET /orders?trader=`)."""
+    orders as the engine lists them (`GET /orders?trader=`); `unpulled` the engine's fills after the
+    last one in `spot_fills` (`GET /fills?after=`), anyone's."""
     digest = order_hash(order, ctx.chain_id, ctx.settlement)
     h = "0x" + digest.hex()
     trader = order.trader.lower()
@@ -93,6 +103,7 @@ def check_order(
         return h, Rejection("cancelled_on_chain", "this order was cancelled on chain")
 
     same_side = [o for o in open_orders if int(o["order"]["side"]) == order.side]
+    waiting = [f for f in unpulled if not f["busted"]]
     if order.side == SELL:
         committed = sum(int(o["remaining"]) for o in same_side if int(o["order"]["lotId"]) == order.lot_id)
         committed += (
@@ -102,6 +113,9 @@ def check_order(
                 )
             )
             or 0
+        )
+        committed += sum(
+            int(f["amount"]) for f in waiting if f["seller"] == trader and int(f["lot_id"]) == order.lot_id
         )
         held = db.get(LotBalance, (order.lot_id, trader))
         if (held.balance if held else 0) < int(committed) + order.amount:
@@ -118,6 +132,10 @@ def check_order(
     need = buy_cost(notional, ctx.fee_bps)
     for f in db.scalars(select(SpotFill).where(SpotFill.buyer == trader, SpotFill.status.in_(PENDING))):
         need += f.amount * int(f.price_per_gram) + (int(f.fee_preview) if f.maker_side == SELL else 0)
+    for f in waiting:
+        if f["buyer"] == trader:
+            fee = int(f["fee_preview"]) if int(f["maker_side"]) == SELL else 0
+            need += int(f["amount"]) * int(f["price_per_gram"]) + fee
     balance = db.get(SimBalance, trader)
     if (int(balance.balance) if balance else 0) < need:
         return h, Rejection("insufficient_sim", "SIM balance does not cover open buys, fees and this order")

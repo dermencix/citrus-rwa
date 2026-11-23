@@ -217,7 +217,7 @@ def simulate(
         spec = spec.model_copy(update={"hal": spec.hal.model_copy(update={"sale_order": sale_order})})
     registry = make_registry(settings)
     engine = get_engine()
-    simulator = Simulator(registry, engine, spec, log=typer.echo)
+    simulator = Simulator(registry, engine, spec, log=typer.echo, settings=settings)
     result = simulator.run(until=until)
     kind = "tam koşu" if result.complete else f"kısmi koşu (istenen gün {result.requested_day})"
     typer.echo(
@@ -241,6 +241,21 @@ def simulate(
         outcome = {**simulator.outcome(), "summary_hash": result.summary_hash, "run_id": result.run_id}
         path.write_text(json.dumps(outcome, indent=2, ensure_ascii=False), encoding="utf-8")
         typer.echo(f"sonuç: {path}")
+
+    if result.exchange is not None and simulator.exchange is not None:
+        # M7.6.4: the exchange's market quality over the run, the round as the clock.
+        from citrus.exchange.metrics.measures import by_product
+        from citrus.exchange.metrics.report import markdown
+
+        tape, rounds = simulator.exchange.tape, str(spec.exchange.rounds_per_day if spec.exchange else 1)
+        table = markdown(tape, by_product(tape, horizons=(1.0, float(rounds))), horizon=rounds)
+        stem = settings.data_dir / "metrics" / f"simulate-{spec.name}-{spec.seed}"
+        stem.parent.mkdir(parents=True, exist_ok=True)
+        stem.with_suffix(".md").write_text(table, encoding="utf-8")
+        stem.with_suffix(".json").write_text(json.dumps(result.exchange, indent=2), encoding="utf-8")
+        grams = result.summary["totals"].get("exchange_grams", 0)
+        typer.echo(table)
+        typer.echo(f"borsa: {grams / 1000:,.1f} kg uzlaştı; ölçümler: {stem.with_suffix('.md')}")
 
     run = index_once(engine, registry, settings)
     typer.echo(f"index: {run.ingest.inserted} event, {run.projected} projekte edildi")
@@ -1016,6 +1031,46 @@ def bots_sandbox(
                 typer.echo(f"  {name:<16} {c['bought_kg']:>9,.1f} kg  {avg or 0:>7.2f} SIM/kg")
         else:
             typer.echo(f"{key:<22} {value}")
+
+
+DEFAULT_STRESS_DIR = REPO_ROOT / "scenarios" / "bots" / "stress"
+
+
+@bots_app.command("stress")
+def bots_stress(
+    directory: Path = typer.Option(DEFAULT_STRESS_DIR, "--dir", help="Stress scenarios (YAML)"),
+    seeds: int = typer.Option(4, help="Seeds per scenario (1..N)"),
+    only: list[str] = typer.Option([], "--only", help="Only these scenarios (repeatable)"),
+    days: int | None = typer.Option(None, help="Days to run (default: each scenario's)"),
+    out: Path | None = typer.Option(None, help="Report stem (default: data/metrics/stress)"),
+    as_json: bool = typer.Option(False, "--json", help="Print the report as JSON."),
+) -> None:
+    """The sandbox stress set (M7.6.4): low liquidity, heavy flow, price shocks, an operator outage.
+    Strict: every decision is checked; exit 1 if a check fails."""
+    import json
+
+    from citrus.bots.stress import markdown, run_set, scenario_files
+
+    if seeds < 1:
+        typer.echo("error: --seeds must be at least 1", err=True)
+        raise typer.Exit(1)
+    try:
+        files = scenario_files(directory, only or None)
+        report = run_set(files, list(range(1, seeds + 1)), days)
+    except (ValueError, OSError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    data = report.to_json()
+    text = markdown(report)
+    stem = out if out is not None else get_settings().data_dir / "metrics" / "stress"
+    stem.parent.mkdir(parents=True, exist_ok=True)
+    stem.with_suffix(".md").write_text(text, encoding="utf-8")
+    stem.with_suffix(".json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    typer.echo(json.dumps(data, indent=2, ensure_ascii=False) if as_json else text)
+    if not as_json:
+        typer.echo(f"written: {stem.with_suffix('.md')}, {stem.with_suffix('.json')}")
+    if not report.ok:
+        raise typer.Exit(1)
 
 
 # ---------------------------------------------------------------------------- price forecasts (M6.1)

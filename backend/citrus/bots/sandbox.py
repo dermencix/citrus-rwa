@@ -71,6 +71,16 @@ class PricePath:
     series: tuple[int, ...] = ()  # series: price per day from day 0 (the last repeats)
     shock_day: int | None = None  # from this day on the price is multiplied by (1 + shock)
     shock_bps: int = 0
+    # More shocks (M7.6.4): (day, bps); from each day on the price is the path times (1 + bps),
+    # until the next one (a shock of 0 bps ends the last). Not cumulative.
+    shocks: tuple[tuple[int, int], ...] = ()
+
+    def level_bps(self, day: int) -> int:
+        level = self.shock_bps if self.shock_day is not None and day >= self.shock_day else 0
+        for start, bps in sorted(self.shocks):
+            if day >= start:
+                level = bps
+        return level
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,9 +116,12 @@ class SandboxConfig:
     # (None: no limit, every due fill settles). Beyond it fills queue, first matched first settled.
     settle_batches_per_round: int | None = None
     settle_batch_size: int = 50
+    # Days the operator settles nothing (M7.6.4 outage): (first day, number of days).
+    operator_outages: tuple[tuple[int, int], ...] = ()
     forecast_days: int = 0  # > 0: an oracle forecast of the reference this many days ahead
     start_day: int = 0  # the first day's number (a chain's SimClock day, to mirror it); prices and
     # shocks count days from here
+    strict: bool = False  # check every decision against `limits.violations` and stop at a breach
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,6 +227,7 @@ class Sandbox:
         self.tape = Tape("round", float(self.round), float(self.round))
         self._snapped: set[int] = set()  # lots whose book the tape has seen open
         self.max_queue = 0  # the most fills waiting for the operator at once
+        self.day_rounds: dict[int, int] = {self.day: self.round}  # day -> its first round
         self.initial_sim = sum(a.sim for a in self.accounts.values()) + self.hal_budget
         self.endowed: dict[int, int] = {}
         for lot in config.lots:
@@ -248,9 +262,7 @@ class Sandbox:
                 if p.kind == "walk" and d > 0:
                     price *= math.exp(float(self.rng.normal(0.0, p.sigma_bps / BPS)))
                 base = price
-            if p.shock_day is not None and d >= p.shock_day:
-                base *= 1 + p.shock_bps / BPS
-            prices.append(max(PRICE_TICK, floor_tick(int(base))))
+            prices.append(max(PRICE_TICK, floor_tick(int(base) * (BPS + p.level_bps(d)) // BPS)))
         return prices
 
     def ref(self, crop_id: int, grade: int, day: int | None = None) -> int:
@@ -538,9 +550,14 @@ class Sandbox:
 
     # ------------------------------------------------------------------ settlement and the Hal
 
+    def operator_down(self) -> bool:
+        return any(start <= self.day < start + days for start, days in self.config.operator_outages)
+
     def _settle_due(self) -> None:
         due = [f for f in self.fills if f.status == "matched" and f.due_round <= self.round]
         self.max_queue = max(self.max_queue, len(due))
+        if self.operator_down():
+            return
         cap = self.config.settle_batches_per_round
         if cap is not None:
             due = due[: cap * self.config.settle_batch_size]
@@ -699,7 +716,14 @@ class Sandbox:
         order = self.bots[self.round % n :] + self.bots[: self.round % n] if n else []
         for bot in order:
             view = self.market_view() if bot is not order[0] else market
-            decision = bot.strategy.decide(view, self.account_view(bot.name))
+            account = self.account_view(bot.name)
+            decision = bot.strategy.decide(view, account)
+            if self.config.strict:
+                from citrus.bots.limits import violations
+
+                wrong = violations(bot.strategy, view, account, decision)
+                if wrong:
+                    raise SandboxError(f"day {self.day} round {self.round}, {bot.name}: {'; '.join(wrong)}")
             a = decision.actions
             for h in a.cancel:
                 self.cancel(bot.name, h)
@@ -718,6 +742,7 @@ class Sandbox:
         self.round += self.config.settle_delay_rounds
         self._settle_due()
         self.day += 1
+        self.day_rounds[self.day] = self.round
         self.hal_bought = {k: h.background_g for k, h in self.config.hal.items()}
         touched: set[int] = set()
         for o in self.orders.values():
@@ -881,6 +906,7 @@ def parse_sandbox(raw: dict[str, Any], *, seed: int | None = None, days: int | N
             sigma_bps=sigma,
             shock_day=p.get("shock_day"),
             shock_bps=int(p.get("shock_bps", 0)),
+            shocks=tuple((int(s["day"]), int(s["bps"])) for s in p.get("shocks") or []),
         )
         if p.get("hal"):
             hal[key] = HalSpec(
@@ -914,12 +940,31 @@ def parse_sandbox(raw: dict[str, Any], *, seed: int | None = None, days: int | N
             else None
         ),
         settle_batch_size=int(market.get("settle_batch_size", 50)),
+        operator_outages=tuple(
+            (int(o["from_day"]), int(o["days"])) for o in market.get("operator_outages") or []
+        ),
         forecast_days=int(market.get("forecast_days", 0)),
+        strict=bool(market.get("strict", False)),
     )
     run_seed = int(raw.get("seed", 0)) if seed is None else seed
-    fleet = parse_config({"seed": run_seed, "bots": raw.get("bots") or []})
+    fleet = parse_config({"seed": run_seed, "bots": expand_copies(raw.get("bots") or [])})
     bots = [
         BotEntry(spec.name, make_strategy(spec), spec.capital_wei, consumes=spec.kind == "consumer")
         for spec in fleet.bots
     ]
     return Sandbox(config, bots, seed=run_seed)
+
+
+def expand_copies(bots: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A bot entry with `copies: N` stands for N bots named `<name>-1`..`<name>-N` (accounts are
+    labels in the sandbox: `<account>*100 + k`). Each copy gets its own seed by its position."""
+    out: list[dict[str, Any]] = []
+    for b in bots:
+        n = int(b.get("copies", 1))
+        rest = {k: v for k, v in b.items() if k != "copies"}
+        if n <= 1:
+            out.append(rest)
+            continue
+        for k in range(1, n + 1):
+            out.append({**rest, "name": f"{b['name']}-{k}", "account": int(b["account"]) * 100 + k})
+    return out
