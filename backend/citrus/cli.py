@@ -689,6 +689,35 @@ def settle(follow: bool = typer.Option(False, help="Keep running rounds.")) -> N
         raise typer.Exit(1) from exc
 
 
+exchange_app = typer.Typer(no_args_is_help=True, help="The spot exchange (M7.4+).")
+app.add_typer(exchange_app, name="exchange")
+
+
+@exchange_app.command("metrics")
+def exchange_metrics(
+    days: int = typer.Option(7, help="The last N sim days (0: all of the engine's log)"),
+    as_json: bool = typer.Option(False, "--json", help="Print the measures as JSON."),
+    out: Path | None = typer.Option(None, help="Write the Markdown report and JSON here (a stem)"),
+) -> None:
+    """Market quality of the live exchange (M7.6.3): spread, depth, cost of size, effective and
+    realized spreads, slippage, settlement latency; from the engine's log and the operator's fills."""
+    import json
+    from datetime import UTC, datetime
+
+    from citrus.api.deps import today
+    from citrus.db.session import session_scope
+    from citrus.exchange.metrics.live import live_quality
+
+    with session_scope() as s:
+        tape, quality = live_quality(s, today=today(s), days=days or None, now=datetime.now(UTC))
+    if as_json:
+        typer.echo(json.dumps(quality, indent=2, ensure_ascii=False))
+        return
+    typer.echo(f"window: day {quality['since_day'] or 0}..{quality['today']}, unit {tape.unit}")
+    horizon = f"{quality['horizons'][-1]:g}"
+    _show_metrics(tape, quality, horizon=horizon, out=out)
+
+
 @app.command("exchange-reset", hidden=True)
 def exchange_reset() -> None:
     """Empties engine_log and the operator's tables (dev-reset, local chain only). Restart the engine."""
@@ -920,12 +949,39 @@ def bots_cancel_all(
             typer.echo(f"{name}: new epoch on chain; tx {tx}")
 
 
+def _show_metrics(tape: Any, quality: dict[str, Any], *, horizon: str, out: Path | None) -> None:
+    """Prints the market quality table (and writes it with the JSON next to `out`)."""
+    import json
+
+    from citrus.exchange.metrics.measures import by_product
+    from citrus.exchange.metrics.report import markdown
+
+    kwargs = (
+        {"horizons": tuple(float(h) for h in quality["products"][0]["realized"])}
+        if quality["products"]
+        else {}
+    )
+    table = markdown(tape, by_product(tape, **kwargs), horizon=horizon)
+    typer.echo(table)
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.with_suffix(".md").write_text(table, encoding="utf-8")
+        out.with_suffix(".json").write_text(
+            json.dumps(quality, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+        typer.echo(f"written: {out.with_suffix('.md')}, {out.with_suffix('.json')}")
+
+
 @bots_app.command("sandbox")
 def bots_sandbox(
     config: Path = typer.Option(DEFAULT_SANDBOX_CONFIG, help="Sandbox config (YAML: market + bots)"),
     days: int | None = typer.Option(None, help="Days to run (default: the config's)"),
     seed: int | None = typer.Option(None, help="Seed (default: the config's)"),
     as_json: bool = typer.Option(False, "--json", help="Print the summary as JSON."),
+    metrics: bool = typer.Option(False, help="Also measure the market's quality (M7.6.3)."),
+    out: Path | None = typer.Option(
+        None, help="With --metrics: write the Markdown report and JSON here (a stem)"
+    ),
 ) -> None:
     """Run the bots in the in-memory exchange (no chain, no API): seeded and fast (M7.6.2)."""
     import json
@@ -940,9 +996,14 @@ def bots_sandbox(
     except (SandboxError, ValueError, OSError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(1) from exc
+    quality = sb.metrics() if metrics else None
     if as_json:
-        typer.echo(json.dumps(summary, indent=2, ensure_ascii=False))
+        typer.echo(
+            json.dumps({**summary, "metrics": quality} if quality else summary, indent=2, ensure_ascii=False)
+        )
         return
+    if quality is not None:
+        _show_metrics(sb.tape_now(), quality, horizon=str(sb.config.rounds_per_day), out=out)
     for key, value in summary.items():
         if key == "pnl_sim":
             typer.echo("pnl (SIM, marked at the reference):")

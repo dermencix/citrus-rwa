@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router";
 
 import { OrderBook, FeedBadge } from "../components/exchange/OrderBook";
 import { OrderForm } from "../components/exchange/OrderForm";
+import { MarketQuality } from "../components/exchange/MarketQuality";
 import { MyOrders } from "../components/exchange/MyOrders";
 import { SpotFills } from "../components/exchange/SpotFills";
 import { Card, Empty, QueryView } from "../components/ui";
@@ -91,6 +92,11 @@ export function Exchange() {
             <Card title={`Emir ver · ${lotName}`}>
               <OrderForm lotId={lotId} book={book.data} />
             </Card>
+            {selected && (
+              <Card title="Piyasa kalitesi">
+                <MarketQuality cropId={selected.crop_id} grade={selected.grade} />
+              </Card>
+            )}
           </div>
         )}
       </div>

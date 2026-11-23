@@ -19,6 +19,9 @@ from citrus.bots.sandbox import KG, SIM, BotEntry, LotSpec, PricePath, Sandbox, 
 from citrus.bots.traders import make_trader
 from citrus.chain.registry import call
 from citrus.config import Settings
+from citrus.db.session import session_scope
+from citrus.exchange.metrics import Tape, quality
+from citrus.exchange.metrics.live import live_tape
 from citrus.exchange.order import BUY, PRICE_TICK, SELL
 from citrus.indexer.service import index_once
 from tests.integration.bot_stack import ApiOverTestClient, exchange_stack, sync
@@ -163,3 +166,46 @@ def test_a_sandbox_run_replays_identically_on_the_engine(stack: Stack, engine: E
     assert real_fills == sandbox_fills
     for n in names:
         assert (sim_of(n), grams_of(n)) == (sb.accounts[n].sim, sb.accounts[n].lots.get(1, 0)), n
+
+    # M7.6.3: the live tape (the engine's log replayed) shows the books and trades the sandbox
+    # recorded, so the measures agree wherever they do not depend on the clock.
+    with session_scope(engine) as s:
+        live = live_tape(s)
+    sand = sb.tape_now()
+
+    def contents(tape: Tape) -> list[tuple[int, Any, Any]]:
+        out: list[tuple[int, Any, Any]] = []
+        last: dict[int, Any] = {}
+        for b in tape.books:
+            if not b.open:
+                continue
+            key = (
+                tuple((o.price, o.remaining, o.trader) for o in b.bids),
+                tuple((o.price, o.remaining, o.trader) for o in b.asks),
+            )
+            if b.lot_id not in last and key == ((), ()):
+                continue  # the empty book the live tape opens a lot with
+            if last.get(b.lot_id) != key:
+                out.append((b.lot_id, *key))
+                last[b.lot_id] = key
+        return out
+
+    assert contents(live) == contents(sand)
+    ql, qs = quality(live), quality(sand)
+    for name in (
+        "trades",
+        "volume_kg",
+        "volume_sim",
+        "quoted_trades",
+        "effective_spread_bps",
+        "fill_ratio",
+        "maker_share",
+        "taker_share",
+        "taker_orders",
+    ):
+        assert getattr(ql, name) == getattr(qs, name), name
+    # The sandbox has a reference price and the test chain none: slippage against it is left out.
+    for key in ("vs_mid", "vs_best"):
+        assert ql.slippage_bps[key] == qs.slippage_bps[key], key
+    assert ql.latency["match_to_settled"]["n"] == len(sand.trades)  # every fill has its operator times
+    assert all(v >= 0 for v in (ql.latency["match_to_settled"]["p50"], ql.latency["match_to_settled"]["max"]))  # type: ignore[operator]

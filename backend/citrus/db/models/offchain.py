@@ -257,7 +257,8 @@ class EngineLog(Base):
     """The spot matching engine's ordered event log (M7.3, ADR-0009). Written only by the Rust
     engine (`engine/`), one row per applied command, before the command is acknowledged; the
     engine rebuilds its books from it on start. Declared here so Alembic owns the schema. Not a
-    projection: rebuilds and reorgs never touch it. No clock column: the engine never reads one."""
+    projection: rebuilds and reorgs never touch it. The engine never reads a clock: `logged_at` is
+    the database's default at insert (M7.6.3), read only by the market quality measures."""
 
     __tablename__ = "engine_log"
 
@@ -265,6 +266,7 @@ class EngineLog(Base):
     command: Mapped[dict[str, Any]] = mapped_column(JsonB)
     events: Mapped[list[Any]] = mapped_column(JsonB)
     engine_version: Mapped[str] = mapped_column(Text)
+    logged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class SpotSettleBatch(Base):
@@ -305,6 +307,12 @@ class SpotFill(Base):
     tx_hash: Mapped[str | None] = mapped_column(String(66))
     error_name: Mapped[str | None] = mapped_column(String(64))
     culprit: Mapped[str | None] = mapped_column(String(6))
+    # When the operator saw the fill, sent its batch, and read its result (M7.6.3); the block of
+    # the result. Wall-clock times of the operator, for the settlement latency measures.
+    seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    settled_block: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class ExchangeBridgeState(Base):

@@ -179,3 +179,23 @@ Trader botları ve kum havuzu. Modeller, parametreler ve sonuçlar: [m7-6-2-trad
 | Tüketim | Tüketici satmaz ve Hal'e gitmez; token'lar son güne kadar onda kalır. Kum havuzu özetinde "tüketildi" diye bozulmadan ayrı sayılır; tüketicinin kâr/zararı hesaplanmaz |
 | Kum havuzu | `sandbox.py`: motor kurallarıyla defter, API kurallarıyla emir kabulü, kontrat kuralıyla uzlaşma, Hal formülü, kotası ve bütçesi, gün saati, fiyat yolu, borsa dışı Hal satışları (`background_kg`), korunum kontrolü her tur. `citrus bots sandbox` |
 | Aynılık | Kum havuzu koşusu gerçek API ve motorda eylem eylem oynatılır: cevaplar, dolumlar ve son bakiyeler aynı. Fark: bozulan dolumda kum havuzu karşı emri deftere geri koymaz. `engine.rs` veya `checks.py` değişirse `sandbox.py` de değişir |
+
+## M7.6.3 uygulama ayrıntıları (22 Kasım 2026)
+
+Piyasa kalitesi ölçümleri. Tanımlar, kaynaklar ve sonuçlar: [m7-6-3-piyasa-olcumleri.md](../research/m7-6-3-piyasa-olcumleri.md).
+
+**Kullanıcı kararları:**
+- zaman damgaları eklenir;
+- CLI + API + /borsa kartı;
+- kum havuzunda kapasiteli operatör kuyruğu;
+- ürün başına toplama, parti ayrıntısı.
+
+| Konu | Uygulama |
+|---|---|
+| Çekirdek | `citrus/exchange/metrics/`: bant (`tape.py`), ölçüler (`measures.py`, saf), rapor (`report.py`). Ölçüler tanımsızsa None. Ürün değeri partilerin zaman ağırlıklı birleşimi |
+| Damgalar | `engine_log.logged_at`: veritabanının ekleme saati (`DEFAULT now()`). Motor kodu değişmedi, motor saat okumuyor; eski satırlar boş kaldı. `spot_fills.seen_at / sent_at / settled_at / settled_block`'u yalnız operatör yazar; kurtarmada mevcut damga korunur, başarısız batch'te `sent_at` silinir |
+| `engine_log` okuma | Backend'de tek okuyucu `exchange/metrics/live.py`; salt okur, yalnız ölçüm için. Durum ve karar için `engine_log` okunmaz |
+| Canlı bant | `engine_log` sırayla oynatılır (`accepted` / `filled` / `rested` / `cancelled` / `expired` / `stale` / `restored` / `lot_registered` / `lot_closed` / `day_advanced`). Penceredeki satırların hepsinde damga varsa birim saniye, yoksa olay sayısı (gecikme ölçülmez) |
+| Kum havuzu | Koşu sırasında bant tutar; kayıt koşuyu değiştirmez. Operatör kuyruğu `settle_batches_per_round × settle_batch_size`; varsayılan sınırsız (M7.6.2 davranışı) |
+| Çıktı | `citrus exchange metrics [--days] [--json] [--out]`, `citrus bots sandbox --metrics`, `GET /exchange/metrics?days&crop&grade&lot` (motor olmadan da çalışır), /borsa'da "Piyasa kalitesi" kartı (bugün / 7 gün) |
+| Aynılık | Aynılık testi canlı bantla kum havuzu bandının defter içeriklerini ve işlem düzeyi ölçülerini karşılaştırır |

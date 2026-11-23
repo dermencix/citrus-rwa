@@ -2020,6 +2020,106 @@
         }
       }
     },
+    "/exchange/metrics": {
+      "get": {
+        "tags": [
+          "exchange"
+        ],
+        "summary": "Metrics",
+        "description": "Market quality (M7.6.3) of the last `days` sim days (0: all): from the engine's log and the\noperator's fills; works without the engine. Products, then lots; filtered by crop, grade, lot.",
+        "operationId": "metrics_exchange_metrics_get",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 3650,
+              "minimum": 0,
+              "default": 7,
+              "title": "Days"
+            }
+          },
+          {
+            "name": "crop",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Crop"
+            }
+          },
+          {
+            "name": "grade",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 255,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Grade"
+            }
+          },
+          {
+            "name": "lot",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lot"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExchangeMetricsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/accounts/{address}/portfolio": {
       "get": {
         "tags": [
@@ -3237,6 +3337,93 @@
         ],
         "title": "EvidenceOut"
       },
+      "ExchangeMetricsOut": {
+        "properties": {
+          "unit": {
+            "type": "string",
+            "enum": [
+              "second",
+              "event",
+              "round"
+            ],
+            "title": "Unit"
+          },
+          "window": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Window"
+          },
+          "since_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since Day"
+          },
+          "today": {
+            "type": "integer",
+            "title": "Today"
+          },
+          "horizons": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Horizons"
+          },
+          "participant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participant"
+          },
+          "orders": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Orders"
+          },
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/ProductQualityOut"
+            },
+            "type": "array",
+            "title": "Products"
+          },
+          "lots": {
+            "items": {
+              "$ref": "#/components/schemas/LotQualityOut"
+            },
+            "type": "array",
+            "title": "Lots"
+          }
+        },
+        "type": "object",
+        "required": [
+          "unit",
+          "window",
+          "since_day",
+          "today",
+          "horizons",
+          "participant",
+          "orders",
+          "products",
+          "lots"
+        ],
+        "title": "ExchangeMetricsOut"
+      },
       "FarmOperationIn": {
         "properties": {
           "day": {
@@ -4438,6 +4625,307 @@
         ],
         "title": "LotOut"
       },
+      "LotQualityOut": {
+        "properties": {
+          "observed": {
+            "type": "number",
+            "title": "Observed"
+          },
+          "two_sided_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Two Sided Share"
+          },
+          "one_sided_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "One Sided Share"
+          },
+          "empty_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Empty Share"
+          },
+          "spread_bps": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Spread Bps"
+          },
+          "depth_best_kg": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Depth Best Kg"
+          },
+          "depth_band_kg": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Depth Band Kg"
+          },
+          "cost_bps": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Cost Bps"
+          },
+          "trades": {
+            "type": "integer",
+            "title": "Trades"
+          },
+          "volume_kg": {
+            "type": "number",
+            "title": "Volume Kg"
+          },
+          "volume_sim": {
+            "type": "number",
+            "title": "Volume Sim"
+          },
+          "effective_spread_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Spread Bps"
+          },
+          "quoted_trades": {
+            "type": "integer",
+            "title": "Quoted Trades"
+          },
+          "realized": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Realized"
+          },
+          "slippage_bps": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Slippage Bps"
+          },
+          "fill_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Ratio"
+          },
+          "taker_orders": {
+            "type": "integer",
+            "title": "Taker Orders"
+          },
+          "price_vs_ref_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Vs Ref Bps"
+          },
+          "amihud": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amihud"
+          },
+          "maker_share": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Maker Share"
+          },
+          "taker_share": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Taker Share"
+          },
+          "participant_presence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participant Presence"
+          },
+          "participant_at_best": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participant At Best"
+          },
+          "latency": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Latency"
+          },
+          "busted_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Busted Share"
+          },
+          "unsettled": {
+            "type": "integer",
+            "title": "Unsettled"
+          },
+          "lot_id": {
+            "type": "integer",
+            "title": "Lot Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "observed",
+          "two_sided_share",
+          "one_sided_share",
+          "empty_share",
+          "spread_bps",
+          "depth_best_kg",
+          "depth_band_kg",
+          "cost_bps",
+          "trades",
+          "volume_kg",
+          "volume_sim",
+          "effective_spread_bps",
+          "quoted_trades",
+          "realized",
+          "slippage_bps",
+          "fill_ratio",
+          "taker_orders",
+          "price_vs_ref_bps",
+          "amihud",
+          "maker_share",
+          "taker_share",
+          "participant_presence",
+          "participant_at_best",
+          "latency",
+          "busted_share",
+          "unsettled",
+          "lot_id"
+        ],
+        "title": "LotQualityOut"
+      },
       "MeOut": {
         "properties": {
           "address": {
@@ -5107,6 +5595,312 @@
           "fatal"
         ],
         "title": "ProblemOut"
+      },
+      "ProductQualityOut": {
+        "properties": {
+          "observed": {
+            "type": "number",
+            "title": "Observed"
+          },
+          "two_sided_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Two Sided Share"
+          },
+          "one_sided_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "One Sided Share"
+          },
+          "empty_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Empty Share"
+          },
+          "spread_bps": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Spread Bps"
+          },
+          "depth_best_kg": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Depth Best Kg"
+          },
+          "depth_band_kg": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Depth Band Kg"
+          },
+          "cost_bps": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Cost Bps"
+          },
+          "trades": {
+            "type": "integer",
+            "title": "Trades"
+          },
+          "volume_kg": {
+            "type": "number",
+            "title": "Volume Kg"
+          },
+          "volume_sim": {
+            "type": "number",
+            "title": "Volume Sim"
+          },
+          "effective_spread_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Spread Bps"
+          },
+          "quoted_trades": {
+            "type": "integer",
+            "title": "Quoted Trades"
+          },
+          "realized": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Realized"
+          },
+          "slippage_bps": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Slippage Bps"
+          },
+          "fill_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Ratio"
+          },
+          "taker_orders": {
+            "type": "integer",
+            "title": "Taker Orders"
+          },
+          "price_vs_ref_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Vs Ref Bps"
+          },
+          "amihud": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amihud"
+          },
+          "maker_share": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Maker Share"
+          },
+          "taker_share": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Taker Share"
+          },
+          "participant_presence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participant Presence"
+          },
+          "participant_at_best": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participant At Best"
+          },
+          "latency": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Latency"
+          },
+          "busted_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Busted Share"
+          },
+          "unsettled": {
+            "type": "integer",
+            "title": "Unsettled"
+          },
+          "crop_id": {
+            "type": "integer",
+            "title": "Crop Id"
+          },
+          "grade": {
+            "type": "integer",
+            "title": "Grade"
+          }
+        },
+        "type": "object",
+        "required": [
+          "observed",
+          "two_sided_share",
+          "one_sided_share",
+          "empty_share",
+          "spread_bps",
+          "depth_best_kg",
+          "depth_band_kg",
+          "cost_bps",
+          "trades",
+          "volume_kg",
+          "volume_sim",
+          "effective_spread_bps",
+          "quoted_trades",
+          "realized",
+          "slippage_bps",
+          "fill_ratio",
+          "taker_orders",
+          "price_vs_ref_bps",
+          "amihud",
+          "maker_share",
+          "taker_share",
+          "participant_presence",
+          "participant_at_best",
+          "latency",
+          "busted_share",
+          "unsettled",
+          "crop_id",
+          "grade"
+        ],
+        "title": "ProductQualityOut"
       },
       "ProvenanceOut": {
         "properties": {

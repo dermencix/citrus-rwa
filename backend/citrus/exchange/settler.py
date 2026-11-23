@@ -22,6 +22,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from functools import cache
 from typing import Any, NoReturn
 
@@ -154,6 +155,11 @@ def _engine_order(o: dict[str, Any]) -> tuple[Order, bytes]:
 # ---------------------------------------------------------------------------- the operator
 
 
+def _now() -> datetime:
+    """The operator's wall clock, for the settlement latency measures (M7.6.3)."""
+    return datetime.now(UTC)
+
+
 class Settler:
     def __init__(
         self,
@@ -281,6 +287,7 @@ class Settler:
                             price_per_gram=int(f["price_per_gram"]),
                             fee_preview=int(f["fee_preview"]),
                             status="busted" if f["busted"] else "matched",
+                            seen_at=_now(),
                         )
                     )
                 report.new_fills += len(page)
@@ -348,6 +355,9 @@ class Settler:
             except Exception as exc:
                 self._fail(s, batch, f"settle refused by the node: {exc}")
             batch.tx_hash, batch.status = str(tx_hash).lower(), "sent"
+            sent = _now()
+            for f in s.scalars(select(SpotFill).where(SpotFill.batch_id == batch_id)):
+                f.sent_at = f.sent_at or sent
 
     def _batch_size(self, s: Any, batch_id: int) -> int:
         return int(
@@ -358,7 +368,7 @@ class Settler:
         """A whole `settle` that cannot go through is an operator bug: put the fills back, stop."""
         batch.status = "failed"
         for f in s.scalars(select(SpotFill).where(SpotFill.batch_id == batch.batch_id)):
-            f.status, f.batch_id, f.batch_index = "matched", None, None
+            f.status, f.batch_id, f.batch_index, f.sent_at = "matched", None, None, None
         s.commit()
         raise SettleError(f"batch {batch.batch_id}: {why}")
 
@@ -394,12 +404,14 @@ class Settler:
                 raise SettleError(
                     f"batch {batch_id}: {len(fills)} fill(s) but {len(results)} result(s) in {batch.tx_hash}"
                 )
+            done_at, block = _now(), raw_int(receipt["blockNumber"])
             for f, d in zip(fills, results, strict=True):
                 if (d.args["makerHash"], d.args["takerHash"]) != (f.maker_hash, f.taker_hash):
                     raise SettleError(f"batch {batch_id}: result {d.log_index} is not fill {f.fill_id}")
                 f.tx_hash = batch.tx_hash
                 if f.status in ("settled", "busted"):
                     continue
+                f.settled_at, f.settled_block = f.settled_at or done_at, block
                 if d.event_name == "Settled":
                     f.status = "settled"
                     report.settled += 1

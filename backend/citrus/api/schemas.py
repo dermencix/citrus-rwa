@@ -779,3 +779,61 @@ class SpotFillOut(BaseModel):
     tx_hash: str | None
     error_name: str | None
     culprit: str | None
+
+
+# ---------------------------------------------------------------------------- market quality (M7.6.3)
+
+Measure = float | None
+
+
+class MarketQualityOut(BaseModel):
+    """The measures of a product or a lot (citrus.exchange.metrics.measures.Quality). Shares are
+    0..1, spreads and costs bps, depth kg, times in the tape's unit; None where undefined."""
+
+    observed: float
+    two_sided_share: Measure
+    one_sided_share: Measure
+    empty_share: Measure
+    spread_bps: dict[str, Measure]  # mean, median, p90
+    depth_best_kg: dict[str, Measure]  # bid, ask
+    depth_band_kg: dict[str, dict[str, Measure]]  # band (bps) -> bid, ask
+    cost_bps: dict[str, dict[str, Measure]]  # size (kg) -> buy, sell, round_trip, fillable_share
+    trades: int
+    volume_kg: float
+    volume_sim: float
+    effective_spread_bps: Measure
+    quoted_trades: int
+    realized: dict[str, dict[str, Measure]]  # horizon -> realized_bps, impact_bps, effective_bps, n
+    slippage_bps: dict[str, Measure]  # vs_mid, vs_best, vs_ref
+    fill_ratio: Measure
+    taker_orders: int
+    price_vs_ref_bps: Measure
+    amihud: Measure
+    maker_share: dict[str, float]
+    taker_share: dict[str, float]
+    participant_presence: Measure
+    participant_at_best: Measure
+    latency: dict[str, dict[str, Measure]]  # stage -> p50, p95, max, n
+    busted_share: Measure
+    unsettled: int
+
+
+class ProductQualityOut(MarketQualityOut):
+    crop_id: int
+    grade: int
+
+
+class LotQualityOut(MarketQualityOut):
+    lot_id: int
+
+
+class ExchangeMetricsOut(BaseModel):
+    unit: Literal["second", "event", "round"]  # event: rows without a clock in the window
+    window: list[float]  # start and end, in the unit
+    since_day: int | None
+    today: int
+    horizons: list[float]
+    participant: str | None  # the market maker whose presence is measured
+    orders: dict[str, int]  # placed, cancelled, rejected
+    products: list[ProductQualityOut]
+    lots: list[LotQualityOut]

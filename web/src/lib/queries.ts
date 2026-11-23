@@ -265,6 +265,14 @@ export const useMySpotOrders = (trader: string | undefined, state: "open" | "all
       unwrap(api.GET("/exchange/orders", { params: { query: { trader: trader ?? "", state } } })),
   });
 
+/** Market quality of the exchange over the last `days` sim days (M7.6.3): a statistic, refreshed slowly. */
+export const useExchangeMetrics = (days: number) =>
+  useQuery({
+    queryKey: [...EXCHANGE_KEY, "metrics", days],
+    refetchInterval: 30_000,
+    queryFn: () => unwrap(api.GET("/exchange/metrics", { params: { query: { days } } })),
+  });
+
 export const useSpotFills = (filter: { lot?: number; trader?: string }, live = false) =>
   useQuery({
     queryKey: [...EXCHANGE_KEY, "fills", filter],

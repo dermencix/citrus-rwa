@@ -593,6 +593,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/exchange/metrics": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Metrics
+     * @description Market quality (M7.6.3) of the last `days` sim days (0: all): from the engine's log and the
+     *     operator's fills; works without the engine. Products, then lots; filtered by crop, grade, lot.
+     */
+    get: operations["metrics_exchange_metrics_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/accounts/{address}/portfolio": {
     parameters: {
       query?: never;
@@ -1080,6 +1101,32 @@ export interface components {
       /** Report Hash */
       report_hash: string;
     };
+    /** ExchangeMetricsOut */
+    ExchangeMetricsOut: {
+      /**
+       * Unit
+       * @enum {string}
+       */
+      unit: "second" | "event" | "round";
+      /** Window */
+      window: number[];
+      /** Since Day */
+      since_day: number | null;
+      /** Today */
+      today: number;
+      /** Horizons */
+      horizons: number[];
+      /** Participant */
+      participant: string | null;
+      /** Orders */
+      orders: {
+        [key: string]: number;
+      };
+      /** Products */
+      products: components["schemas"]["ProductQualityOut"][];
+      /** Lots */
+      lots: components["schemas"]["LotQualityOut"][];
+    };
     /** FarmOperationIn */
     FarmOperationIn: {
       /** Day */
@@ -1480,6 +1527,89 @@ export interface components {
       /** Claimed Grams */
       claimed_grams: number;
     };
+    /** LotQualityOut */
+    LotQualityOut: {
+      /** Observed */
+      observed: number;
+      /** Two Sided Share */
+      two_sided_share: number | null;
+      /** One Sided Share */
+      one_sided_share: number | null;
+      /** Empty Share */
+      empty_share: number | null;
+      /** Spread Bps */
+      spread_bps: {
+        [key: string]: number | null;
+      };
+      /** Depth Best Kg */
+      depth_best_kg: {
+        [key: string]: number | null;
+      };
+      /** Depth Band Kg */
+      depth_band_kg: {
+        [key: string]: {
+          [key: string]: number | null;
+        };
+      };
+      /** Cost Bps */
+      cost_bps: {
+        [key: string]: {
+          [key: string]: number | null;
+        };
+      };
+      /** Trades */
+      trades: number;
+      /** Volume Kg */
+      volume_kg: number;
+      /** Volume Sim */
+      volume_sim: number;
+      /** Effective Spread Bps */
+      effective_spread_bps: number | null;
+      /** Quoted Trades */
+      quoted_trades: number;
+      /** Realized */
+      realized: {
+        [key: string]: {
+          [key: string]: number | null;
+        };
+      };
+      /** Slippage Bps */
+      slippage_bps: {
+        [key: string]: number | null;
+      };
+      /** Fill Ratio */
+      fill_ratio: number | null;
+      /** Taker Orders */
+      taker_orders: number;
+      /** Price Vs Ref Bps */
+      price_vs_ref_bps: number | null;
+      /** Amihud */
+      amihud: number | null;
+      /** Maker Share */
+      maker_share: {
+        [key: string]: number;
+      };
+      /** Taker Share */
+      taker_share: {
+        [key: string]: number;
+      };
+      /** Participant Presence */
+      participant_presence: number | null;
+      /** Participant At Best */
+      participant_at_best: number | null;
+      /** Latency */
+      latency: {
+        [key: string]: {
+          [key: string]: number | null;
+        };
+      };
+      /** Busted Share */
+      busted_share: number | null;
+      /** Unsettled */
+      unsettled: number;
+      /** Lot Id */
+      lot_id: number;
+    };
     /** MeOut */
     MeOut: {
       /** Address */
@@ -1725,6 +1855,91 @@ export interface components {
       message: string;
       /** Fatal */
       fatal: boolean;
+    };
+    /** ProductQualityOut */
+    ProductQualityOut: {
+      /** Observed */
+      observed: number;
+      /** Two Sided Share */
+      two_sided_share: number | null;
+      /** One Sided Share */
+      one_sided_share: number | null;
+      /** Empty Share */
+      empty_share: number | null;
+      /** Spread Bps */
+      spread_bps: {
+        [key: string]: number | null;
+      };
+      /** Depth Best Kg */
+      depth_best_kg: {
+        [key: string]: number | null;
+      };
+      /** Depth Band Kg */
+      depth_band_kg: {
+        [key: string]: {
+          [key: string]: number | null;
+        };
+      };
+      /** Cost Bps */
+      cost_bps: {
+        [key: string]: {
+          [key: string]: number | null;
+        };
+      };
+      /** Trades */
+      trades: number;
+      /** Volume Kg */
+      volume_kg: number;
+      /** Volume Sim */
+      volume_sim: number;
+      /** Effective Spread Bps */
+      effective_spread_bps: number | null;
+      /** Quoted Trades */
+      quoted_trades: number;
+      /** Realized */
+      realized: {
+        [key: string]: {
+          [key: string]: number | null;
+        };
+      };
+      /** Slippage Bps */
+      slippage_bps: {
+        [key: string]: number | null;
+      };
+      /** Fill Ratio */
+      fill_ratio: number | null;
+      /** Taker Orders */
+      taker_orders: number;
+      /** Price Vs Ref Bps */
+      price_vs_ref_bps: number | null;
+      /** Amihud */
+      amihud: number | null;
+      /** Maker Share */
+      maker_share: {
+        [key: string]: number;
+      };
+      /** Taker Share */
+      taker_share: {
+        [key: string]: number;
+      };
+      /** Participant Presence */
+      participant_presence: number | null;
+      /** Participant At Best */
+      participant_at_best: number | null;
+      /** Latency */
+      latency: {
+        [key: string]: {
+          [key: string]: number | null;
+        };
+      };
+      /** Busted Share */
+      busted_share: number | null;
+      /** Unsettled */
+      unsettled: number;
+      /** Crop Id */
+      crop_id: number;
+      /** Grade */
+      grade: number;
     };
     /** ProvenanceOut */
     ProvenanceOut: {
@@ -3297,6 +3512,40 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["SpotFillOut"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  metrics_exchange_metrics_get: {
+    parameters: {
+      query?: {
+        days?: number;
+        crop?: number | null;
+        grade?: number | null;
+        lot?: number | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ExchangeMetricsOut"];
         };
       };
       /** @description Validation Error */

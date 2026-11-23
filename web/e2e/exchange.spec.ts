@@ -87,10 +87,20 @@ test("Mehmet takes it at the best price; the operator settles it on chain", asyn
     `/exchange/fills?trader=${ADDR.mehmet}`,
   );
   expect(fills.map((f) => [f.status, f.amount])).toEqual([["settled", 5_000]]);
-  const portfolio = await api<{ lots: { lot_id: number; balance: number }[] }>(
-    `/accounts/${ADDR.mehmet}/portfolio`,
-  );
-  expect(portfolio.lots.find((l) => l.lot_id === 1)?.balance).toBe(5_000);
+  // "Settled" is the operator's word; the balance shows once the indexer has the block too.
+  await expect
+    .poll(async () => {
+      const portfolio = await api<{ lots: { lot_id: number; balance: number }[] }>(
+        `/accounts/${ADDR.mehmet}/portfolio`,
+      );
+      return portfolio.lots.find((l) => l.lot_id === 1)?.balance;
+    })
+    .toBe(5_000);
+
+  // M7.6.3: the market quality card counts the trade and its settlement time in seconds.
+  const quality = page.getByTestId("market-quality");
+  await expect(quality).toContainText(/İşlem · hacim\s*1 · 5,0 kg/);
+  await expect(quality).toContainText(/Uzlaşma \(p50 \/ p95\)\s*[\d,]+ sn/);
 });
 
 test("Ayşe cancels one order in the engine and one on chain", async () => {

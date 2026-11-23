@@ -48,6 +48,7 @@ from citrus.bots.common import (
     taker_fee,
 )
 from citrus.exchange.checks import buy_cost
+from citrus.exchange.metrics.tape import BookOrder, BookState, Settlement, TakerOrder, Tape, Trade
 from citrus.exchange.order import BUY, MIN_ORDER_GRAMS, PRICE_TICK, SELL
 
 SIM = 10**18
@@ -100,7 +101,11 @@ class SandboxConfig:
     hal_budget_wei: int = 10**6 * SIM
     rounds_per_day: int = 12
     fee_bps: int = 100
-    settle_delay_rounds: int = 1
+    settle_delay_rounds: int = 1  # the earliest a fill settles: this many rounds after its match
+    # The operator's capacity: at most this many batches of `settle_batch_size` fills a round
+    # (None: no limit, every due fill settles). Beyond it fills queue, first matched first settled.
+    settle_batches_per_round: int | None = None
+    settle_batch_size: int = 50
     forecast_days: int = 0  # > 0: an oracle forecast of the reference this many days ahead
     start_day: int = 0  # the first day's number (a chain's SimClock day, to mirror it); prices and
     # shocks count days from here
@@ -206,6 +211,9 @@ class Sandbox:
         self.trades: dict[int, list[int]] = {lot.lot_id: [] for lot in config.lots}
         self.lots = {lot.lot_id: lot for lot in config.lots}
         self._seq = 0
+        self.tape = Tape("round", float(self.round), float(self.round))
+        self._snapped: set[int] = set()  # lots whose book the tape has seen open
+        self.max_queue = 0  # the most fills waiting for the operator at once
         self.initial_sim = sum(a.sim for a in self.accounts.values()) + self.hal_budget
         self.endowed: dict[int, int] = {}
         for lot in config.lots:
@@ -361,15 +369,41 @@ class Sandbox:
         if code:
             self.rejections.append(Rejection(self.day, self.round, trader, code))
             self.events.append(Event(self.day, self.round, trader, "place", detail, code))
+            self.tape.rejected += 1
             return "!" + code
         self._seq += 1
         h = f"o{self._seq}"
         o = _Order(h, trader, lot_id, side, price, amount, valid_until, post_only, self._seq, amount)
         self.orders[h] = o
         self.events.append(Event(self.day, self.round, trader, "place", {**detail, "hash": h}, "accepted"))
-        self._match(o)
+        self.tape.placed += 1
+        bid, ask = self._best(lot_id, BUY), self._best(lot_id, SELL)
+        arrival = (bid.price if bid else None, ask.price if ask else None)
+        fills_before = len(self.fills)
+        self._match(o, arrival)
         if o.status == "open" and o.remaining > 0:
             self._rest(o)
+        mine = self.fills[fills_before:]
+        if mine:
+            lot = self.lots[lot_id]
+            self.tape.takers.append(
+                TakerOrder(
+                    float(self.round),
+                    self._seq,
+                    lot_id,
+                    (lot.crop_id, lot.grade),
+                    trader,
+                    side,
+                    price,
+                    amount,
+                    sum(f.amount for f in mine),
+                    sum(f.amount * f.price for f in mine),
+                    arrival[0],
+                    arrival[1],
+                    self.ref(lot.crop_id, lot.grade),
+                )
+            )
+        self._snap(lot_id)
         return h
 
     def _check(
@@ -429,7 +463,7 @@ class Sandbox:
         if o.order_hash in book:
             book.remove(o.order_hash)
 
-    def _match(self, taker: _Order) -> None:
+    def _match(self, taker: _Order, arrival: tuple[int | None, int | None] = (None, None)) -> None:
         other = SELL if taker.side == BUY else BUY
         while taker.status == "open" and taker.remaining > 0:
             maker = self._best(taker.lot_id, other)
@@ -469,6 +503,25 @@ class Sandbox:
                     self.round + self.config.settle_delay_rounds,
                 )
             )
+            lot = self.lots[taker.lot_id]
+            self.tape.trades.append(
+                Trade(
+                    float(self.round),
+                    self._seq,
+                    len(self.fills) - 1,
+                    taker.lot_id,
+                    (lot.crop_id, lot.grade),
+                    self.day,
+                    taker.side,
+                    maker.price,
+                    amount,
+                    maker.trader,
+                    taker.trader,
+                    arrival[0],
+                    arrival[1],
+                    self.ref(lot.crop_id, lot.grade),
+                )
+            )
 
     def cancel(self, trader: str, order_hash: str) -> str:
         o = self.orders.get(order_hash)
@@ -478,15 +531,20 @@ class Sandbox:
             o.status = "cancelled"
             self._unbook(o)
             outcome = "ok"
+            self.tape.cancelled += 1
+            self._snap(o.lot_id)
         self.events.append(Event(self.day, self.round, trader, "cancel", {"hash": order_hash}, outcome))
         return outcome
 
     # ------------------------------------------------------------------ settlement and the Hal
 
     def _settle_due(self) -> None:
-        for f in self.fills:
-            if f.status != "matched" or f.due_round > self.round:
-                continue
+        due = [f for f in self.fills if f.status == "matched" and f.due_round <= self.round]
+        self.max_queue = max(self.max_queue, len(due))
+        cap = self.config.settle_batches_per_round
+        if cap is not None:
+            due = due[: cap * self.config.settle_batch_size]
+        for f in due:
             buyer, seller = self.accounts[f.buyer], self.accounts[f.seller]
             total = f.price * f.amount
             taker_buys = f.maker_side == SELL
@@ -500,6 +558,8 @@ class Sandbox:
                     if o.trader == culprit and o.status == "open":
                         o.status = "stale"
                         self._unbook(o)
+                        self._snap(o.lot_id)
+                self._settled(f)
                 continue
             buyer.sim -= pays
             seller.sim += gets
@@ -510,6 +570,15 @@ class Sandbox:
             buyer.bought[f.lot_id] = (grams + f.amount, paid + total)
             f.status = "settled"
             self.trades[f.lot_id].append(f.price)
+            self._settled(f)
+
+    def _settled(self, f: Fill) -> None:
+        lot = self.lots[f.lot_id]
+        t = float(self.round)
+        product = (lot.crop_id, lot.grade)
+        self.tape.settlements.append(
+            Settlement(f.fill_id, f.lot_id, product, float(f.round), float(f.round), t, t, f.status)
+        )
 
     def sell_to_hal(self, trader: str, lot_id: int, grams: int, min_price: int) -> str:
         lot = self.lots[lot_id]
@@ -557,9 +626,74 @@ class Sandbox:
             self.rejections.append(Rejection(self.day, self.round, trader, f"hal:{outcome}"))
         return outcome
 
+    # ------------------------------------------------------------------ the tape
+
+    def _snap(self, lot_id: int, *, open_: bool = True) -> None:
+        """Records the lot's book as it is now (M7.6.3)."""
+        lot = self.lots[lot_id]
+
+        def side(s: int) -> tuple[BookOrder, ...]:
+            return tuple(
+                BookOrder(self.orders[h].price, self.orders[h].remaining, self.orders[h].trader)
+                for h in self.books[lot_id][s]
+            )
+
+        self.tape.books.append(
+            BookState(
+                float(self.round),
+                len(self.tape.books),
+                lot_id,
+                (lot.crop_id, lot.grade),
+                side(BUY) if open_ else (),
+                side(SELL) if open_ else (),
+                self.ref(lot.crop_id, lot.grade),
+                open_,
+            )
+        )
+        if open_:
+            self._snapped.add(lot_id)
+        else:
+            self._snapped.discard(lot_id)
+
+    def _snap_openings(self) -> None:
+        for lot in sorted(self.lots.values(), key=lambda x: x.lot_id):
+            if self._active(lot) and lot.lot_id not in self._snapped:
+                self._snap(lot.lot_id)
+
+    def tape_now(self) -> Tape:
+        """The tape so far (a copy): the last book states last until now; fills not settled yet
+        are listed as matched."""
+        waiting = [
+            Settlement(
+                f.fill_id,
+                f.lot_id,
+                (self.lots[f.lot_id].crop_id, self.lots[f.lot_id].grade),
+                float(f.round),
+                float(f.round),
+                None,
+                None,
+                "matched",
+            )
+            for f in self.fills
+            if f.status == "matched"
+        ]
+        return Tape(
+            self.tape.unit,
+            self.tape.start_t,
+            float(self.round),
+            list(self.tape.books),
+            list(self.tape.trades),
+            list(self.tape.takers),
+            list(self.tape.settlements) + waiting,
+            self.tape.placed,
+            self.tape.cancelled,
+            self.tape.rejected,
+        )
+
     # ------------------------------------------------------------------ the clock
 
     def run_round(self) -> None:
+        self._snap_openings()
         market = self.market_view()
         n = len(self.bots)
         order = self.bots[self.round % n :] + self.bots[: self.round % n] if n else []
@@ -585,6 +719,7 @@ class Sandbox:
         self._settle_due()
         self.day += 1
         self.hal_bought = {k: h.background_g for k, h in self.config.hal.items()}
+        touched: set[int] = set()
         for o in self.orders.values():
             if o.status != "open":
                 continue
@@ -592,6 +727,14 @@ class Sandbox:
             if lot.expiry_day < self.day or o.valid_until < self.day:
                 o.status = "expired"
                 self._unbook(o)
+                touched.add(o.lot_id)
+        for lot_id in sorted(touched | self._snapped):
+            lot = self.lots[lot_id]
+            if lot.expiry_day < self.day:
+                if lot_id in self._snapped:
+                    self._snap(lot_id, open_=False)
+            elif lot_id in touched:
+                self._snap(lot_id)
 
     def run(self, days: int | None = None) -> SandboxResult:
         for _ in range(self.config.days if days is None else days):
@@ -623,6 +766,16 @@ class Sandbox:
             if lot.expiry_day >= self.day:
                 value += grams * self.ref(lot.crop_id, lot.grade)
         return value
+
+    def metrics(self, **kwargs: Any) -> dict[str, Any]:
+        """The market quality measures of the run so far (M7.6.3): horizons of one round and one
+        day; the market maker's presence when a bot is named "mm"."""
+        from citrus.exchange.metrics.report import measure
+
+        options: dict[str, Any] = {"horizons": (1, self.config.rounds_per_day)}
+        if any(b.name == "mm" for b in self.bots):
+            options["participant"] = "mm"
+        return measure(self.tape_now(), **{**options, **kwargs})
 
     def result(self) -> SandboxResult:
         consumed = spoiled = 0
@@ -755,6 +908,12 @@ def parse_sandbox(raw: dict[str, Any], *, seed: int | None = None, days: int | N
         rounds_per_day=int(market.get("rounds_per_day", 12)),
         fee_bps=int(market.get("fee_bps", 100)),
         settle_delay_rounds=int(market.get("settle_delay_rounds", 1)),
+        settle_batches_per_round=(
+            int(market["settle_batches_per_round"])
+            if market.get("settle_batches_per_round") is not None
+            else None
+        ),
+        settle_batch_size=int(market.get("settle_batch_size", 50)),
         forecast_days=int(market.get("forecast_days", 0)),
     )
     run_seed = int(raw.get("seed", 0)) if seed is None else seed

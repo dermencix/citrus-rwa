@@ -5,6 +5,7 @@ The engine (`engine/`) holds the orders; the API checks an order against the ind
 table: the engine logs what it accepts, `citrus settle` settles the fills.
 """
 
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
@@ -18,6 +19,7 @@ from citrus.config import Settings, get_settings
 from citrus.db.models import SpotFill, SpotOrderState
 from citrus.exchange.checks import Context, check_order
 from citrus.exchange.engine_client import EngineClient, EngineError
+from citrus.exchange.metrics.live import live_quality
 from citrus.exchange.order import Order
 
 router = APIRouter(prefix="/exchange", tags=["exchange"])
@@ -228,3 +230,23 @@ def fills(
         )
         for f in rows
     ]
+
+
+@router.get("/metrics")
+def metrics(
+    db: Db,
+    days: Annotated[int, Query(ge=0, le=3_650)] = 7,
+    crop: Annotated[int | None, Query(ge=0, le=65_535)] = None,
+    grade: Annotated[int | None, Query(ge=0, le=255)] = None,
+    lot: Annotated[int | None, Query(ge=0, le=UINT256_MAX)] = None,
+) -> schemas.ExchangeMetricsOut:
+    """Market quality (M7.6.3) of the last `days` sim days (0: all): from the engine's log and the
+    operator's fills; works without the engine. Products, then lots; filtered by crop, grade, lot."""
+    _, out = live_quality(db, today=today(db), days=days or None, now=datetime.now(UTC))
+    out["products"] = [
+        p
+        for p in out["products"]
+        if (crop is None or p["crop_id"] == crop) and (grade is None or p["grade"] == grade)
+    ]
+    out["lots"] = [x for x in out["lots"] if lot is None or x["lot_id"] == lot]
+    return schemas.ExchangeMetricsOut.model_validate(out)

@@ -23,7 +23,7 @@ from citrus.api.deps import get_db, get_deployment, request_session
 from citrus.api.routers.exchange import get_engine_client
 from citrus.chain.registry import Registry, rpc, send_transaction
 from citrus.config import REPO_ROOT, Settings
-from citrus.db.models import LotBalance, SimAllowance, SpotFill, SpotOrderState
+from citrus.db.models import EngineLog, LotBalance, SimAllowance, SpotFill, SpotOrderState
 from citrus.db.session import session_scope
 from citrus.devtools.anvil import LocalChain, free_port
 from citrus.exchange.engine_client import EngineClient
@@ -186,6 +186,10 @@ def test_end_to_end(stack: Stack, engine: Engine) -> None:
         assert allowance is not None and int(allowance.amount) == 1_000 * SIM - total - fee
         fill = s.scalars(select(SpotFill)).one()
         assert (fill.status, fill.maker_hash) == ("settled", h(registry, ask))
+        # M7.6.3: the operator's stage times and the engine log's database clock.
+        assert fill.seen_at and fill.sent_at and fill.settled_at and fill.settled_block
+        assert fill.seen_at <= fill.sent_at <= fill.settled_at
+        assert all(row.logged_at is not None for row in s.scalars(select(EngineLog)))
     fills = api.get("/exchange/fills?trader=" + MEHMET).json()
     assert [(f["status"], f["amount"]) for f in fills] == [("settled", 10_000)]
     order = api.get(f"/exchange/orders/{h(registry, bid)}").json()

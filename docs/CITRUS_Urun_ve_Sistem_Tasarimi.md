@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.18 (M7.6.2 trader botları)  
+**Sürüm:** 0.19 (M7.6.3 piyasa kalitesi ölçümleri)  
 **Tarih:** 21 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -608,6 +608,8 @@ M7.3 ile eklenen (O, yalnızca Rust motoru yazar): `engine_log` (`seq`, `command
 
 M7.4 ile eklenenler ([ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md)): `sim_allowances` (P; MockSIM allowance, harcamalar pazarın ve borsanın event'lerinden düşülür), `spot_fills` (O; motorun dolumu ve uzlaşma durumu: matched → sending → settled | busted, tx, hata adı, suçlu), `spot_settle_batches` (O; operatörün `settle` işlemleri ve nonce'ları), `exchange_bridge_state` (O; deployment kimliği ve zincir iptali cursor'ı). Bu O tablolarını yalnızca `citrus settle` yazar. Planlanan `spot_orders` yapılmadı: emir durumunun tek kaynağı motordur, API onu motordan okur.
 
+M7.6.3 ile eklenen sütunlar: `engine_log.logged_at` (veritabanının ekleme saati, `DEFAULT now()`; motor saat okumaz) ve `spot_fills.seen_at / sent_at / settled_at / settled_block` (operatörün aşama zamanları). İkisi de yalnızca piyasa kalitesi ölçümleri için okunur (`citrus/exchange/metrics/live.py`).
+
 Ağaç değerlemesi ile eklenenler (ADR-0008): `valuation_bases` (ürün × SimClock günü: sıradaki sezonun kg başına değeri ve kötü %10'u, senaryo sayısı, fiyat yılları, girdi özeti, iskonto oranı, ufuk, pay) ve `tree_valuations` (ağaç × gün: sezon başına beklenen gram ve hak sahibinin net SIM-wei payı). Yalnızca `citrus simulate` yazar; API okur.
 
 M6.4 ile eklenenler: `harvest_recommendations` (ürün × pazarlama yılı başına hasat önerisi: karar günü, model sürümü, girdi özeti, λ ızgarasındaki bölmeler ve sezon kapanınca gerçekleşen gün değerleri) ve `harvest_recommendation_days` (gün başına E, kötü %10/%5, kayıp olasılığı, açıklama bileşenleri). Yalnızca `citrus simulate` ve `citrus plan track`/`demo` yazar.
@@ -924,6 +926,16 @@ Kum havuzu (`citrus bots sandbox`): motor ve API kurallarıyla bellekte borsa; g
 
 Ayrıntılar: [m7-6-2-trader-botlari.md](research/m7-6-2-trader-botlari.md).
 
+*M7.6.3 durumu:* ✅ Piyasa kalitesi ölçümleri (`citrus/exchange/metrics/`).
+- **Ölçüler:** varlık (iki taraflı / tek taraflı / boş), kote spread, derinlik, boyuta göre işlem maliyeti (XLM), etkin / gerçekleşen spread ve fiyat etkisi, kayma, Amihud, etkinlik, piyasa yapıcı varlığı (RTS 8 tarzı), uzlaşma gecikmesi aşamaları.
+- **Kaynaklar:** kum havuzu ve canlı yığın (`engine_log` + operatör damgaları; yeni sütunlar `engine_log.logged_at`, `spot_fills.seen_at / sent_at / settled_at / settled_block`).
+- **Çıktı:** CLI, `/exchange/metrics`, /borsa'da "Piyasa kalitesi" kartı.
+- **Kum havuzu:** kapasiteli operatör kuyruğu.
+- **Doğrulama:** elle hesaplanmış bantlar, Hypothesis özellikleri ve gerçek motorla aynılık testi.
+- **Bulgu:** ince defterde asıl sorun stok ve derinlik. Piyasa yapıcı stoksuzken defter zamanın yalnız dörtte birinde iki taraflı.
+
+Ayrıntılar: [m7-6-3-piyasa-olcumleri.md](research/m7-6-3-piyasa-olcumleri.md).
+
 ### 13.2. Ek araştırma (isteğe bağlı)
 
 - Rust ile sıfırdan mini blockchain (blok, hash, Merkle tree, PoW/PoS kavramları); Citrus'tan ayrı bir eğitim projesi olarak.
@@ -1140,3 +1152,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.16 | 21 Kasım 2026 | M7.5 borsa arayüzü: `/borsa` sayfası, canlı derinlik, imzalı emir girişi, iptaller, güven notu; E2E'de motor ve operatör; ADR-0009 güncellendi |
 | 0.17 | 22 Kasım 2026 | M7.6 dört alt aşamaya bölündü; M7.6.1 piyasa yapıcı (`citrus/bots/`, `citrus bots`): Hal çapası, envanter çarpıtması, sermaye ve envanter sınırları, Hal'e çıkış; §13.2'ye ileri bot algoritmaları; ADR-0009 güncellendi |
 | 0.18 | 22 Kasım 2026 | M7.6.2 trader botları: heterojen trader (gürültü / temelci / momentumcu / bilgili), tüketici, Hal arbitrajcısı; ortak sınırlar, filo (`citrus bots run`), kum havuzu ve gerçek motorla aynılık testi, gerçekçilik testleri; Anvil 30 hesap; ADR-0009 güncellendi |
+| 0.19 | 22 Kasım 2026 | M7.6.3 piyasa kalitesi ölçümleri: bant + ölçüler (spread, derinlik, boyuta göre maliyet, etkin / gerçekleşen spread, kayma, Amihud, varlık, uzlaşma gecikmesi), kum havuzu ve canlı adaptör, `engine_log.logged_at` ve `spot_fills` damgaları, `citrus exchange metrics`, `/exchange/metrics`, /borsa kartı, kapasiteli operatör kuyruğu; ADR-0009 güncellendi |
