@@ -1595,6 +1595,8 @@ export interface components {
       };
       /** Participant Presence */
       participant_presence: number | null;
+      /** Participant Obligation */
+      participant_obligation: number | null;
       /** Participant At Best */
       participant_at_best: number | null;
       /** Latency */
@@ -1924,6 +1926,8 @@ export interface components {
       };
       /** Participant Presence */
       participant_presence: number | null;
+      /** Participant Obligation */
+      participant_obligation: number | null;
       /** Participant At Best */
       participant_at_best: number | null;
       /** Latency */

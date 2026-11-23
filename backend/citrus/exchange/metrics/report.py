@@ -23,6 +23,7 @@ def measure(tape: Tape, **kwargs: Any) -> dict[str, Any]:
     return {
         "unit": tape.unit,
         "window": [tape.start_t, tape.end_t],
+        "participant": kwargs.get("participant"),  # the market maker measured, if any
         "orders": {"placed": tape.placed, "cancelled": tape.cancelled, "rejected": tape.rejected},
         "products": [{"crop_id": p[0], "grade": p[1], **q.to_json()} for p, q in sorted(products.items())],
         "lots": [{"lot_id": lot, **q.to_json()} for lot, q in sorted(lots.items())],
@@ -53,6 +54,10 @@ def markdown(
         f"Uzlaşma p50 / p95 ({unit})",
         "Bozulan",
     ]
+    # §19: the market maker's RTS 8 style obligation, measured (only when a participant is given).
+    with_mm = any(q.participant_obligation is not None for q in products.values())
+    if with_mm:
+        header += ["MM varlığı · uyumu (≥ 10 kg)"]
     lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     for p, q in sorted(products.items()):
         name = (names or {}).get(p, f"ürün {p[0]} · kalite {p[1]}")
@@ -74,5 +79,7 @@ def markdown(
             f"{_num(lat.get('p50'), '.2f')} / {_num(lat.get('p95'), '.2f')}",
             _pct(q.busted_share),
         ]
+        if with_mm:
+            cells.append(f"{_pct(q.participant_presence)} · {_pct(q.participant_obligation)}")
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"

@@ -168,6 +168,26 @@ def test_market_maker_presence() -> None:
     q = quality(tape, participant="mm", max_spread_bps=500)
     assert q.participant_presence == pytest.approx(0.5)
     assert q.participant_at_best == pytest.approx(0.75)
+    assert q.participant_obligation == 0  # 1 kg a side: under the 10 kg minimum
+
+
+def test_market_maker_obligation_needs_the_minimum_size_at_its_best_prices() -> None:
+    # §19: two-sided within 500 bps with at least 10 kg of its own at its best bid and best ask.
+    tape = Tape(
+        "round",
+        0,
+        4,
+        books=[
+            state(0, [(24.9, 10)], [(25.1, 12)], who="mm"),  # 2 units: 10 / 12 kg, meets it
+            state(2, [(24.9, 10)], [(25.1, 4)], who="mm"),  # 1 unit: the ask is 4 kg
+            state(3, [(24.9, 6), (24.8, 20)], [(25.1, 15)], who="mm"),  # 1 unit: 6 kg at its best bid
+        ],
+    )
+    q = quality(tape, participant="mm")
+    assert q.participant_presence == 1
+    assert q.participant_obligation == pytest.approx(0.5)
+    assert quality(tape, participant="mm", min_size_g=5_000).participant_obligation == pytest.approx(0.75)
+    assert quality(tape).participant_obligation is None  # no participant, no measure
 
 
 # ---------------------------------------------------------------------------- trades

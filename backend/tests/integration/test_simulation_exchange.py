@@ -13,10 +13,11 @@ import pytest
 from sqlalchemy import Engine, func, select
 
 from citrus.config import BACKEND_ROOT, Settings
-from citrus.db.models import SimSupplyEvent, SpotFill
+from citrus.db.models import Actor, SimSupplyEvent, SpotFill
 from citrus.db.session import session_scope
 from citrus.devtools.anvil import free_port
 from citrus.domain import reports
+from citrus.exchange.metrics.live import MARKET_MAKER_KEY
 from citrus.indexer.service import index_once
 from citrus.indexer.verify import verify
 from citrus.simulation.runner import RunResult, SimulationError, Simulator
@@ -80,6 +81,9 @@ def simulate(engine: Engine, settings: Settings, port: int) -> RunResult:
             assert all(c.ok for c in stock.checks), stock.checks
             statuses = dict(s.execute(select(SpotFill.status, func.count()).group_by(SpotFill.status)).all())
             reasons = set(s.scalars(select(SimSupplyEvent.reason)))
+            # The live measures find the market maker among the actors (its presence and obligation).
+            mm = s.scalar(select(Actor.anvil_index).where(Actor.key == MARKET_MAKER_KEY))
+            assert mm == 19, mm
         assert statuses.get("settled", 0) > 0 and set(statuses) <= {"settled"}, statuses
         assert {"market maker", "trader bot"} <= reasons, reasons
         return result

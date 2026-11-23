@@ -70,7 +70,7 @@ stateDiagram-v2
 - M7.3 motoru zincirden bağımsızdır. Doğruluk ölçütü: her eşleşmesi M7.2 kurallarına göre uzlaşabilir.
 - Emanetsiz model yüzünden "bozulan eşleşme" gerçek bir durum. Kaçınmak için ön kontrol, telafi etmek için bayat işareti var.
 - Operatöre güven, limitlerin dışına çıkan fiyat ve miktar için değil; sıra, canlılık (liveness) ve iki limit arasındaki işlem fiyatı (maker seçimi) için gerekiyor.
-- Ürün sınıfı defteri ve piyasa yapıcı teşvikleri açık kalıyor (§19).
+- Ürün sınıfı defteri açık kalıyor (§19). Piyasa yapıcı teşvikleri 23 Kasım 2026'da kapandı (aşağıda, "§19 kararı").
 
 ## M7.2 uygulama ayrıntıları (21 Kasım 2026)
 
@@ -157,7 +157,7 @@ M7.6 dört alt aşamaya bölündü: M7.6.1 piyasa yapıcı, M7.6.2 trader botlar
 | Envanter | İndexlenmiş ve zincirdeki bakiyenin küçüğü (indexer geride kalınca aynı gramları iki kez satmamak için) |
 | Sermaye | `citrus bots mm-setup`: sınırsız SIM onayı (allowance projeksiyonu düşmez), borsa ve Hal için `setApprovalForAll`, eksik sermaye yöneticinin "market maker" gerekçeli mint'iyle |
 
-§19 "Piyasa yapıcı teşvikleri" açık kalır: M7.6.3 ölçümlerinden sonra karar verilir.
+§19 "Piyasa yapıcı teşvikleri" M7.6.3 ölçümlerinden ve M7.6.4 stres koşularından sonra kapandı (aşağıda, "§19 kararı").
 
 ## M7.6.2 uygulama ayrıntıları (22 Kasım 2026)
 
@@ -235,3 +235,20 @@ Kullanıcı kararı: piyasa yapıcı teşvikinden (yükümlülük + maker iadesi
 | Kum havuzu | `HolderSeller`: teklif süresi dolup açık satışı kalmayınca bir kez taker satış (`Wish(take=True)`); aynı turda Hal satışı yapılmaz, kalan sonraki turda Hal'e. `holders.last_call: false` (kum havuzunda bot parametresi) eski davranış |
 | Simulate | Süresi dolan teklifler günün ilk turunda bulunur, kalan `calls`'a girer; aynı turda bugüne kadar geçerli, postOnly olmayan satış. Alışların alamadığı kısım hemen, emrin satamadığı kısım gün kapanışında Hal kuyruğuna; Hal satış günü öncekiyle aynı. Kayıt: `exchange_last_calls` |
 | Ölçüm | Stres setinde `no-last-call` kontrol senaryosu (eski temel ile birebir aynı sonuç). Sonuçlar araştırma notunda |
+
+### §19 kararı: piyasa yapıcı teşviki yok, uyum ölçülür (23 Kasım 2026)
+
+Kullanıcı kararı: bağlayıcı yükümlülük ve maker iadesi yok; RTS 8 tarzı yükümlülük yalnızca ölçülür.
+
+**Gerekçe:**
+- MM teşviksiz kârlı.
+- Varlığını sınırlayan stok (açığa satış yok) ve parti başına defterlerin parçalılığı; iade bunları değiştirmez.
+- Simülatördeki MM bizim botumuz: daha çok varlık parametreyle istenir.
+- İade, kontratın ücret hesabını, motorun ücret önizlemesini ve API ile web'in taahhüt hesabını değiştirirdi.
+
+| Konu | Uygulama |
+|---|---|
+| Ölçü | `Quality.participant_obligation`: piyasa yapıcının kendi en iyi alış ve satışı, spread'i `max_spread_bps` (500) içinde ve her iki fiyatta kendi emirleriyle en az `OBLIGATION_SIZE_G` (10 kg) olduğu zamanın payı. Hedef `OBLIGATION_SHARE` (%50) yalnızca karşılaştırma için; hiçbir karar ona bağlı değil |
+| Nerede | `/exchange/metrics` (`participant_obligation`), /borsa piyasa kalitesi kartı ("varlığı · uyumu"), `citrus exchange metrics` ve simulate tablosu ("MM varlığı · uyumu"), `citrus bots stress` (senaryo ve pencere tablolarında "MM uyumu"; gergin pencereler ayrı) |
+| Canlı ölçümde MM | Canlı ölçüm piyasa yapıcıyı `actors` tablosundaki `market_maker` anahtarından bulur. Simulate, `exchange:` bölümündeki botları aktör olarak yazar: MM `market_maker`, ötekiler `bot_<ad>` |
+| Yeniden açma | Birden çok piyasa yapıcı (rekabet) ya da ürün sınıfı defteri (§19, v0.5) geldiğinde |

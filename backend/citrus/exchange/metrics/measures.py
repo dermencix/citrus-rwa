@@ -18,6 +18,9 @@ Signs: a cost is positive when the trader pays it. D = +1 when the taker bought,
 * slippage            D·(VWAP - x) / x of a taker order, x = its arrival mid, best opposite price or
                       the reference
 * Amihud               |log(VWAP_d / VWAP_d-1)| / SIM volume_d · 10^6 over consecutive trading days
+* participant         presence: its own best bid and ask, (ask - bid) / mid within the max spread;
+                      obligation (RTS 8 style, §19): the same with at least the minimum size of its
+                      own at each of those prices. Measured only, nothing depends on it
 """
 
 import math
@@ -32,6 +35,10 @@ SIM = 10**18
 KG = 1_000
 DEFAULT_SIZES_G = (10 * KG, 50 * KG, 100 * KG)
 DEFAULT_BANDS_BPS = (100, 200, 500)
+# §19 (closed, ADR-0009): the market maker's RTS 8 style obligation is a measure, not a rule:
+# two-sided within `max_spread_bps` (500) with at least this much of its own at each best price.
+OBLIGATION_SIZE_G = 10 * KG
+OBLIGATION_SHARE = 0.5  # the share of time the obligation would ask for (reports compare to it)
 
 
 # ---------------------------------------------------------------------------- helpers
@@ -147,6 +154,7 @@ class Quality:
     maker_share: dict[str, float] = field(default_factory=dict)
     taker_share: dict[str, float] = field(default_factory=dict)
     participant_presence: float | None = None  # two-sided within max spread
+    participant_obligation: float | None = None  # ... and at least the minimum size at each side
     participant_at_best: float | None = None
     latency: dict[str, dict[str, float | None]] = field(default_factory=dict)  # stage: {p50, p95, max, n}
     busted_share: float | None = None
@@ -169,6 +177,7 @@ def quality(
     weighting: str = "time",
     participant: str | None = None,
     max_spread_bps: int = 500,
+    min_size_g: int = OBLIGATION_SIZE_G,
 ) -> Quality:
     if weighting not in ("time", "events"):
         raise ValueError("weighting must be time or events")
@@ -177,7 +186,7 @@ def quality(
     weighted = state_weights(tape, chosen, weighting)
     _book(q, weighted, list(sizes_g), list(bands_bps))
     if participant:
-        _participant(q, weighted, participant, max_spread_bps)
+        _participant(q, weighted, participant, max_spread_bps, min_size_g)
     trades = [t for t in tape.trades if chosen is None or t.lot_id in chosen]
     _trades(q, tape, trades, chosen, list(horizons))
     takers = [o for o in tape.takers if (chosen is None or o.lot_id in chosen) and o.filled > 0]
@@ -240,23 +249,30 @@ def _book(q: Quality, weighted: list[tuple[BookState, float]], sizes: list[int],
         }
 
 
-def _participant(q: Quality, weighted: list[tuple[BookState, float]], who: str, max_spread_bps: int) -> None:
+def _participant(
+    q: Quality, weighted: list[tuple[BookState, float]], who: str, max_spread_bps: int, min_size_g: int
+) -> None:
     total = sum(w for _, w in weighted)
     if total <= 0:
         return
-    present = at_best = 0.0
+    present = obliged = at_best = 0.0
     for s, w in weighted:
-        bids = [o.price for o in s.bids if o.trader == who]
-        asks = [o.price for o in s.asks if o.trader == who]
+        bids = [o for o in s.bids if o.trader == who]
+        asks = [o for o in s.asks if o.trader == who]
         if not bids or not asks:
             continue
-        bid, ask = max(bids), min(asks)
+        bid, ask = max(o.price for o in bids), min(o.price for o in asks)
         mid = (bid + ask) / 2
         if (ask - bid) / mid * BPS <= max_spread_bps:
             present += w
+            bid_g = sum(o.remaining for o in bids if o.price == bid)
+            ask_g = sum(o.remaining for o in asks if o.price == ask)
+            if bid_g >= min_size_g and ask_g >= min_size_g:
+                obliged += w
         if bid == s.best_bid and ask == s.best_ask:
             at_best += w
     q.participant_presence = present / total
+    q.participant_obligation = obliged / total
     q.participant_at_best = at_best / total
 
 

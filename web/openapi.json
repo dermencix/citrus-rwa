@@ -4846,6 +4846,17 @@
             ],
             "title": "Participant Presence"
           },
+          "participant_obligation": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participant Obligation"
+          },
           "participant_at_best": {
             "anyOf": [
               {
@@ -4918,6 +4929,7 @@
           "maker_share",
           "taker_share",
           "participant_presence",
+          "participant_obligation",
           "participant_at_best",
           "latency",
           "busted_share",
@@ -5817,6 +5829,17 @@
             ],
             "title": "Participant Presence"
           },
+          "participant_obligation": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participant Obligation"
+          },
           "participant_at_best": {
             "anyOf": [
               {
@@ -5893,6 +5916,7 @@
           "maker_share",
           "taker_share",
           "participant_presence",
+          "participant_obligation",
           "participant_at_best",
           "latency",
           "busted_share",

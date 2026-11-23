@@ -238,9 +238,9 @@ Gerçek senaryoda etki kum havuzundakinden büyük:
 - Defterlerin yarısına yakını artık zamanın üçte birinden fazlasında iki taraflı. Az işlem gören defterler (ürün 3 kalite 2, ürün 4 kalite 2–3, ürün 6) ince kalıyor.
 - Yine çoğu defter %50 şartının altında.
 
-## §19 (piyasa yapıcı teşvikleri) için öneri
+## §19 (piyasa yapıcı teşvikleri) için öneri (kapandı, aşağıda)
 
-Karar kullanıcıya bırakılır; bu bir öneridir.
+Öneri olarak yazıldı; karar aşağıda.
 
 - **Ölçütler:** RTS 8'e benzer biçimde ürün başına üç şart:
   - varlık: günün en az %50'sinde iki taraflı;
@@ -250,6 +250,38 @@ Karar kullanıcıya bırakılır; bu bir öneridir.
   Gergin pencerelerde (şok sonrası 5 gün, operatör kesintisi) şart gevşetilmez; ölçüm `Tape.window` ile ayrı yapılır.
 - **Teşvik:** şartı tutan yapıcıya maker iadesi (ör. taker ücretinin bir payı). Stres sonuçlarına göre MM teşviksiz de kârlı; teşvik varlığı artırmak için gerekebilir, kârı korumak için değil.
 - **Stok kaynağı:** MM varlığını asıl sınırlayan stok. Teşvikten önce hak sahibi satışlarının MM'ye yönelmesi denendi (yukarıda, son çağrı): MM varlığı %15'ten %25'e çıktı.
+
+## §19 kararı: teşvik yok, uyum ölçülür (23 Kasım 2026)
+
+Kullanıcı önerilen kapanışı seçti (ADR-0009 "§19 kararı"):
+- bağlayıcı yükümlülük ve maker iadesi yok;
+- yükümlülük ölçülür: "MM uyumu" = spread ≤ 500 bps ve her iki tarafta, en iyi fiyatında kendi emirleriyle ≥ 10 kg; hedef zamanın %50'si.
+
+Gerekçe: iade, varlığı sınırlayan iki şeyi (stok, defterlerin parçalılığı) değiştirmez; MM teşviksiz kârlı.
+
+**Kum havuzu** (`citrus bots stress --seeds 4`, MM varlığı · uyumu):
+
+| Senaryo | Varlık | Uyum |
+|---|---|---|
+| baseline (son çağrı) | %25 | %14 |
+| no-last-call | %15 | %8 |
+| low-liquidity | %13 | %9 |
+| heavy-flow | %16 | %8 |
+| outage / price-shock | %24 | %13 |
+
+Gergin pencereler:
+- **Kesinti:** %3, kesinti sonrası %0.
+- **Fiyat şoku:** düşüşte %11, dönüşte %14, sıçramada %7.
+- **Karşılaştırma:** şok öncesi %18.
+
+**kumluca-100-exchange (canlı ölçüm, son çağrıyla):**
+- Ürün × kalite başına uyum %0–31; hiçbiri %50'ye yaklaşmıyor.
+- En iyileri: ürün 1 ve 2'nin B ve C kaliteleri (%17–31).
+
+**Okuma.**
+- Uyum, varlığın yarısı kadar. MM'nin ilk kademesi 20 kg, ama satış tarafı elindeki stokla sınırlı; en iyi satışı çoğu zaman 10 kg'ın altında.
+- Şart, MM'nin bugünkü stok ve parametreleriyle hiçbir koşulda tutmuyor. Bağlayıcı olsaydı, iade yalnızca ihlal kaydı üretirdi.
+- Yeniden açılma koşulu: birden çok piyasa yapıcı (rekabet) ya da ürün sınıfı defteri (likiditeyi tek defterde toplar; §19, v0.5).
 
 ## Bilinen sınırlar
 

@@ -106,6 +106,7 @@ def headline(tape: Tape, sb: Sandbox) -> dict[str, float | None]:
         "cost_50kg_bps": cost.get("round_trip"),
         "fillable_50kg": cost.get("fillable_share"),
         "mm_presence": q.participant_presence,
+        "mm_obligation": q.participant_obligation,
         "price_vs_ref_bps": q.price_vs_ref_bps,
         "latency_p50": lat.get("p50"),
         "latency_p95": lat.get("p95"),
@@ -319,6 +320,7 @@ def _row(name: str, m: dict[str, float | None], extra: list[str]) -> str:
         f"{_f(m.get('depth_bid_kg'), '.0f')} / {_f(m.get('depth_ask_kg'), '.0f')}",
         f"{_f(m.get('cost_50kg_bps'), '.0f')} · {_p(m.get('fillable_50kg'))}",
         _p(m.get("mm_presence")),
+        _p(m.get("mm_obligation")),
         f"{_f(m.get('latency_p95'))} / {_f(m.get('latency_max'))}",
         *extra,
     ]
@@ -333,6 +335,7 @@ MARKET_HEADER = [
     "±%2 derinlik alış / satış (kg)",
     "50 kg gidiş-dönüş (bps) · doldurulabilir",
     "MM varlığı",
+    "MM uyumu (≥ 10 kg)",
     "Uzlaşma p95 / en çok (tur)",
 ]
 
@@ -370,6 +373,7 @@ def markdown(report: StressReport) -> str:
             "Spread medyan (bps)",
             "50 kg gidiş-dönüş (bps)",
             "MM varlığı",
+            "MM uyumu",
             "Uzlaşma p95 (tur)",
         ]
         lines += ["| " + " | ".join(dh) + " |", "|" + "---|" * len(dh)]
@@ -386,6 +390,7 @@ def markdown(report: StressReport) -> str:
                         _delta(m["spread_median_bps"], base["spread_median_bps"], "+.0f"),
                         _delta(m["cost_50kg_bps"], base["cost_50kg_bps"], "+.0f"),
                         _delta(m["mm_presence"], base["mm_presence"], pct=True),
+                        _delta(m.get("mm_obligation"), base.get("mm_obligation"), pct=True),
                         _delta(m["latency_p95"], base["latency_p95"]),
                     ]
                 )

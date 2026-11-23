@@ -94,9 +94,9 @@ export function MarketQuality({ cropId, grade }: { cropId: number; grade: number
                 <Row label="İşlem · hacim" value={`${q.trades} · ${formatKgFloat(q.volume_kg)}`} />
                 {m.participant && (
                   <Row
-                    label="Piyasa yapıcı varlığı"
-                    value={formatShare(q.participant_presence)}
-                    hint="Spread'i %5'i aşmayan iki taraflı kotasyon verdiği zamanın payı"
+                    label="Piyasa yapıcı varlığı · uyumu"
+                    value={`${formatShare(q.participant_presence)} · ${formatShare(q.participant_obligation)}`}
+                    hint="Spread'i %5'i aşmayan iki taraflı kotasyon verdiği zamanın payı; uyum: her iki tarafta da en az 10 kg ile (RTS 8 tarzı, yalnızca ölçülür)"
                   />
                 )}
               </dl>

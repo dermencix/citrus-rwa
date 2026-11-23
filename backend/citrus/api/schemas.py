@@ -812,6 +812,7 @@ class MarketQualityOut(BaseModel):
     maker_share: dict[str, float]
     taker_share: dict[str, float]
     participant_presence: Measure
+    participant_obligation: Measure  # §19: presence with the minimum size (10 kg) each side
     participant_at_best: Measure
     latency: dict[str, dict[str, Measure]]  # stage -> p50, p95, max, n
     busted_share: Measure

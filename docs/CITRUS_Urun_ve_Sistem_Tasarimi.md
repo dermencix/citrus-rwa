@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.21 (§19 stok kaynağı denemesi: hak sahibi son çağrısı)  
+**Sürüm:** 0.23 (M7.7 işlem terminali planlanıyor; §19 piyasa yapıcı teşvikleri kapandı)  
 **Tarih:** 23 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -861,7 +861,7 @@ Ağaç NFT'sinin değeri §11.3'teki indirgenmiş nakit akışıyla hesaplanır 
 
 ### 13.1.2. v0.4 milestone'ları (M7 — Spot Exchange)
 
-M7 altı adıma bölünür; kararlar [ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md), araştırma [m7-spot-piyasa.md](research/m7-spot-piyasa.md). Uzlaşma kontratı motordan önce gelir: emir yapısını ve kuralları o sabitler. Botsuz simülasyon borsayı kullanmaz; hash'ler değişmez.
+M7 altı adıma bölünür; M7.7 (işlem terminali) sonradan eklendi. Kararlar [ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md), araştırma [m7-spot-piyasa.md](research/m7-spot-piyasa.md). Uzlaşma kontratı motordan önce gelir: emir yapısını ve kuralları o sabitler. Botsuz simülasyon borsayı kullanmaz; hash'ler değişmez.
 
 **M7.1 — Spot piyasa tasarımı ve emir yaşam döngüsü**
 Enstrüman, emir türü, birimler, komisyon, EIP-712 emri, replay koruması, operatör ve güven modeli, Rust–Python sınırı; emir ve dolum durum makineleri; planlanan invariant'lar.
@@ -948,6 +948,23 @@ Ayrıntılar: [m7-6-3-piyasa-olcumleri.md](research/m7-6-3-piyasa-olcumleri.md).
   - kumluca-100-exchange tam koşusu (14 dk): 94 dolum, 741 kg, hepsi uzlaştı; hak sahipleri tekliflerinin %44'ünü sattı; raporlar temiz.
 
 Ayrıntılar: [m7-6-4-stres.md](research/m7-6-4-stres.md). M7.6 tamamlandı.
+
+**M7.7 — İşlem terminali (planlanıyor)**
+Kullanıcının getirdiği öneri incelendi: mum grafiği, göstergeler, terminal ve portföy. Araştırma: [m7-7-islem-terminali.md](research/m7-7-islem-terminali.md). v0.4 spot borsanın uzantısı; futures, teminat ve standart sözleşme v0.5'te.
+- **Önerilen ilk kesim:** sim günü mumları (parti ve türetilmiş ürün endeksi; boş gün çubuk değil), hacim, Hal referansı ve M6.1 fanı, SMA/EMA/VWAP. Grafik Lightweight Charts ile, /borsa tembel yüklenir.
+- **Değişmeyenler:** kontrat, motor ve emir yapısı.
+- **Sonraya:** RSI/MACD/Bollinger, terminal düzeni ve portföy, bot panelleri; çizim araçları ve dakika mumları daha da sonra.
+- **Verilen kararlar (kullanıcı, 23 Kasım 2026):**
+  - yalnız parti defterleri; ürün fiyatı türetilmiş endeks (ürün, kalite, pazarlama yılı). Standart ürün defteri v0.5'te kalır;
+  - piyasa emri yok. Arayüzde "pazarlanabilir limit" kısayolu: en iyi karşı fiyat + kayma sınırı, kalan hemen iptal. Emir yapısı değişmez;
+  - zaman ekseni sim günü: günlük, haftalık, aylık mumlar; gün içi işlem sırası. Duvar saatli dakika mumu yok;
+  - mumlar eşleşme anından (motor kaydı). Bozulan dolum çıkar, uzlaşmamış dolum işaretli;
+  - portföyde claim edilen ürünün maliyeti claim günündeki Hal değeri; alınanın maliyeti ödenen tutar. Değer iki rakam: Hal'e satış değeri ve en iyi alış;
+  - göstergeler TypeScript'te, ortak test vektörleriyle; Python eşi gerektiğinde aynı vektörlerle;
+  - grafik Lightweight Charts 5.3 ile (Apache-2.0, atıf logosu açık); /borsa tembel yüklenir;
+  - milestone M7.7, v0.4'ün uzantısı. Önerideki M8/M9/M10 adları v0.5/v0.6/v0.7+'ya karşılık gelir; adlar o sürümler başlarken kesinleşir;
+  - gerçek Hal bülteni bandı ilk kesimden sonraya kaldı (ürün eşlemesi ve replay tarihleri önce).
+- Açık karar kalmadı; uygulama ilk kesimle başlar.
 
 ### 13.2. Ek araştırma (isteğe bağlı)
 
@@ -1127,7 +1144,7 @@ Bunlar ilgili milestone'a gelindiğinde küçük ADR'lerle kapatılır.
 | Eşleştirme motoru ile backend sınırı | ✅ ADR-0009 | Ayrı Rust süreci (HTTP + WebSocket); API doğrular; motor sıralı olay kaydından kurtarılır |
 | Borsa operatörü ve güven modeli | ✅ ADR-0009 | Yalnızca `SETTLER_ROLE` uzlaştırır (yerelde Anvil #18); operatör emrin limitini ve miktarını aşamaz, sırayı ve canlılığı etkileyebilir, maker'ı seçerek işlem fiyatını iki limit arasında belirler (M7.2); kullanıcı zincirde iptal edebilir |
 | Borsa komisyonu ve emir türleri | ✅ ADR-0009 | Maker %0, taker %1; yalnızca limit emir (postOnly isteğe bağlı); adım 0,01 SIM/kg, en küçük emir 1 kg |
-| Piyasa yapıcı teşvikleri | Açık | M7.6.4 önerisi ([m7-6-4-stres.md](research/m7-6-4-stres.md)): RTS 8 tarzı varlık / en çok spread / en az boyut şartı, gergin pencerelerde gevşetilmeden; karşılığında maker iadesi. Stres koşularında MM teşviksiz de kârlı; asıl sınır stok. İlk adım olarak stok kaynağı denendi (kullanıcı kararı, 23 Kasım 2026): hak sahibinin satılmayan teklifi Hal'den önce Hal tabanındaki alışlara gider (son çağrı, ADR-0009). Kum havuzunda iki taraflılık %39 → %47, MM varlığı %15 → %25; kumluca-100-exchange'de borsada uzlaşan 741 → 1.835 kg. Yükümlülük ve iade kararı bekliyor |
+| Piyasa yapıcı teşvikleri | ✅ ADR-0009 | Teşvik yok (kullanıcı kararı, 23 Kasım 2026). Bağlayıcı yükümlülük ve maker iadesi yok: MM teşviksiz kârlı, varlığını sınırlayan stok ve parti başına defterlerin parçalılığı; iade bunları değiştirmez. RTS 8 tarzı yükümlülük yalnızca ölçülür ("MM uyumu": spread ≤ 500 bps, her tarafta en iyi fiyatta ≥ 10 kg, hedef zamanın %50'si; ölçüm raporları, stres seti, /borsa kartı). Stok kaynağı: hak sahibinin satılmayan teklifi Hal'den önce Hal tabanındaki alışlara gider (son çağrı); kum havuzunda iki taraflılık %39 → %47, MM varlığı %15 → %25; kumluca-100-exchange'de borsada uzlaşan 741 → 1.835 kg. Yeniden açılır: birden çok piyasa yapıcı ya da ürün sınıfı defteri geldiğinde ([m7-6-4-stres.md](research/m7-6-4-stres.md)) |
 | Ürün sınıfı defteri | Açık | v0.5 futures standardıyla birlikte |
 | Testnet'e deploy | Açık | v0.1 sonrası, isteğe bağlı |
 
@@ -1168,3 +1185,5 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.19 | 22 Kasım 2026 | M7.6.3 piyasa kalitesi ölçümleri: bant + ölçüler (spread, derinlik, boyuta göre maliyet, etkin / gerçekleşen spread, kayma, Amihud, varlık, uzlaşma gecikmesi), kum havuzu ve canlı adaptör, `engine_log.logged_at` ve `spot_fills` damgaları, `citrus exchange metrics`, `/exchange/metrics`, /borsa kartı, kapasiteli operatör kuyruğu; ADR-0009 güncellendi |
 | 0.20 | 23 Kasım 2026 | M7.6.4 entegrasyon ve stres; M7.6 tamam: simulate'te borsa (`exchange:` bölümü, hak sahibi satıcıları, şoklar, `extends:`), `citrus bots stress` (katı kip, pencereler), gerçek yığın stres testleri; API taahhüt kontrolü çekilmemiş motor dolumlarını sayar; §19 piyasa yapıcı teşviklerine öneri; ADR-0009 güncellendi |
 | 0.21 | 23 Kasım 2026 | §19 stok kaynağı denemesi: hak sahibinin süresi dolan teklifinin kalanı Hal'den önce Hal tabanında ya da üstündeki alışlara satılır (`holder.last_call`, kum havuzu ve simulate); stres setine `no-last-call` kontrolü; ADR-0009 güncellendi |
+| 0.22 | 23 Kasım 2026 | §19 piyasa yapıcı teşvikleri kapandı: teşvik yok, RTS 8 tarzı yükümlülük yalnızca ölçülür (`participant_obligation`, "MM uyumu": raporlar, stres seti, `/exchange/metrics`, /borsa kartı); simulate borsa botlarını aktör olarak yazar (canlı ölçüm piyasa yapıcıyı bulur); ADR-0009 güncellendi |
+| 0.23 | 23 Kasım 2026 | M7.7 işlem terminali (§13.1.2, planlanıyor): araştırma notu, ilk kesim; kullanıcı kararları (türetilmiş ürün endeksi, pazarlanabilir limit kısayolu, sim günü mumları, eşleşme anı kaynağı, portföy maliyeti, TS göstergeleri, Lightweight Charts, M7.7 = v0.4 uzantısı, Hal bülteni bandı sonraya) |

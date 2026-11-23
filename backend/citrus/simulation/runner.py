@@ -92,6 +92,7 @@ TREE_BUY_PROBABILITY = 0.85
 SNAPSHOT_LEAD_DAYS = 7  # a season opens (and snapshots) this many days before its plan deadline
 RESALES_BEFORE_SNAPSHOT = 3  # trees changing hands before a later season's snapshot
 HAL_PRICE_PERIOD = 7
+BOT_HINT = "Borsa botu (simulate, M7.6.4)"
 TRADER_PERIOD = 7
 TRADER_PRICE_TOLERANCE = 1.15  # traders buy listings up to 15% above the reference price
 TRADER_MAX_SHARE = 0.5  # of a listing per visit
@@ -303,6 +304,11 @@ class Simulator:
                         address=a.address.lower(), key=a.key, label=a.label, hint=a.hint, anvil_index=a.index
                     )
                 )
+            if self.exchange is not None:
+                # The exchange's bots: the live measures find the market maker by its key.
+                for key, label, index in self.exchange.bot_actors():
+                    address = self.w3.eth.accounts[index].lower()
+                    s.add(Actor(address=address, key=key, label=label, hint=BOT_HINT, anvil_index=index))
             for c in sc.crops:
                 s.merge(
                     Crop(

@@ -248,7 +248,9 @@ def simulate(
         from citrus.exchange.metrics.report import markdown
 
         tape, rounds = simulator.exchange.tape, str(spec.exchange.rounds_per_day if spec.exchange else 1)
-        table = markdown(tape, by_product(tape, horizons=(1.0, float(rounds))), horizon=rounds)
+        mm = result.exchange.get("participant")
+        products = by_product(tape, horizons=(1.0, float(rounds)), participant=mm)
+        table = markdown(tape, products, horizon=rounds)
         stem = settings.data_dir / "metrics" / f"simulate-{spec.name}-{spec.seed}"
         stem.parent.mkdir(parents=True, exist_ok=True)
         stem.with_suffix(".md").write_text(table, encoding="utf-8")
@@ -971,11 +973,13 @@ def _show_metrics(tape: Any, quality: dict[str, Any], *, horizon: str, out: Path
     from citrus.exchange.metrics.measures import by_product
     from citrus.exchange.metrics.report import markdown
 
-    kwargs = (
+    kwargs: dict[str, Any] = (
         {"horizons": tuple(float(h) for h in quality["products"][0]["realized"])}
         if quality["products"]
         else {}
     )
+    if quality.get("participant"):
+        kwargs["participant"] = quality["participant"]  # §19: the market maker's presence and obligation
     table = markdown(tape, by_product(tape, **kwargs), horizon=horizon)
     typer.echo(table)
     if out is not None:
