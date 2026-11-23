@@ -244,6 +244,7 @@ class ExchangeHoldersSpec(_Model):
     exchange_share: float = Field(default=0.4, ge=0, le=1)  # of the grams that would go to the Hal
     markup_bps: int = Field(default=300, ge=0, le=5_000)  # over the reference; never under the Hal
     offer_days: int = Field(default=5, ge=1, le=30)  # then what is left goes back to the Hal queue
+    last_call: bool = True  # ... after selling what it can to the bids at or over the Hal's price
 
 
 class ExchangeShockSpec(_Model):

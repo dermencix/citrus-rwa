@@ -98,6 +98,14 @@ def test_the_exchange_trades_and_settles_in_a_simulation(runs: list[RunResult]) 
     sellers = {f[3] for f in fills}
     assert sellers - {"bot:mm", "bot:noise"}, "beneficiaries sold on the exchange"
     assert records["exchange_offers"], "beneficiaries offered part of their Hal share"
+    # Lapsed offers had their last call to the bids at the Hal's price (the market maker's bid).
+    calls = records["exchange_last_calls"]
+    assert calls, "a lapsed offer's rest was offered to the bids before the Hal"
+    offered: dict[tuple[str, int], int] = {}
+    for _, account, lot_id, grams, _ in records["exchange_offers"]:
+        offered[(account, lot_id)] = offered.get((account, lot_id), 0) + grams
+    for _, account, lot_id, grams, _ in calls:
+        assert grams <= offered[(account, lot_id)]
     assert first.summary["totals"]["exchange_grams"] == sum(f[5] for f in fills)
     assert first.exchange is not None and first.exchange["unit"] == "round"
     assert first.exchange["products"] and first.exchange["rounds"] > 0

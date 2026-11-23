@@ -224,3 +224,14 @@ Entegrasyon ve stres. Kurgu, kaynaklar ve sonuçlar: [m7-6-4-stres.md](../resear
 | Ölçüm | `Tape.window(t0, t1)`: pencere başındaki defter taşınır; şok ve kesinti pencereleri ayrı ölçülür |
 | Taahhüt (düzeltme) | API taahhüt kontrolü motorun operatörce henüz çekilmemiş dolumlarını da sayar (`GET /fills?after=<spot_fills'teki son>`); operatör kesintisinde bekleyen eşleşmeler artık görünür. Formül (`buy_cost`, satışta miktar) değişmedi; web'in `buyNeed / sellNeed`'i aynı |
 | Gerçek yığın testleri | `test_exchange_stress.py`: açık yük (sabit hız, cevap beklenmez), operatör kesintisi + batch ortasında ölüm, yük altında motor yeniden başlatma, feed'in yönetici yolundan −%40 şok. Hipotez: dolum kaybolmaz ve iki kez uzlaşmaz, bozulan yok, `verify` ve raporlar temiz. Süreler yalnız yazdırılır |
+
+### §19 stok kaynağı denemesi: son çağrı (23 Kasım 2026)
+
+Kullanıcı kararı: piyasa yapıcı teşvikinden (yükümlülük + maker iadesi) önce stok kaynağı denenir.
+
+| Konu | Uygulama |
+|---|---|
+| Kural | `holder.last_call(market, lot, grams)`: süresi dolan teklifin kalanı, Hal'e gitmeden önce bir kez, Hal'in aynı gramlar için ödeyeceğinden düşük olmayan alışlara satılır. Fiyat sınırı Hal tabanıdır; alınabilen miktar küçülünce taban yeniden hesaplanır (trader'ın taker satışıyla aynı döngü). Dolumlar alışların fiyatından; MM Hal'in bir tick üstünde alış verdiği için çoğu MM'ye gider. Hal fiyatı yoksa son çağrı yok |
+| Kum havuzu | `HolderSeller`: teklif süresi dolup açık satışı kalmayınca bir kez taker satış (`Wish(take=True)`); aynı turda Hal satışı yapılmaz, kalan sonraki turda Hal'e. `holders.last_call: false` (kum havuzunda bot parametresi) eski davranış |
+| Simulate | Süresi dolan teklifler günün ilk turunda bulunur, kalan `calls`'a girer; aynı turda bugüne kadar geçerli, postOnly olmayan satış. Alışların alamadığı kısım hemen, emrin satamadığı kısım gün kapanışında Hal kuyruğuna; Hal satış günü öncekiyle aynı. Kayıt: `exchange_last_calls` |
+| Ölçüm | Stres setinde `no-last-call` kontrol senaryosu (eski temel ile birebir aynı sonuç). Sonuçlar araştırma notunda |

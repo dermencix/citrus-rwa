@@ -30,7 +30,7 @@
 
 kumluca-100'de ürünün %71'i Hal'e gidiyor. Hak sahibi, Hal'e gidecek payının `exchange_share` kadarını önce borsada satışa çıkarır:
 - **Fiyat:** `max(Hal tabanı, referans × (1 + markup))`. Hal tabanı, Hal'in aynı gram için ödeyeceği fiyattır.
-- **Süre:** `offer_days` gün. Satılmayan kısım Hal kuyruğuna döner.
+- **Süre:** `offer_days` gün. Satılmayan kısım Hal kuyruğuna döner; §19 denemesinden beri önce bir kez Hal tabanındaki alışlara satılır (son çağrı, aşağıda).
 - **Tek kaynak:** kural `holder.py`'de; kum havuzu (`HolderSeller` botu) ve simulate (`offer_price`) aynı fonksiyonu kullanır.
 
 ### Kum havuzu stres seti
@@ -134,7 +134,7 @@ Hash'ler ve süre:
 
 **Süre.** Bot başına tur ~0,36 sn: hesap okuması (portföy, açık emirler, dolumlar, üç-dört RPC) ve emir gönderimi. Bu yüzden `kumluca-100-exchange` günde 1 tur ve yalnız 2026/27 sezonu (9 bot).
 
-**kumluca-100-exchange tam koşusu** (`dev-reset.ps1 -Scenario kumluca-100-exchange`, seed 42, gerçek fiyat ve hava; 23 Kasım 2026):
+**kumluca-100-exchange tam koşusu** (`dev-reset.ps1 -Scenario kumluca-100-exchange`, seed 42, gerçek fiyat ve hava; 23 Kasım 2026; son çağrıdan önce):
 
 | Ölçü | Değer |
 |---|---|
@@ -187,6 +187,57 @@ Kum havuzuyla fark:
    Bu, §19 önerisindeki "stok kaynağı" maddesini güçlendiriyor.
 8. **Katı kip bir bot hatası buldu.** Taker satışı alınabilir miktara küçülünce Hal tabanı yeniden hesaplanmıyordu (az gram için Hal daha çok öder). Düzeltildi; birim testi var.
 
+## §19 stok kaynağı denemesi: son çağrı (23 Kasım 2026)
+
+Kullanıcı önerinin ilk adımını seçti: teşvikten önce piyasa yapıcıya stok. Kural (`holder.last_call`):
+- Hak sahibinin süresi dolan teklifinin kalanı, Hal'e gitmeden önce bir kez, Hal'in aynı gramlar için ödeyeceğinden düşük olmayan alışlara satılır.
+- Hak sahibi zarar etmez: en kötü ihtimalle Hal fiyatını alır.
+- Dolumlar alışların kendi fiyatından olur. MM Hal'in bir tick üstünde alış verdiği için ürünün çoğu MM'ye gider ve MM satış tarafına kotasyon koyabilir.
+- Kontrat, motor ve API değişmedi.
+
+**Kum havuzu** (`citrus bots stress --seeds 4`; `no-last-call` kontrolü yukarıdaki eski temelle birebir aynı):
+
+| Ölçü | Son çağrı yok | Son çağrı | Fark |
+|---|---|---|---|
+| İşlem · kg | 195 · 1.799 | 231 · 2.304 | +%28 kg |
+| İki taraflı | %39 | %47 | +8 puan |
+| MM varlığı | %15 | %25 | +10 puan |
+| Spread medyan / p90 (bps) | 307 / 634 | 304 / 556 | p90 −78 |
+| 50 kg gidiş-dönüş (bps) · doldurulabilir | 502 · %47 | 488 · %42 | −14 bps |
+| Hak sahiplerinin borsada sattığı (960 kg'dan) | 540 kg | 792 kg | +252 kg |
+| Tüketici alımı | 1.166 kg | 1.431 kg | +265 kg |
+| Hal'e giden (bütün botlar) | 484 kg | 236 kg | −248 kg |
+| MM kâr/zararı (son gün, SIM) | 236 | 489 | ×2,1 |
+
+Öteki senaryolar da aynı yönde değişti; kontroller hepsinde temiz:
+- **Düşük likidite:** iki taraflılık %31 → %33; hak sahipleri 613 → 864 kg sattı.
+- **Fiyat şoku:** 594 → 867 kg sattı.
+- **Kesinti:** 582 → 798 kg sattı.
+
+MM'siz senaryoda da (`no-mm`) son çağrı tüketicilerin alışlarına satıyor: 675 → 739 kg.
+
+**Yorum.**
+- Stok kaynağı, MM'nin varlığını teşviksiz %15'ten %25'e çıkardı ve tüketiciye giden ürünü artırdı.
+- MM'nin kârı da iki katına çıktı: MM Hal'in bir tick üstünden alıp referans civarında satıyor.
+- Yine de iki taraflılık RTS 8 tarzı %50 şartının altında (%47). Yükümlülük konursa MM'nin bugünkü parametreleriyle kıl payı tutar ya da tutmaz.
+
+**kumluca-100-exchange, son çağrıyla** (aynı seed 42; 23 Kasım 2026). Süre 14 dk 44 sn, sıfırlama dahil. Tam koşu, `verify`, para arzı ve stok raporları temiz. Özet hash `ebaacb0b…` (önceki `45b8d4f6…`).
+
+| Ölçü | Son çağrıdan önce | Son çağrı |
+|---|---|---|
+| Dolum · kg | 94 · 740,9 (hepsi uzlaştı) | 214 · 1.835,5 (hepsi uzlaştı) |
+| Hak sahiplerinin borsada sattığı (13 hesap) | 736 kg | 1.225 kg |
+| MM alış / satış | 5 kg / — | 751 kg / 592 kg |
+| Tüketicilerin aldığı | 627 kg | 828 kg |
+| İki taraflı (ürün × kalite defterleri) | %10–27 | %15–70 (17 defterin 8'i %30'un üstünde) |
+| Spread medyanı (ürün × kalite) | ~450 bps | 300–457 bps |
+| Hal'e giden | 6.172 kg | 5.707 kg |
+
+Gerçek senaryoda etki kum havuzundakinden büyük:
+- MM artık hak sahiplerinin en büyük alıcısı. Aldığının %79'unu yeniden satıyor; tüketiciye giden ürün %32 arttı.
+- Defterlerin yarısına yakını artık zamanın üçte birinden fazlasında iki taraflı. Az işlem gören defterler (ürün 3 kalite 2, ürün 4 kalite 2–3, ürün 6) ince kalıyor.
+- Yine çoğu defter %50 şartının altında.
+
 ## §19 (piyasa yapıcı teşvikleri) için öneri
 
 Karar kullanıcıya bırakılır; bu bir öneridir.
@@ -198,7 +249,7 @@ Karar kullanıcıya bırakılır; bu bir öneridir.
 
   Gergin pencerelerde (şok sonrası 5 gün, operatör kesintisi) şart gevşetilmez; ölçüm `Tape.window` ile ayrı yapılır.
 - **Teşvik:** şartı tutan yapıcıya maker iadesi (ör. taker ücretinin bir payı). Stres sonuçlarına göre MM teşviksiz de kârlı; teşvik varlığı artırmak için gerekebilir, kârı korumak için değil.
-- **Stok kaynağı:** MM varlığını asıl sınırlayan stok. Teşvikten önce hak sahibi satışlarının MM'ye yönelmesi (ör. MM'nin Hal tabanında alış kotasyonu) denenebilir.
+- **Stok kaynağı:** MM varlığını asıl sınırlayan stok. Teşvikten önce hak sahibi satışlarının MM'ye yönelmesi denendi (yukarıda, son çağrı): MM varlığı %15'ten %25'e çıktı.
 
 ## Bilinen sınırlar
 

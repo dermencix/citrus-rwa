@@ -8,7 +8,8 @@ part of their Hal share first (`traders/holder.py`'s `offer_price`).
 On each day a lot is on the market, `rounds_per_day` rounds of, in order: index the chain, one
 operator round (the engine learns the day and new lots, fills settle), holders' offers, then the
 fleet. A closing operator round settles the day's fills before the clock moves: an order valid until
-today cannot settle tomorrow. Offers still unsold when they lapse go back to the Hal queue.
+today cannot settle tomorrow. What an offer has not sold when it lapses has a last call to the bids at
+the Hal's price for a day (`last_call`), then goes back to the Hal queue.
 
 Determinism: one process does everything in order; bot strategies are seeded from the scenario,
 order salts from `make_rng(seed, STREAM_EXCHANGE, account)`. Wall-clock times (the engine log's
@@ -33,7 +34,7 @@ from citrus.bots.client import ApiClient, ApiRefused, BotAccount
 from citrus.bots.common import MarketView, Quote
 from citrus.bots.fleet import Fleet, FleetConfig, parse_config, run_bot
 from citrus.bots.reader import MarketReader
-from citrus.bots.traders.holder import offer_price
+from citrus.bots.traders.holder import last_call, offer_price
 from citrus.config import Settings
 from citrus.db.models import EngineLog, ExchangeBridgeState, SpotFill
 from citrus.db.session import session_scope
@@ -108,6 +109,7 @@ class _Offer:
     lot_id: int
     grams: int
     valid_until: int
+    last_call: bool = False  # the lapsed rest, offered to the bids at the Hal's price for a day
 
 
 def seeded_salts(seed: int) -> Callable[[int], Callable[[], int]]:
@@ -138,8 +140,10 @@ class SimExchange:
         self.settler: Settler | None = None
         self.holders: dict[str, BotAccount] = {}
         self.waiting: dict[tuple[str, int], int] = defaultdict(int)  # claimed grams to offer
+        self.calls: dict[tuple[str, int], int] = defaultdict(int)  # lapsed grams for the last call
         self.offers: list[_Offer] = []
         self.round = 0
+        self.day_round = 0  # rounds run today
         self.log_rounds: list[tuple[int, int]] = []  # (last engine_log seq, round it was written in)
         self.fill_seen: dict[int, int] = {}  # fill -> round the operator saw it
         self.fill_done: dict[int, int] = {}  # fill -> round it settled (or was busted)
@@ -239,6 +243,7 @@ class SimExchange:
         return int(to_hal * h.exchange_share)
 
     def trade_day(self) -> None:
+        self.day_round = 0
         for _ in range(self.spec.rounds_per_day):
             self.run_round()
         self.close_day()
@@ -246,22 +251,30 @@ class SimExchange:
     def run_round(self) -> None:
         assert self.reader is not None and self.settler is not None
         self.sync()
+        if self.day_round == 0 and any(o.valid_until < self.sim.today for o in self.offers):
+            # Offers the engine expired when the day advanced: their rest has its last call.
+            index_once(self.sim.engine, self.sim.registry, self.settings)  # what they settled
+            self.return_lapsed(closing=False)
         # One read of the market a round, as the live fleet does: the holders' new offers show to
         # the bots in the next round.
         market = self.reader.read()
         if self.waiting:
             self.place_offers(market)
+        if self.calls:
+            self.place_calls(market)
         for bot in self.fleet.bots if self.fleet is not None else ():
             self.reports.append(run_bot(market, bot))
         self.mark_log()
         self.round += 1
+        self.day_round += 1
 
     def close_day(self) -> None:
-        """Settles the day's fills before the clock moves, then sends lapsed offers to the Hal."""
+        """Settles the day's fills before the clock moves, then sends what the day's last calls (and
+        any lapsed offer) did not sell to the Hal."""
         self.sync()
-        if any(o.valid_until < self.sim.today for o in self.offers):
+        if any(o.valid_until < self.sim.today or o.last_call for o in self.offers):
             index_once(self.sim.engine, self.sim.registry, self.settings)  # what they settled
-            self.return_lapsed()
+            self.return_lapsed(closing=True)
 
     def sync(self) -> None:
         assert self.settler is not None
@@ -296,44 +309,79 @@ class SimExchange:
                 continue
             take = bool(lot.bids) and lot.bids[0].price_per_gram >= price
             valid = min(today + h.offer_days, lot.expiry_day)
-            holder = self.holders[account]
-            if account not in epochs:
-                epochs[account] = int(
-                    self.sim.read(self.sim.c["CitrusSpotSettlement"].functions.epoch(holder.account))
-                )
-            try:
-                order_hash = holder.place(
-                    Quote(lot_id, SELL, 0, price, grams, valid, post_only=not take), epochs[account]
-                )
-            except ApiRefused as exc:
-                self.refused[exc.code] += 1
-                self.give_back(account, lot_id, grams, exc.code)
-                continue
-            self.offers.append(_Offer(order_hash, account, lot_id, grams, valid))
-            self.sim.records["exchange_offers"].append([today, account, lot_id, grams, str(price)])
+            quote = Quote(lot_id, SELL, 0, price, grams, valid, post_only=not take)
+            if self.place_holder(account, quote, epochs, call=False):
+                self.sim.records["exchange_offers"].append([today, account, lot_id, grams, str(price)])
         self.waiting.clear()
+
+    def place_calls(self, market: MarketView) -> None:
+        """The last call: a lapsed offer's rest sells to the bids at or over the Hal's price for it
+        (`traders/holder.py`'s `last_call`), for the day; what the bids cannot take goes to the Hal
+        now, what the order does not sell at the day's close."""
+        today = self.sim.today
+        epochs: dict[str, int] = {}
+        for (account, lot_id), grams in sorted(self.calls.items()):
+            lot = market.lot(lot_id)
+            call = last_call(market, lot, grams) if lot is not None and lot.book_open else None
+            if call is None:
+                self.give_back(account, lot_id, grams, "unsold")
+                continue
+            price, take = call
+            if grams > take:
+                self.give_back(account, lot_id, grams - take, "unsold")
+            quote = Quote(lot_id, SELL, 0, price, take, today, post_only=False)
+            if self.place_holder(account, quote, epochs, call=True):
+                self.sim.records["exchange_last_calls"].append([today, account, lot_id, take, str(price)])
+        self.calls.clear()
+
+    def place_holder(self, account: str, quote: Quote, epochs: dict[str, int], *, call: bool) -> bool:
+        """A holder's sell; a refused one goes back to the Hal."""
+        holder = self.holders[account]
+        if account not in epochs:
+            epochs[account] = int(
+                self.sim.read(self.sim.c["CitrusSpotSettlement"].functions.epoch(holder.account))
+            )
+        try:
+            order_hash = holder.place(quote, epochs[account])
+        except ApiRefused as exc:
+            self.refused[exc.code] += 1
+            self.give_back(account, quote.lot_id, quote.amount, exc.code)
+            return False
+        self.offers.append(
+            _Offer(order_hash, account, quote.lot_id, quote.amount, quote.valid_until_day, call)
+        )
+        return True
 
     def give_back(self, account: str, lot_id: int, grams: int, why: str) -> None:
         self.sim.enqueue_hal((account, lot_id), grams)
         self.sim.records["exchange_returns"].append([self.sim.today, account, lot_id, grams, why])
 
-    def return_lapsed(self) -> None:
-        """Offers whose last day has passed give back what did not sell (the engine expired them when
-        the day advanced)."""
+    def return_lapsed(self, *, closing: bool) -> None:
+        """What lapsed offers did not sell: an offer's rest has its last call (or goes to the Hal
+        when holders make none), a last call's rest goes to the Hal. An offer lapses once its last
+        day has passed (the engine expired it when the day advanced); a last call at the day's
+        close (no round is left before the engine expires it)."""
         assert self.api is not None
+        h = self.spec.holders
         api = ApiClient(self.api.url)
         keep: list[_Offer] = []
         for o in self.offers:
-            if o.valid_until >= self.sim.today:
+            closed = closing and o.last_call
+            if o.valid_until >= self.sim.today and not closed:
                 keep.append(o)
                 continue
             order = api.get_optional(f"/exchange/orders/{o.order_hash}")
             settled = int(order["settled"]) if order else 0
-            if order is not None and order["status"] in ("open", "partially_filled"):
+            if not closed and order is not None and order["status"] in ("open", "partially_filled"):
                 keep.append(o)  # the engine expires it when the day advances
                 continue
-            if o.grams - settled > 0:
-                self.give_back(o.account, o.lot_id, o.grams - settled, "unsold")
+            unsold = o.grams - settled
+            if unsold <= 0:
+                continue
+            if o.last_call or h is None or not h.last_call:
+                self.give_back(o.account, o.lot_id, unsold, "unsold")
+            else:
+                self.calls[(o.account, o.lot_id)] += unsold
         self.offers = keep
 
     # ------------------------------------------------------------------ the end

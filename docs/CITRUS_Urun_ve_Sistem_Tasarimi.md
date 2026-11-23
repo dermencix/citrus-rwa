@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.20 (M7.6.4 entegrasyon ve stres; M7.6 tamam)  
+**Sürüm:** 0.21 (§19 stok kaynağı denemesi: hak sahibi son çağrısı)  
 **Tarih:** 23 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -1127,7 +1127,7 @@ Bunlar ilgili milestone'a gelindiğinde küçük ADR'lerle kapatılır.
 | Eşleştirme motoru ile backend sınırı | ✅ ADR-0009 | Ayrı Rust süreci (HTTP + WebSocket); API doğrular; motor sıralı olay kaydından kurtarılır |
 | Borsa operatörü ve güven modeli | ✅ ADR-0009 | Yalnızca `SETTLER_ROLE` uzlaştırır (yerelde Anvil #18); operatör emrin limitini ve miktarını aşamaz, sırayı ve canlılığı etkileyebilir, maker'ı seçerek işlem fiyatını iki limit arasında belirler (M7.2); kullanıcı zincirde iptal edebilir |
 | Borsa komisyonu ve emir türleri | ✅ ADR-0009 | Maker %0, taker %1; yalnızca limit emir (postOnly isteğe bağlı); adım 0,01 SIM/kg, en küçük emir 1 kg |
-| Piyasa yapıcı teşvikleri | Açık | M7.6.4 önerisi ([m7-6-4-stres.md](research/m7-6-4-stres.md)): RTS 8 tarzı varlık / en çok spread / en az boyut şartı, gergin pencerelerde gevşetilmeden; karşılığında maker iadesi. Stres koşularında MM teşviksiz de kârlı; asıl sınır stok. Karar bekliyor |
+| Piyasa yapıcı teşvikleri | Açık | M7.6.4 önerisi ([m7-6-4-stres.md](research/m7-6-4-stres.md)): RTS 8 tarzı varlık / en çok spread / en az boyut şartı, gergin pencerelerde gevşetilmeden; karşılığında maker iadesi. Stres koşularında MM teşviksiz de kârlı; asıl sınır stok. İlk adım olarak stok kaynağı denendi (kullanıcı kararı, 23 Kasım 2026): hak sahibinin satılmayan teklifi Hal'den önce Hal tabanındaki alışlara gider (son çağrı, ADR-0009). Kum havuzunda iki taraflılık %39 → %47, MM varlığı %15 → %25; kumluca-100-exchange'de borsada uzlaşan 741 → 1.835 kg. Yükümlülük ve iade kararı bekliyor |
 | Ürün sınıfı defteri | Açık | v0.5 futures standardıyla birlikte |
 | Testnet'e deploy | Açık | v0.1 sonrası, isteğe bağlı |
 
@@ -1167,3 +1167,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.18 | 22 Kasım 2026 | M7.6.2 trader botları: heterojen trader (gürültü / temelci / momentumcu / bilgili), tüketici, Hal arbitrajcısı; ortak sınırlar, filo (`citrus bots run`), kum havuzu ve gerçek motorla aynılık testi, gerçekçilik testleri; Anvil 30 hesap; ADR-0009 güncellendi |
 | 0.19 | 22 Kasım 2026 | M7.6.3 piyasa kalitesi ölçümleri: bant + ölçüler (spread, derinlik, boyuta göre maliyet, etkin / gerçekleşen spread, kayma, Amihud, varlık, uzlaşma gecikmesi), kum havuzu ve canlı adaptör, `engine_log.logged_at` ve `spot_fills` damgaları, `citrus exchange metrics`, `/exchange/metrics`, /borsa kartı, kapasiteli operatör kuyruğu; ADR-0009 güncellendi |
 | 0.20 | 23 Kasım 2026 | M7.6.4 entegrasyon ve stres; M7.6 tamam: simulate'te borsa (`exchange:` bölümü, hak sahibi satıcıları, şoklar, `extends:`), `citrus bots stress` (katı kip, pencereler), gerçek yığın stres testleri; API taahhüt kontrolü çekilmemiş motor dolumlarını sayar; §19 piyasa yapıcı teşviklerine öneri; ADR-0009 güncellendi |
+| 0.21 | 23 Kasım 2026 | §19 stok kaynağı denemesi: hak sahibinin süresi dolan teklifinin kalanı Hal'den önce Hal tabanında ya da üstündeki alışlara satılır (`holder.last_call`, kum havuzu ve simulate); stres setine `no-last-call` kontrolü; ADR-0009 güncellendi |

@@ -1,0 +1,7 @@
+# The §19 stock-source trial's control: holders send what their offers did not sell straight to the
+# Hal, without the last call to the bids at the Hal's price (traders/holder.py). The difference to the
+# baseline is what the market maker's stock from the last call is worth.
+description: Son çağrı yok - satılmayan teklif doğrudan Hal'e
+extends: baseline.yaml
+bots_set:
+  holder: { params: { last_call: false } }

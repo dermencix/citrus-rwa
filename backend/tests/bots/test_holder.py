@@ -3,7 +3,7 @@
 from citrus.bots.common import AccountView, HalProduct, Level, LotMarket, MarketView, OwnOrder, hal_floor
 from citrus.bots.sandbox import KG, SIM, BotEntry, LotSpec, PricePath, Sandbox, SandboxConfig
 from citrus.bots.traders import make_trader
-from citrus.bots.traders.holder import offer_price
+from citrus.bots.traders.holder import last_call, offer_price
 from citrus.exchange.metrics import quality
 from citrus.exchange.order import BUY, PRICE_TICK, SELL
 from citrus.indexer.handlers.sim import UNLIMITED
@@ -104,3 +104,43 @@ def test_holders_give_the_market_maker_stock_in_the_sandbox() -> None:
     result = sb.run()
     sellers = {f.seller for f in result.fills if f.status == "settled"}
     assert sellers & {"h0", "h1", "h2"} and result.busted == 0 and result.rejections == []
+
+
+def test_last_call_takes_the_bids_at_or_over_the_hal_price() -> None:
+    m = market(hal=True)
+    product = m.hal[(1, 1)]
+    over = REF + 10 * PRICE_TICK
+    under = hal_floor(product, 50 * KG, m.hal_budget) - PRICE_TICK  # under the Hal even for 50 kg
+    lot = LotMarket(1, 1, 1, 40, True, (Level(over, 30 * KG), Level(under, 100 * KG)), ())
+    call = last_call(m, lot, 50 * KG)
+    assert call is not None
+    price, grams = call
+    assert grams == 30 * KG  # only the bid that beats the Hal
+    assert hal_floor(product, 30 * KG, m.hal_budget) <= price <= over
+    # Nothing over the Hal's price, or no Hal price at all: no last call.
+    assert last_call(m, LotMarket(1, 1, 1, 40, True, (Level(under, 100 * KG),), ()), 50 * KG) is None
+    no_hal = market(bids=(Level(over, 30 * KG),))
+    assert last_call(no_hal, no_hal.lots[0], 50 * KG) is None
+
+
+def test_a_lapsed_offer_has_a_last_call_then_goes_to_the_hal() -> None:
+    t = make_trader("holder", preset=None, limits={}, params={"offer_days": 3}, seed=1)
+    t.decide(market(hal=True), account(40 * KG))  # day 10: the offer, valid until day 13
+    bids = (Level(REF + 10 * PRICE_TICK, 10 * KG),)
+    call = t.decide(market(day=13, hal=True, bids=bids), account(25 * KG))
+    (q,) = call.actions.place
+    assert (q.side, q.amount, q.post_only, q.valid_until_day) == (SELL, 10 * KG, False, 13)
+    assert call.actions.hal_sales == ()  # not while the last call is in the book
+    # The next round: once only; what the bid did not take goes to the Hal.
+    after = t.decide(market(day=13, hal=True), account(15 * KG))
+    assert after.actions.place == ()
+    assert [(s.lot_id, s.grams) for s in after.actions.hal_sales] == [(1, 15 * KG)]
+
+
+def test_without_the_last_call_a_lapsed_offer_goes_straight_to_the_hal() -> None:
+    t = make_trader("holder", preset=None, limits={}, params={"offer_days": 3, "last_call": False}, seed=1)
+    t.decide(market(hal=True), account(40 * KG))
+    bids = (Level(REF + 10 * PRICE_TICK, 10 * KG),)
+    late = t.decide(market(day=13, hal=True, bids=bids), account(25 * KG))
+    assert late.actions.place == ()
+    assert [(s.lot_id, s.grams) for s in late.actions.hal_sales] == [(1, 25 * KG)]
