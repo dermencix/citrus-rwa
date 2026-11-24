@@ -1,7 +1,8 @@
 /**
  * The trading terminal's price chart (M8.2, ADR-0012): a lot's or a product's candles on the sim
  * calendar, volume, the product index, the Hal reference and the M6.1 fan; or the trade view, one
- * point per trade in engine order. Loaded lazily: the chart library stays out of the main bundle.
+ * point per trade in engine order; indicators (M8.3) over the reference or the candles, RSI and MACD
+ * in panes under the price. Loaded lazily: the chart library stays out of the main bundle.
  *
  * Attribution (Apache 2.0 NOTICE): TradingView Lightweight Charts™, Copyright (c) 2025 TradingView,
  * Inc. https://www.tradingview.com/ — the chart shows TradingView's attribution logo, the page links it.
@@ -35,6 +36,17 @@ import {
   volumePoints,
   vwapPoints,
 } from "../../lib/candles";
+import {
+  COLORS,
+  DEFAULT_SETTINGS,
+  type IndicatorSettings,
+  type IndicatorView,
+  indicatorLines,
+  label,
+  type PeriodKind,
+  sourcePoints,
+} from "../../lib/indicatorLines";
+import { INDICATORS } from "../../lib/indicators";
 import { useCandles, useClock, useForecast, usePrices, useSpotTrades } from "../../lib/queries";
 import { Empty } from "../ui";
 
@@ -42,6 +54,7 @@ const REF = "#78716c"; // stone-500
 const INDEX = "#ea580c"; // brand-600
 const FAN = "#2563eb";
 const HEIGHT = 340;
+const SUB_PANE = 110; // RSI and MACD panes
 const PAD_DAYS: Record<Interval, number> = { day: 14, week: 42, month: 120 };
 
 const INTERVALS: { key: Interval; label: string }[] = [
@@ -103,15 +116,19 @@ interface Layers {
   start: Date | null;
   show: { index: boolean; reference: boolean; fan: boolean };
   interval: Interval;
+  indicators: IndicatorView;
 }
 
 function CandleChart({ layers }: { layers: Layers }) {
   const series = useRef<Record<string, ISeriesApi<SeriesType>>>({});
+  const extra = useRef(new Map<string, { series: ISeriesApi<SeriesType>; pane: number }>());
   const fitted = useRef("");
   const wanted = useRef<View>(null);
   const { box, chart } = useChart((c) => {
     // The chart has no size until the first layout: a view set before that is lost on resize.
     c.timeScale().subscribeSizeChange(() => applyView(c, wanted));
+    extra.current.clear(); // a new chart (StrictMode mounts twice): the old one's series are gone
+    fitted.current = "";
     const s = series.current;
     s.reference = c.addSeries(LineSeries, {
       color: REF,
@@ -177,6 +194,7 @@ function CandleChart({ layers }: { layers: Layers }) {
     set("fanLo", fan?.lo ?? [], show.fan);
     set("fanMid", fan?.mid ?? [], show.fan);
     set("fanHi", fan?.hi ?? [], show.fan);
+    if (chart.current) drawIndicators(chart.current, extra.current, layers.indicators);
     // The first view: the trades' period with some room, not the reference's whole history. Set
     // again when another layer arrives (it widens the time scale), not on live updates.
     const first = candles[0];
@@ -196,7 +214,108 @@ function CandleChart({ layers }: { layers: Layers }) {
     }
   }, [layers, chart]);
 
-  return <div ref={box} style={{ height: HEIGHT }} aria-hidden="true" />;
+  return <div ref={box} style={{ height: HEIGHT + layers.indicators.panes * SUB_PANE }} aria-hidden="true" />;
+}
+
+/** Indicator series come and go with the picker: a line whose pane changed is drawn again there. */
+function drawIndicators(
+  chart: IChartApi,
+  drawn: Map<string, { series: ISeriesApi<SeriesType>; pane: number }>,
+  view: IndicatorView,
+) {
+  const wanted = new Map(view.lines.map((l) => [l.key, l]));
+  for (const [key, d] of drawn) {
+    if (wanted.get(key)?.pane !== d.pane) {
+      chart.removeSeries(d.series);
+      drawn.delete(key);
+    }
+  }
+  for (const line of view.lines) {
+    let d = drawn.get(line.key);
+    if (!d) {
+      const common = { color: line.color, priceLineVisible: false, lastValueVisible: false };
+      const series =
+        line.kind === "histogram"
+          ? chart.addSeries(HistogramSeries, common, line.pane)
+          : chart.addSeries(
+              LineSeries,
+              {
+                ...common,
+                lineWidth: 1,
+                lineStyle: line.dashed ? LineStyle.Dashed : LineStyle.Solid,
+                crosshairMarkerVisible: false,
+              },
+              line.pane,
+            );
+      d = { series, pane: line.pane };
+      drawn.set(line.key, d);
+    }
+    d.series.setData(line.points as { time: Time; value: number }[] as never);
+  }
+  sizePanes(chart);
+}
+
+/** Panes share the box by stretch factors (the price pane HEIGHT, each indicator pane SUB_PANE):
+ *  the shares hold however late the box grows, unlike pixel heights. */
+function sizePanes(chart: IChartApi) {
+  chart.panes().forEach((pane, i) => pane.setStretchFactor(i === 0 ? HEIGHT : SUB_PANE));
+}
+
+function IndicatorPicker({
+  settings,
+  onChange,
+}: {
+  settings: IndicatorSettings;
+  onChange: (s: IndicatorSettings) => void;
+}) {
+  return (
+    <div
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-600"
+      aria-label="Göstergeler"
+    >
+      <label className="flex items-center gap-1">
+        Gösterge kaynağı
+        <select
+          className="input w-auto py-0 text-xs"
+          value={settings.source}
+          onChange={(e) => onChange({ ...settings, source: e.target.value as IndicatorSettings["source"] })}
+        >
+          <option value="reference">Hal referansı</option>
+          <option value="candles">Mum kapanışları</option>
+        </select>
+      </label>
+      {INDICATORS.map((ind) => (
+        <span key={ind.kind} className="flex items-center gap-1">
+          <label className="flex items-center gap-1">
+            <input
+              type="checkbox"
+              checked={settings.on[ind.kind]}
+              onChange={(e) =>
+                onChange({ ...settings, on: { ...settings.on, [ind.kind]: e.target.checked } })
+              }
+            />
+            <span className="inline-block h-0.5 w-4" style={{ backgroundColor: COLORS[ind.kind] }} />
+            {ind.period === null ? label(ind.kind, settings) : ind.label}
+          </label>
+          {ind.period !== null && (
+            <input
+              type="number"
+              min={2}
+              max={100}
+              aria-label={`${ind.label} dönemi`}
+              className="input w-14 py-0 text-xs"
+              value={settings.period[ind.kind as PeriodKind]}
+              onChange={(e) => {
+                const n = Math.round(Number(e.target.value));
+                if (Number.isFinite(n) && n >= 2 && n <= 100)
+                  onChange({ ...settings, period: { ...settings.period, [ind.kind]: n } });
+              }}
+            />
+          )}
+        </span>
+      ))}
+    </div>
+  );
 }
 
 function TradeChart({ trades }: { trades: S["SpotTradeOut"][] }) {
@@ -254,6 +373,7 @@ export default function PriceChart({ lot, live }: { lot: S["LotOut"]; live: bool
   const [interval, setInterval] = useState<Interval>("day");
   const [view, setView] = useState<"candles" | "trades">("candles");
   const [show, setShow] = useState({ index: true, reference: true, fan: true });
+  const [settings, setSettings] = useState<IndicatorSettings>(DEFAULT_SETTINGS);
 
   const start = startDate(useClock().data);
   const lotCandles = useCandles({ lot: lot.lot_id, interval }, live);
@@ -266,14 +386,17 @@ export default function PriceChart({ lot, live }: { lot: S["LotOut"]; live: bool
   const forecast = useForecast(lot.grade === FORECAST_GRADE ? lot.crop_id : undefined).data;
 
   const shown = (subject === "lot" ? lotCandles.data : productCandles.data)?.candles ?? [];
+  const reference = referencePoints(prices, lot.crop_id, lot.grade, start, interval);
+  const indicators = indicatorLines(settings, sourcePoints(settings, reference, shown, start), shown, start);
   const layers: Layers = {
     candles: shown,
     index: productCandles.data?.candles ?? [],
-    reference: referencePoints(prices, lot.crop_id, lot.grade, start, interval),
+    reference,
     fan: fanLines(forecast, lot.grade, start, interval),
     start,
     show,
     interval,
+    indicators,
   };
   const pending = shown.reduce((n, c) => n + c.pending, 0);
   const loading = lotCandles.isPending;
@@ -360,6 +483,7 @@ export default function PriceChart({ lot, live }: { lot: S["LotOut"]; live: bool
               />
             )}
           </div>
+          <IndicatorPicker settings={settings} onChange={setSettings} />
           {loading ? (
             <Empty>Yükleniyor…</Empty>
           ) : (
@@ -372,6 +496,13 @@ export default function PriceChart({ lot, live }: { lot: S["LotOut"]; live: bool
             {candleSummary(shown)}
             {pending > 0 && ` · ${pending} işlem zincirde henüz uzlaşmadı`}
           </p>
+          {indicators.notes.length > 0 && (
+            <ul className="text-xs text-amber-700" data-testid="indicator-notes">
+              {indicators.notes.map((n) => (
+                <li key={n}>{n}</li>
+              ))}
+            </ul>
+          )}
         </>
       ) : (
         <>
@@ -385,7 +516,8 @@ export default function PriceChart({ lot, live }: { lot: S["LotOut"]; live: bool
       )}
       <p className="text-xs text-stone-500">
         Zaman: sim takvimi; işlem olmayan dönemde mum yok. Mumlar motorun eşleşme anından; zincirde bozulan
-        dolumlar çıkarılır. Tahmin Hal referansınındır, borsanın değil (doğrulamada seçilen model). Grafik:{" "}
+        dolumlar çıkarılır. Göstergeler yalnızca dolu çubuklarla hesaplanır; geçmiş yetmeyince çizilmez.
+        Tahmin Hal referansınındır, borsanın değil (doğrulamada seçilen model). Grafik:{" "}
         <a className="underline" href="https://www.tradingview.com/" target="_blank" rel="noreferrer">
           TradingView Lightweight Charts™
         </a>{" "}

@@ -106,6 +106,12 @@ test("Mehmet takes it at the best price; the operator settles it on chain", asyn
   await expect(page.getByTestId("price-chart-summary")).toHaveText(
     /1 mum · 1 işlem · 5 kg · son 26,00 SIM\/kg/,
   );
+  // M8.3: with one trade an RSI on the candles has no value; the legend says so instead of drawing one.
+  await page.getByLabel("Gösterge kaynağı").selectOption("candles");
+  await page.getByLabel("RSI", { exact: true }).check();
+  await expect(page.getByTestId("indicator-notes")).toContainText(
+    "RSI(14): yetersiz geçmiş (1/15 dolu çubuk)",
+  );
   await page.getByRole("group", { name: "Görünüm" }).getByRole("button", { name: "İşlemler" }).click();
   await expect(page.getByTestId("price-chart-summary")).toHaveText(/1 işlem, motorun sırasıyla/);
 });

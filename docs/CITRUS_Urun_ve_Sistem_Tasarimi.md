@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.26 (M8.2 fiyat grafiği)  
+**Sürüm:** 0.27 (M8.3 göstergeler)  
 **Tarih:** 23 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -1001,7 +1001,17 @@ M8 altı adıma bölünür. Her adım 3–5 gün; kendi başına teslim edilir v
 - **Atıf:** TradingView logosu ve NOTICE metni.
 - **Testler:** `lib/candles.ts` birim testleri (dönem kuralı API ile aynı örneklerle); E2E'de eşleşen işlem mum olarak görünür. kumluca-100-exchange verisiyle tarayıcıda denendi.
 
-M8.3, M8.4 ve M8.5, M8.2'den sonra birbirinden bağımsızdır. Sonradan eklenebilecek adımlar (M8.7+):
+*M8.3 durumu:* ✅ Göstergeler.
+- **Göstergeler:** SMA, EMA, Bollinger (2σ), birikimli VWAP fiyat bölmesinde; RSI (Wilder, 70/30) ve MACD(12, 26, 9) alt bölmelerde. Kaynak Hal referansı (varsayılan) ya da mum kapanışları; dönemler ayarlanabilir; varsayılan Hal referansında SMA(20).
+- **Dürüstlük:** göstergeler yalnızca dolu çubuklarla hesaplanır. Geçmiş yetmeyince çizilmez; lejant "yetersiz geçmiş (9/15 dolu çubuk)" der.
+- **Ortak vektörler:** `indicators.vectors.json`, beklenen değerler TS'den bağımsız bir hesaptan. StockCharts RSI örneğiyle karşılaştırma: makalenin 70,53'ü yuvarlanmış ortalamalardan geliyor, tam hesap 70,46.
+- **Python eşi:** göstergeyi ilk kullanan bot ya da AI trader geldiğinde aynı vektörlerle yazılır.
+- **Testler:** vektör, özellik ve "yetersiz geçmiş" birim testleri; E2E'de tek işlemli partide RSI notu. Tarayıcıda kumluca-100-exchange verisiyle denendi.
+- **Tarayıcıda bulunan iki hata, düzeltildi:**
+  - StrictMode'un çift kurulumunda gösterge serileri eski grafikte kalıyordu.
+  - Alt bölme yükseklikleri piksel yerine oranla verilmeliydi.
+
+M8.4 ve M8.5 birbirinden bağımsızdır. Sonradan eklenebilecek adımlar (M8.7+):
 - gerçek Hal bülteni bandı;
 - çizim araçları;
 - göstergelerin Python eşi ve botlarla backtest köprüsü;
@@ -1231,3 +1241,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.24 | 23 Kasım 2026 | İşlem terminali M7.7 değil, kendi milestone'u M8 (kullanıcı kararı; ileride büyüyecek): §13.1.3, sürüm tablosunda v0.4.x satırı; M8.1–M8.6 adımları (3–5 gün); sonraki milestone'lar kaydı: M9 futures (v0.5), M10 otonom ajanlar (v0.6); araştırma notu `m8-islem-terminali.md` adını aldı |
 | 0.25 | 23 Kasım 2026 | M8.1 piyasa verisi ve API: `citrus/exchange/marketdata.py` (işlem satırları, parti ve ürün mumları, ürün endeksi; sim takvimi), `/exchange/candles`, `/exchange/trades`, `/exchange/index`; hafif kayıt okuyucusu `live_trades`; ADR-0012 |
 | 0.26 | 24 Kasım 2026 | M8.2 fiyat grafiği: Lightweight Charts 5.3 (tembel yüklenen parça, atıf), parti ve ürün endeksi mumları, hacim, endeks ve Hal referansı çizgileri, M6.1 fanı, işlem görünümü, sim takvimi dönemleri (`lib/candles.ts`); ADR-0012 |
+| 0.27 | 24 Kasım 2026 | M8.3 göstergeler: SMA, EMA, Bollinger, birikimli VWAP, RSI (Wilder), MACD; kaynak Hal referansı ya da mum kapanışları; RSI/MACD alt bölmelerde; yalnızca dolu çubuklar, "yetersiz geçmiş" lejantı; ortak vektörler (`indicators.vectors.json`); ADR-0012 |

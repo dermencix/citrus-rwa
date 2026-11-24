@@ -56,3 +56,15 @@ Motorun saati yok. Simulate'te duvar saati anlamsız; canlı oyunda günü yöne
 | İlk görünüm | İşlemlerin dönemi, dönem uzunluğuna göre boşlukla (gün 14, hafta 42, ay 120 gün). Grafik ilk yerleşimde dar genişliklerden geçtiği için aralık her boyut değişiminde yeniden uygulanır. Yeni bir katman gelince yeniden ayarlanır, canlı güncellemede ayarlanmaz |
 | Canlı | Mum ve işlem sorguları `["api","exchange",…]` altında: motorun akışı geldiğinde tazelenir, akış yoksa 3 sn'de bir yoklanır |
 | Erişilebilirlik | Grafik bir canvas; altında tek satırlık metin özeti var (mum, işlem, kg, son fiyat, bekleyen). E2E bunu okur |
+
+## M8.3 uygulama ayrıntıları: göstergeler
+
+| Konu | Uygulama |
+|---|---|
+| Kütüphane | `web/src/lib/indicators.ts`, saf; yalnızca görüntü (grafiğin SIM/kg sayıları üzerinde), hiçbir karar ona bağlı değil. SMA, EMA, RSI (Wilder), MACD, Bollinger, birikimli VWAP |
+| Tanımlar | EMA: α = 2/(n+1), ilk değer ilk n'in SMA'sı. RSI: ilk ortalamalar ilk n değişimin ortalaması, sonra Wilder yumuşatması (1/n); kayıp yoksa 100, hiç hareket yoksa 50. MACD(12, 26, 9): sinyal, MACD'nin tanımlı olduğu yerden başlayan EMA(9). Bollinger: SMA ± 2 × nüfus standart sapması. VWAP: Σ fiyat·hacim / Σ hacim, mumların kendi VWAP'ı ve hacmiyle |
+| Dolu çubuk | Göstergeler yalnızca dolu çubukları sayar (işlem olmayan dönem çubuk değildir). Geçmiş yetmeyince değer yoktur (`null`, çizilmez); lejant "RSI(14): yetersiz geçmiş (9/15 dolu çubuk)" der |
+| Ortak vektörler | `web/src/lib/indicators.vectors.json`. Beklenen değerler, TS'den ayrı yazılmış düz formüllü bir float64 hesabından (10 basamağa yuvarlı). Elle denetlenebilir küçük örnekler ve 40 çubukluk bir fiyat yolu. Yayımlanmış örnek: StockCharts'ın RSI örneği; makale ortalamaları yuvarladığı için 70,53 yazar, yuvarlamasız Wilder 70,46 verir (tolerans 0,1). Python eşi aynı vektörlerle yazılır |
+| Seçici | Kaynak: Hal referansı (varsayılan; her gün değeri var) ya da mum kapanışları. SMA, EMA, Bollinger, RSI dönemleri 2–100. Varsayılan: Hal referansında SMA(20). VWAP her zaman işlemlerden |
+| Bölmeler | RSI (70/30 kılavuzlarıyla) ve MACD (çizgi, sinyal, histogram) fiyatın altında ayrı bölmelerde. Bölmeler yüksekliği oranla paylaşır (`setStretchFactor`): fiyat 340, her gösterge bölmesi 110. Piksel yüksekliği, kutu bir kare sonra büyüdüğü için oransal dağıtılıp bozuluyordu |
+| Çizgi dönüşümü | `lib/indicatorLines.ts`, saf ve testli: ayarlar + kaynak → bölmesiyle çizgiler ve notlar. Bölmesi değişen çizgi yeniden çizilir. StrictMode'da grafik iki kez kurulur; yeni grafikte çizilmiş seri kaydı sıfırlanır |

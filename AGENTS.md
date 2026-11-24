@@ -15,7 +15,7 @@ Citrus, eğitim amaçlı bir tarımsal dijital ikiz + blockchain + emtia piyasas
 | `contracts/` | Foundry projesi (Solidity) | M1 ✅ · `HalBuyer` M4 ✅ · `CitrusPriceFeed` M5 ✅ · `CitrusSpotSettlement` M7.2 ✅ |
 | `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı + ağaç değerlemesi (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ · ağaç değerlemesi ✅ · M7.2 borsa indexing ✅ · M7.4 borsa entegrasyonu ✅ · M7.6.1 piyasa yapıcı ✅ · M7.6.2 trader botları ✅ · M7.6.3 piyasa ölçümleri ✅ · M7.6.4 entegrasyon ve stres ✅ · M8.1 terminal piyasa verisi ✅ |
 | `scenarios/` | Senaryo YAML dosyaları: `kumluca-2026` (M1 akışı, tek ağaç), `kumluca-100` (M4 simülasyonu), `kumluca-100-exchange` (kumluca-100 + borsa, M7.6.4); `bots/` borsa botu config'leri (`dev.yaml` filo, `sandbox.yaml` kum havuzu, `stress/` stres seti) | — |
-| `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ · M7.5 borsa arayüzü ✅ · M8.2 fiyat grafiği ✅ |
+| `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ · M7.5 borsa arayüzü ✅ · M8.2 fiyat grafiği ✅ · M8.3 göstergeler ✅ |
 | `engine/` | Rust eşleştirme motoru (M7, ayrı süreç; [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md)) | M7.3 ✅ |
 | `scripts/` | Geliştirme ortamı script'leri | — |
 | `data/` | Gerçek veri önbelleği (`raw/`), üretilen veri setleri (`datasets/`), model kartları ve geriye dönük tahminler (`ml/`), risk raporları (`risk/`), hasat planı raporları ve koşu sonuçları (`plan/`), borsa ölçüm raporları (`metrics/`); **git'e girmez** (ADR-0003) | — |
@@ -268,6 +268,8 @@ TypeScript 5.9'da sabit: typescript-eslint `<6.1`, openapi-typescript `^5` istiy
   - **Dönem kuralı:** `periodStart`, backend `marketdata.period_start` ile aynıdır; biri değişirse öteki ve iki taraftaki testler de değişir.
   - **Fiyatlar:** grafik fiyatları ve hacimleri yalnızca görüntü içindir (`units.weiPerGramToChartPrice`, `gramsToChartKg`); hesap `bigint` ile yapılır.
   - **Metin özeti:** grafik bir canvas olduğu için altında bir metin özeti (`price-chart-summary`) bulunur; E2E onu okur.
+  - **Göstergeler (M8.3):** `lib/indicators.ts` saftır ve yalnızca görüntüdür. Tanımlar dosyanın başındadır; ortak vektörler `lib/indicators.vectors.json`'dadır. Bir tanım değişirse vektörler bağımsız bir hesapla yeniden üretilir. Python eşi (bot ya da AI trader kullanınca) aynı vektörlerle test edilir.
+  - **Eksik geçmiş:** göstergeler yalnızca dolu çubukları sayar. Geçmiş yetmeyince değer `null`'dır ve çizilmez; lejant "yetersiz geçmiş" der. Sıfır ya da uydurma değer yoktur.
 
 ### Bitti tanımı
 
