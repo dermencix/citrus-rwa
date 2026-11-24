@@ -1,5 +1,5 @@
 /** Spot exchange (M7.5, ADR-0009): one limit order book per lot, signed orders, settlement on chain. */
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import { OrderBook, FeedBadge } from "../components/exchange/OrderBook";
@@ -13,6 +13,9 @@ import { useEngineFeed } from "../lib/engineFeed";
 import { useLots, useSpotBook } from "../lib/queries";
 import { formatSimPerKg } from "../lib/units";
 import { lotTitle } from "./Lots";
+
+// M8.2: the chart library loads with the chart, not with the app.
+const PriceChart = lazy(() => import("../components/exchange/PriceChart"));
 import { useCropName } from "./Seasons";
 
 function BestPrices({ lotId }: { lotId: number }) {
@@ -86,6 +89,15 @@ export function Exchange() {
           </Card>
         ) : (
           <div className="grid gap-6 md:grid-cols-2">
+            {selected && (
+              <div className="md:col-span-2">
+                <Card title={`Fiyat grafiği · ${lotName}`}>
+                  <Suspense fallback={<Empty>Grafik yükleniyor…</Empty>}>
+                    <PriceChart lot={selected} live={feed === "live"} />
+                  </Suspense>
+                </Card>
+              </div>
+            )}
             <Card title="Derinlik" actions={<FeedBadge state={feed} />}>
               <OrderBook book={book.data} />
             </Card>

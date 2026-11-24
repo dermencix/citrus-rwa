@@ -42,3 +42,17 @@ Motorun saati yok. Simulate'te duvar saati anlamsız; canlı oyunda günü yöne
 | Etiketler | İşlem satırında alıcı ve satıcının `actors` etiketi (varsa): hak sahipleri, botlar, piyasa yapıcı |
 | Okuyucu | `metrics/live.py`'deki `trades_from_log` / `live_trades`: kayıttan yalnızca gün değişimlerini ve dolumları okur, defterleri kurmaz. Tam tekrarla (`tape_from_log`) aynı işlemleri verir; bir test bunu denetler. `engine_log`'un tek okuyucusu yine `live.py` |
 | Maliyet | Her istek kaydı baştan okur. kumluca-100-exchange zincirinde (3.600+ emir, 214 dolum) uç başına ~300 ms; tam tekrarla (ölçüm ucu) ~1 sn olurdu. Büyürse önbellek ya da gün başına özet |
+
+## M8.2 uygulama ayrıntıları: grafik
+
+| Konu | Uygulama |
+|---|---|
+| Bağımlılık | `lightweight-charts` 5.3.0, tam sürüm sabit. Grafik `React.lazy` ile ayrı parçada (`PriceChart`): ana parça 795,6 → 796,5 kB, grafik parçası 177 kB (gzip 58 kB). Duyurudaki "35 kB" temel paket; mum, çizgi ve histogram serileriyle parça bundan büyük |
+| Atıf | Grafikte TradingView logosu açık (`attributionLogo`, bağlantı şartı). NOTICE metni bileşen başlığında; grafik altında "TradingView Lightweight Charts™ (© TradingView, Inc., Apache 2.0)" bağlantısı |
+| Veri | `lib/candles.ts`, saf ve testli. API mumları, işlemleri, Hal referansını ve M6.1 tahminini seriye çevirir. Fiyatlar grafik için SIM/kg sayısıdır: yalnızca görüntü, 0,01 SIM/kg adımına kesilir (`units.weiPerGramToChartPrice`) |
+| Zaman | Sim günü, `clock.date − clock.day` başlangıcından iş günü (`'YYYY-MM-DD'`); başlangıç yoksa gün × 86 400 sn. Haftalık ve aylık görünümde Hal referansı ve tahmin de aynı döneme indirilir (dönemin son değeri). `periodStart`, API'nin `marketdata.period_start`'ıyla aynı kuraldır; iki taraf aynı örneklerle test edilir |
+| Seriler | Parti ya da ürün endeksi mumları ve hacim. Partide ürün endeksi (VWAP) çizgisi; Hal referansı (oyun). M6.1 fanı yalnız B kalitede ve tahmin varsa; tahmin bugün itibarıyla olduğu için genellikle sağ uçtadır |
+| Görünümler | Mum (gün / hafta / ay) ve İşlemler (her işlem bir nokta, motor sırasıyla; eksen "#n", imleçte gün) |
+| İlk görünüm | İşlemlerin dönemi, dönem uzunluğuna göre boşlukla (gün 14, hafta 42, ay 120 gün). Grafik ilk yerleşimde dar genişliklerden geçtiği için aralık her boyut değişiminde yeniden uygulanır. Yeni bir katman gelince yeniden ayarlanır, canlı güncellemede ayarlanmaz |
+| Canlı | Mum ve işlem sorguları `["api","exchange",…]` altında: motorun akışı geldiğinde tazelenir, akış yoksa 3 sn'de bir yoklanır |
+| Erişilebilirlik | Grafik bir canvas; altında tek satırlık metin özeti var (mum, işlem, kg, son fiyat, bekleyen). E2E bunu okur |

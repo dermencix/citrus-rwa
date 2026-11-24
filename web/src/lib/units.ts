@@ -87,3 +87,15 @@ export function weiRatio(a: bigint | string, b: bigint | string): number {
   if (den <= 0n) throw new Error("ratio needs a positive denominator");
   return Number((BigInt(a) * 100n) / den) / 100;
 }
+
+const WEI_PER_GRAM_PER_TICK = 10n ** 13n; // 0.01 SIM/kg
+
+/** A price for the chart's axis (SIM/kg), cut to the exchange's 0.01 SIM/kg tick: display only. */
+export function weiPerGramToChartPrice(weiPerGram: bigint | string): number {
+  return Number(BigInt(weiPerGram) / WEI_PER_GRAM_PER_TICK) / 100;
+}
+
+/** Grams as kg for the chart's volume axis: display only. */
+export function gramsToChartKg(grams: number): number {
+  return grams / 1000;
+}

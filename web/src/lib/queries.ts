@@ -283,3 +283,37 @@ export const useSpotFills = (filter: { lot?: number; trader?: string }, live = f
         api.GET("/exchange/fills", { params: { query: { ...filter, limit: PAGE_SIZE, after } } }),
       ),
   });
+
+// ---------------------------------------------------------------- trading terminal (M8)
+
+export interface CandleQuery {
+  lot?: number;
+  crop?: number;
+  grade?: number;
+  year?: number;
+  interval: "day" | "week" | "month";
+}
+
+/** OHLCV of a lot or a product on the sim calendar (M8.1). Matches show up as soon as the engine
+ *  makes them, so these refresh on the engine's feed like the book. */
+export const useCandles = (q: CandleQuery, live = false, enabled = true) =>
+  useQuery({
+    queryKey: [...EXCHANGE_KEY, "candles", q],
+    enabled: enabled && (q.lot !== undefined || (q.crop !== undefined && q.grade !== undefined)),
+    refetchInterval: live ? false : EXCHANGE_POLL_MS,
+    queryFn: () => unwrap(api.GET("/exchange/candles", { params: { query: q } })),
+  });
+
+export const useSpotTrades = (
+  filter: { lot?: number; crop?: number; grade?: number; year?: number },
+  live = false,
+) =>
+  useQuery({
+    queryKey: [...EXCHANGE_KEY, "trades", filter],
+    enabled: filter.lot !== undefined || (filter.crop !== undefined && filter.grade !== undefined),
+    refetchInterval: live ? false : EXCHANGE_POLL_MS,
+    queryFn: () =>
+      allPages((after) =>
+        api.GET("/exchange/trades", { params: { query: { ...filter, limit: PAGE_SIZE, after } } }),
+      ),
+  });

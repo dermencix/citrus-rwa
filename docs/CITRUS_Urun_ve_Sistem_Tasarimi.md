@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.25 (M8.1 piyasa verisi ve API)  
+**Sürüm:** 0.26 (M8.2 fiyat grafiği)  
 **Tarih:** 23 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -992,6 +992,15 @@ M8 altı adıma bölünür. Her adım 3–5 gün; kendi başına teslim edilir v
 - **kumluca-100-exchange zincirinde:** 16 ürünün endeksi var. En işlek olanın (ürün 1 · kalite 1) 19 işlem gününde 53 işlemi var.
 - **Kararlar:** [ADR-0012](adr/0012-m8-islem-terminali.md).
 
+*M8.2 durumu:* ✅ Grafik.
+- **Yer:** /borsa'da seçili partinin "Fiyat grafiği" kartı, Lightweight Charts 5.3 ile. Grafik ayrı parçada tembel yüklenir: ana parça +0,9 kB, grafik parçası 177 kB (gzip 58 kB).
+- **Seriler:** parti ya da ürün endeksi mumları (gün / hafta / ay) ve hacim, ürün endeksi (VWAP) çizgisi, Hal referansı. B kalitede M6.1 fanı; etiketleri as-of ve "Hal referansının tahmini".
+- **İşlem görünümü:** her işlem bir nokta, motor sırasıyla; saat yok.
+- **Zaman:** sim takvimi. Haftalık ve aylık görünümde referans ve fan da aynı döneme indirilir.
+- **Canlı:** motorun akışıyla tazelenir.
+- **Atıf:** TradingView logosu ve NOTICE metni.
+- **Testler:** `lib/candles.ts` birim testleri (dönem kuralı API ile aynı örneklerle); E2E'de eşleşen işlem mum olarak görünür. kumluca-100-exchange verisiyle tarayıcıda denendi.
+
 M8.3, M8.4 ve M8.5, M8.2'den sonra birbirinden bağımsızdır. Sonradan eklenebilecek adımlar (M8.7+):
 - gerçek Hal bülteni bandı;
 - çizim araçları;
@@ -1221,3 +1230,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.23 | 23 Kasım 2026 | M7.7 işlem terminali (§13.1.2, planlanıyor): araştırma notu, ilk kesim; kullanıcı kararları (türetilmiş ürün endeksi, pazarlanabilir limit kısayolu, sim günü mumları, eşleşme anı kaynağı, portföy maliyeti, TS göstergeleri, Lightweight Charts, M7.7 = v0.4 uzantısı, Hal bülteni bandı sonraya) |
 | 0.24 | 23 Kasım 2026 | İşlem terminali M7.7 değil, kendi milestone'u M8 (kullanıcı kararı; ileride büyüyecek): §13.1.3, sürüm tablosunda v0.4.x satırı; M8.1–M8.6 adımları (3–5 gün); sonraki milestone'lar kaydı: M9 futures (v0.5), M10 otonom ajanlar (v0.6); araştırma notu `m8-islem-terminali.md` adını aldı |
 | 0.25 | 23 Kasım 2026 | M8.1 piyasa verisi ve API: `citrus/exchange/marketdata.py` (işlem satırları, parti ve ürün mumları, ürün endeksi; sim takvimi), `/exchange/candles`, `/exchange/trades`, `/exchange/index`; hafif kayıt okuyucusu `live_trades`; ADR-0012 |
+| 0.26 | 24 Kasım 2026 | M8.2 fiyat grafiği: Lightweight Charts 5.3 (tembel yüklenen parça, atıf), parti ve ürün endeksi mumları, hacim, endeks ve Hal referansı çizgileri, M6.1 fanı, işlem görünümü, sim takvimi dönemleri (`lib/candles.ts`); ADR-0012 |

@@ -15,7 +15,7 @@ Citrus, eğitim amaçlı bir tarımsal dijital ikiz + blockchain + emtia piyasas
 | `contracts/` | Foundry projesi (Solidity) | M1 ✅ · `HalBuyer` M4 ✅ · `CitrusPriceFeed` M5 ✅ · `CitrusSpotSettlement` M7.2 ✅ |
 | `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı + ağaç değerlemesi (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ · ağaç değerlemesi ✅ · M7.2 borsa indexing ✅ · M7.4 borsa entegrasyonu ✅ · M7.6.1 piyasa yapıcı ✅ · M7.6.2 trader botları ✅ · M7.6.3 piyasa ölçümleri ✅ · M7.6.4 entegrasyon ve stres ✅ · M8.1 terminal piyasa verisi ✅ |
 | `scenarios/` | Senaryo YAML dosyaları: `kumluca-2026` (M1 akışı, tek ağaç), `kumluca-100` (M4 simülasyonu), `kumluca-100-exchange` (kumluca-100 + borsa, M7.6.4); `bots/` borsa botu config'leri (`dev.yaml` filo, `sandbox.yaml` kum havuzu, `stress/` stres seti) | — |
-| `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ · M7.5 borsa arayüzü ✅ |
+| `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ · M7.5 borsa arayüzü ✅ · M8.2 fiyat grafiği ✅ |
 | `engine/` | Rust eşleştirme motoru (M7, ayrı süreç; [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md)) | M7.3 ✅ |
 | `scripts/` | Geliştirme ortamı script'leri | — |
 | `data/` | Gerçek veri önbelleği (`raw/`), üretilen veri setleri (`datasets/`), model kartları ve geriye dönük tahminler (`ml/`), risk raporları (`risk/`), hasat planı raporları ve koşu sonuçları (`plan/`), borsa ölçüm raporları (`metrics/`); **git'e girmez** (ADR-0003) | — |
@@ -262,6 +262,12 @@ TypeScript 5.9'da sabit: typescript-eslint `<6.1`, openapi-typescript `^5` istiy
   - **Emir:** emir imzası bir işlem değildir; `signTypedData` + `POST /exchange/orders`. Onaylar `TxButton` ile verilir.
   - **Taahhüt hesabı:** `lib/spotOrder.ts`'teki `buyNeed` / `sellNeed`, backend `citrus/exchange/checks.py` ile birebir aynıdır; biri değişirse öteki ve iki taraftaki testler de değişir.
   - **Hata kodları:** API'nin borsa ret kodlarının Türkçe mesajları `EXCHANGE_MESSAGES`'tadır.
+- İşlem terminali (M8, [ADR-0012](docs/adr/0012-m8-islem-terminali.md)):
+  - **Grafik kütüphanesi:** `lightweight-charts` (tam sürüm sabit). Yalnızca tembel yüklenen `components/exchange/PriceChart.tsx` içe aktarır; ana parçaya girmez. Atıf logosu açık kalır.
+  - **Veri dönüşümü:** `lib/candles.ts`'tedir, saftır.
+  - **Dönem kuralı:** `periodStart`, backend `marketdata.period_start` ile aynıdır; biri değişirse öteki ve iki taraftaki testler de değişir.
+  - **Fiyatlar:** grafik fiyatları ve hacimleri yalnızca görüntü içindir (`units.weiPerGramToChartPrice`, `gramsToChartKg`); hesap `bigint` ile yapılır.
+  - **Metin özeti:** grafik bir canvas olduğu için altında bir metin özeti (`price-chart-summary`) bulunur; E2E onu okur.
 
 ### Bitti tanımı
 

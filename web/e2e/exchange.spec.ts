@@ -101,6 +101,13 @@ test("Mehmet takes it at the best price; the operator settles it on chain", asyn
   const quality = page.getByTestId("market-quality");
   await expect(quality).toContainText(/İşlem · hacim\s*1 · 5,0 kg/);
   await expect(quality).toContainText(/Uzlaşma \(p50 \/ p95\)\s*[\d,]+ sn/);
+
+  // M8.2: the price chart has the trade as a day candle (the chart is a canvas; its summary is text).
+  await expect(page.getByTestId("price-chart-summary")).toHaveText(
+    /1 mum · 1 işlem · 5 kg · son 26,00 SIM\/kg/,
+  );
+  await page.getByRole("group", { name: "Görünüm" }).getByRole("button", { name: "İşlemler" }).click();
+  await expect(page.getByTestId("price-chart-summary")).toHaveText(/1 işlem, motorun sırasıyla/);
 });
 
 test("Ayşe cancels one order in the engine and one on chain", async () => {
