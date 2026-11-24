@@ -170,3 +170,21 @@ test("Mehmet buys 3 kg with the shortcut: 2 kg match, the rest is cancelled (M8.
   // The tape has the match, Mehmet's own row marked.
   await expect(page.getByTestId("trade-tape").locator("tbody tr").first()).toContainText("siz");
 });
+
+test("Mehmet's portfolio: the exchange buys at what they cost, fee included (M8.5)", async () => {
+  // 5 kg at 26 and 2 kg at 31, both taken: 130 + 1.30 and 62 + 0.62 SIM. Settled and indexed first.
+  await expect
+    .poll(async () => {
+      const body = await api<{ positions: { lot_id: number; held: number; cost: string }[] }>(
+        `/accounts/${ADDR.mehmet}/positions`,
+      );
+      const lot = body.positions.find((p) => p.lot_id === 1);
+      return lot ? [lot.held, lot.cost] : null;
+    })
+    .toEqual([7_000, (193_920n * 10n ** 15n).toString()]);
+  await page.getByRole("tab", { name: "Portföyüm" }).click();
+  const row = page.getByTestId("positions").locator("[data-position-lot='1']");
+  await expect(row).toContainText("7 kg");
+  await expect(row).toContainText("193,92 SIM");
+  await expect(row).toContainText("ort. 27,7");
+});

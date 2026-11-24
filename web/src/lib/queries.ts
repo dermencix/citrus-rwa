@@ -317,3 +317,14 @@ export const useSpotTrades = (
         api.GET("/exchange/trades", { params: { query: { ...filter, limit: PAGE_SIZE, after } } }),
       ),
   });
+
+/** An account's positions (M8.5): average cost, realized results, today's Hal and book values.
+ *  Chain data and the engine's bids: refreshed with both. */
+export const usePositions = (address: string | undefined, live = false) =>
+  useQuery({
+    queryKey: [...EXCHANGE_KEY, "positions", address],
+    enabled: Boolean(address),
+    refetchInterval: live ? false : 10_000,
+    queryFn: () =>
+      unwrap(api.GET("/accounts/{address}/positions", { params: { path: { address: address ?? "" } } })),
+  });

@@ -13,9 +13,9 @@ Citrus, eğitim amaçlı bir tarımsal dijital ikiz + blockchain + emtia piyasas
 | Klasör | İçerik | Durum |
 |---|---|---|
 | `contracts/` | Foundry projesi (Solidity) | M1 ✅ · `HalBuyer` M4 ✅ · `CitrusPriceFeed` M5 ✅ · `CitrusSpotSettlement` M7.2 ✅ |
-| `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı + ağaç değerlemesi (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ · ağaç değerlemesi ✅ · M7.2 borsa indexing ✅ · M7.4 borsa entegrasyonu ✅ · M7.6.1 piyasa yapıcı ✅ · M7.6.2 trader botları ✅ · M7.6.3 piyasa ölçümleri ✅ · M7.6.4 entegrasyon ve stres ✅ · M8.1 terminal piyasa verisi ✅ |
+| `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı + ağaç değerlemesi (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ · ağaç değerlemesi ✅ · M7.2 borsa indexing ✅ · M7.4 borsa entegrasyonu ✅ · M7.6.1 piyasa yapıcı ✅ · M7.6.2 trader botları ✅ · M7.6.3 piyasa ölçümleri ✅ · M7.6.4 entegrasyon ve stres ✅ · M8.1 terminal piyasa verisi ✅ · M8.5 portföy ✅ |
 | `scenarios/` | Senaryo YAML dosyaları: `kumluca-2026` (M1 akışı, tek ağaç), `kumluca-100` (M4 simülasyonu), `kumluca-100-exchange` (kumluca-100 + borsa, M7.6.4); `bots/` borsa botu config'leri (`dev.yaml` filo, `sandbox.yaml` kum havuzu, `stress/` stres seti) | — |
-| `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ · M7.5 borsa arayüzü ✅ · M8.2 fiyat grafiği ✅ · M8.3 göstergeler ✅ · M8.4 terminal düzeni ve kısayol ✅ |
+| `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ · M7.5 borsa arayüzü ✅ · M8.2 fiyat grafiği ✅ · M8.3 göstergeler ✅ · M8.4 terminal düzeni ve kısayol ✅ · M8.5 portföy sekmesi ✅ |
 | `engine/` | Rust eşleştirme motoru (M7, ayrı süreç; [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md)) | M7.3 ✅ |
 | `scripts/` | Geliştirme ortamı script'leri | — |
 | `data/` | Gerçek veri önbelleği (`raw/`), üretilen veri setleri (`datasets/`), model kartları ve geriye dönük tahminler (`ml/`), risk raporları (`risk/`), hasat planı raporları ve koşu sonuçları (`plan/`), borsa ölçüm raporları (`metrics/`); **git'e girmez** (ADR-0003) | — |
@@ -189,6 +189,12 @@ Ayarlar `CITRUS_` önekli ortam değişkenleriyle veya `backend/.env` ile deği�
   - **Mumlar:** işlem olmayan dönem mum değildir (sahte OHLC yok). Bozulan dolum çıkar, uzlaşmamış dolum "bekliyor" sayılır.
   - **Ürün:** ürün × kalite × pazarlama yılı; endeks VWAP'tır.
   - **Okuyucu:** API işlemleri `live_trades` ile okur. Bu okuyucu `tape_from_log`'la aynı işlemleri vermeli; `tests/api/test_exchange_marketdata.py` bunu denetler. Bir dolum alanı ya da event değişirse ikisi birlikte değişir.
+- Portföy (ADR-0012, M8.5):
+  - **Modül:** `citrus/exchange/positions.py` saftır.
+  - **Kaynak:** `api/positions.py`, ham `chain_events`'i projeksiyon cursor'ında keserek okur (geçmiş görünümleri gibi).
+  - **Hareket türü:** bakiye hareketleri ürün transferleridir; türü aynı işlemdeki `Claimed` / `Settled` / `Purchased` / `HalPurchase` olayından belirlenir. Ürünü taşıyan yeni bir olay eklenirse sınıflamaya da eklenir.
+  - **Maliyet:** ortalama maliyet; claim, o anki referansla Hal değeri. Süresi dolmuş parti Hal'de 0 değer eder.
+  - **Testler:** `tests/exchange/test_positions.py` elle hesaplanmış zinciri ve korunumu denetler.
 - Simulate'te borsa (M7.6.4, ADR-0009): senaryonun `exchange:` bölümü yokken `citrus simulate`'in davranışı ve hash'leri değişmez (`scenario_hash` bölümü dışarıda bırakır). Bölümle `citrus/simulation/exchange.py` motoru (boş `engine_log`), süreç içi API'yi (loopback uvicorn) ve operatörü kullanır; bot ve tuz rastgeleliği senaryo seed'indendir, duvar saati özete girmez. `extends:` ile türeyen senaryonun hash'i birleşmiş senaryonundur.
 - NFT metadata (tasarım §7.5): `metadata_documents` değişmez sürümlerdir; satır güncellenmez, içerik değişince yeni sürüm eklenir. Belgeler `citrus/metadata/documents.py`'de saf fonksiyonlardır ve zamanla değişen bir alan içermez (değişen veri `properties.live` bağlantısıdır). Ağaç belgelerini `citrus seed` / `citrus simulate`, parti belgelerini indexer (`publish_lots`, projeksiyondan ayrı işlemde) yazar; API okur.
 - `ml_evaluations` ve `price_forecasts` yalnızca `citrus ml run` ile yazılır; API okur. Simülasyonun önceden planladığı gelecek günlerin fiyatları API'de gösterilmez (`/analytics/prices` bugünde kesilir).

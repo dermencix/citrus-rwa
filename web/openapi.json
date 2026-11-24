@@ -2471,6 +2471,49 @@
         }
       }
     },
+    "/accounts/{address}/positions": {
+      "get": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Positions",
+        "description": "The account's positions per lot (M8.5, ADR-0012): held grams at average cost (a claim at\nthe Hal's value that day), realized results of sales, and today's value two ways: what the\nHal would pay and what the book's bids would. Read from the raw chain events up to the\nprojection's cursor; the bids from the engine when it runs.",
+        "operationId": "positions_accounts__address__positions_get",
+        "parameters": [
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Address"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PositionsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/analytics/money-supply": {
       "get": {
         "tags": [
@@ -5664,6 +5707,48 @@
         ],
         "title": "NonceOut"
       },
+      "PendingFillOut": {
+        "properties": {
+          "fill_id": {
+            "type": "integer",
+            "title": "Fill Id"
+          },
+          "lot_id": {
+            "type": "integer",
+            "title": "Lot Id"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "buy",
+              "sell"
+            ],
+            "title": "Side"
+          },
+          "amount": {
+            "type": "integer",
+            "title": "Amount"
+          },
+          "price_per_gram": {
+            "type": "string",
+            "title": "Price Per Gram"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fill_id",
+          "lot_id",
+          "side",
+          "amount",
+          "price_per_gram",
+          "status"
+        ],
+        "title": "PendingFillOut"
+      },
       "PlaceSpotOrderIn": {
         "properties": {
           "order": {
@@ -6011,6 +6096,233 @@
           "listings"
         ],
         "title": "PortfolioOut"
+      },
+      "PositionOut": {
+        "properties": {
+          "lot_id": {
+            "type": "integer",
+            "title": "Lot Id"
+          },
+          "crop_id": {
+            "type": "integer",
+            "title": "Crop Id"
+          },
+          "grade": {
+            "type": "integer",
+            "title": "Grade"
+          },
+          "lot_status": {
+            "type": "string",
+            "title": "Lot Status"
+          },
+          "held": {
+            "type": "integer",
+            "title": "Held"
+          },
+          "cost": {
+            "type": "string",
+            "title": "Cost"
+          },
+          "cost_known": {
+            "type": "boolean",
+            "title": "Cost Known"
+          },
+          "avg_cost_per_gram": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Cost Per Gram"
+          },
+          "realized": {
+            "type": "string",
+            "title": "Realized"
+          },
+          "proceeds": {
+            "type": "string",
+            "title": "Proceeds"
+          },
+          "disposed_cost": {
+            "type": "string",
+            "title": "Disposed Cost"
+          },
+          "acquired": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Acquired"
+          },
+          "disposed": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Disposed"
+          },
+          "hal_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hal Value"
+          },
+          "unrealized_hal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unrealized Hal"
+          },
+          "bid_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bid Value"
+          },
+          "bid_grams": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bid Grams"
+          },
+          "unrealized_bid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unrealized Bid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lot_id",
+          "crop_id",
+          "grade",
+          "lot_status",
+          "held",
+          "cost",
+          "cost_known",
+          "avg_cost_per_gram",
+          "realized",
+          "proceeds",
+          "disposed_cost",
+          "acquired",
+          "disposed",
+          "hal_value",
+          "unrealized_hal",
+          "bid_value",
+          "bid_grams",
+          "unrealized_bid"
+        ],
+        "title": "PositionOut",
+        "description": "One lot of an account (citrus.exchange.positions): average cost; SIM-wei as strings (the\nrealized result may be negative)."
+      },
+      "PositionTotalsOut": {
+        "properties": {
+          "cost": {
+            "type": "string",
+            "title": "Cost"
+          },
+          "realized": {
+            "type": "string",
+            "title": "Realized"
+          },
+          "hal_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hal Value"
+          },
+          "unrealized_hal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unrealized Hal"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cost",
+          "realized",
+          "hal_value",
+          "unrealized_hal"
+        ],
+        "title": "PositionTotalsOut"
+      },
+      "PositionsOut": {
+        "properties": {
+          "address": {
+            "type": "string",
+            "title": "Address"
+          },
+          "today": {
+            "type": "integer",
+            "title": "Today"
+          },
+          "positions": {
+            "items": {
+              "$ref": "#/components/schemas/PositionOut"
+            },
+            "type": "array",
+            "title": "Positions"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/PositionTotalsOut"
+          },
+          "pending": {
+            "items": {
+              "$ref": "#/components/schemas/PendingFillOut"
+            },
+            "type": "array",
+            "title": "Pending"
+          }
+        },
+        "type": "object",
+        "required": [
+          "address",
+          "today",
+          "positions",
+          "totals",
+          "pending"
+        ],
+        "title": "PositionsOut"
       },
       "PricePointOut": {
         "properties": {

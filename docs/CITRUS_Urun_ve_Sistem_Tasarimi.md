@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.28 (M8.4 terminal düzeni ve emir kısayolu)  
+**Sürüm:** 0.29 (M8.5 portföy)  
 **Tarih:** 23 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -1018,7 +1018,15 @@ M8 altı adıma bölünür. Her adım 3–5 gün; kendi başına teslim edilir v
 - **İşlem bandı:** eşleşme anından, "bekliyor / uzlaştı", alıcı ve satıcı etiketleri, kendi işlemler vurgulu.
 - **Testler:** sınır fiyat (yuvarlama sınırı genişletmez), yüzde girişi, akışın dört yolu. E2E'de kısayolla 3 kg alış: 2 kg eşleşir, 1 kg iptal edilir.
 
-M8.5 kaldı. Sonradan eklenebilecek adımlar (M8.7+):
+*M8.5 durumu:* ✅ Portföy.
+- **Hesap:** `GET /accounts/{address}/positions`, ham zincir olaylarından (projeksiyon cursor'ında kesilir). Saf `exchange/positions.py` her ürün transferini aynı işlemdeki olayla sınıflar: claim, borsa, pazar, Hal satışı, tüketim, devir.
+- **Maliyet:** ortalama maliyet. Claim, o günün referansıyla Hal'in ödeyeceği tutar; alış, ödenen tutar (komisyon dahil).
+- **Sonuçlar:** gerçekleşen K/Z satışlardan; bugünkü değer iki rakam. Hal değeri (süresi dolmuş partide 0) ve defterdeki alışlar.
+- **Arayüz:** "Portföyüm" sekmesi; bekleyen dolumlar ayrı.
+- **Testler:** elle hesaplanmış hareket ve maliyet zinciri (korunum dahil), API, E2E'de Mehmet'in 7 kg'ı 193,92 SIM maliyetle.
+- **Doğrulama:** kumluca-100-exchange zincirinde 23 hesabın elde miktarları `LotBalance` ile birebir; claim, Hal satışı ve imha toplamları stok raporuyla aynı.
+
+M8.1–M8.6'dan M8.6 (bot, tahmin ve risk panelleri; kapanış) kaldı. Sonradan eklenebilecek adımlar (M8.7+):
 - gerçek Hal bülteni bandı;
 - çizim araçları;
 - göstergelerin Python eşi ve botlarla backtest köprüsü;
@@ -1250,3 +1258,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.26 | 24 Kasım 2026 | M8.2 fiyat grafiği: Lightweight Charts 5.3 (tembel yüklenen parça, atıf), parti ve ürün endeksi mumları, hacim, endeks ve Hal referansı çizgileri, M6.1 fanı, işlem görünümü, sim takvimi dönemleri (`lib/candles.ts`); ADR-0012 |
 | 0.27 | 24 Kasım 2026 | M8.3 göstergeler: SMA, EMA, Bollinger, birikimli VWAP, RSI (Wilder), MACD; kaynak Hal referansı ya da mum kapanışları; RSI/MACD alt bölmelerde; yalnızca dolu çubuklar, "yetersiz geçmiş" lejantı; ortak vektörler (`indicators.vectors.json`); ADR-0012 |
 | 0.28 | 24 Kasım 2026 | M8.4 terminal düzeni ve emir akışı: /borsa tek ekran (dar ekranda sekmeler), "Hemen (kısayol)" pazarlanabilir limit (kayma sınırı, bugün geçerli, kalan hemen iptal; `lib/marketable.ts`), işlem bandı (`TradeTape`); ADR-0012 |
+| 0.29 | 24 Kasım 2026 | M8.5 portföy: `GET /accounts/{address}/positions` (ham zincir olaylarından ortalama maliyet; claim Hal değeriyle; gerçekleşen K/Z; Hal ve defter değeri), /borsa "Portföyüm" sekmesi; ADR-0012 |

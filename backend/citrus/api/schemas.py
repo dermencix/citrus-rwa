@@ -907,3 +907,54 @@ class ExchangeIndexOut(BaseModel):
     interval: Interval
     today: int
     products: list[ProductIndexOut]
+
+
+# ---------------------------------------------------------------------------- M8.5 positions
+
+
+class PositionOut(BaseModel):
+    """One lot of an account (citrus.exchange.positions): average cost; SIM-wei as strings (the
+    realized result may be negative)."""
+
+    lot_id: int
+    crop_id: int
+    grade: int
+    lot_status: str
+    held: int  # grams
+    cost: Wei  # of what is held
+    cost_known: bool  # False when something came in without a Hal price to value it
+    avg_cost_per_gram: Wei | None
+    realized: Wei  # sales' proceeds − their cost
+    proceeds: Wei
+    disposed_cost: Wei  # cost taken away by consumption and transfers out (no result)
+    acquired: dict[str, int]  # claim | spot_buy | market_buy | transfer_in -> grams
+    disposed: dict[str, int]  # spot_sell | market_sell | hal_sale | consumed | transfer_out -> grams
+    hal_value: Wei | None  # what the Hal would pay for the held grams at today's reference; 0 once expired
+    unrealized_hal: Wei | None
+    bid_value: Wei | None  # what the book's bids would pay now (None: no book or no engine)
+    bid_grams: int | None  # of the held grams the bids would take
+    unrealized_bid: Wei | None  # on those grams
+
+
+class PendingFillOut(BaseModel):
+    fill_id: int
+    lot_id: int
+    side: Literal["buy", "sell"]
+    amount: int
+    price_per_gram: Wei
+    status: str  # matched | sending
+
+
+class PositionTotalsOut(BaseModel):
+    cost: Wei
+    realized: Wei
+    hal_value: Wei | None  # None when a held lot has no Hal price
+    unrealized_hal: Wei | None
+
+
+class PositionsOut(BaseModel):
+    address: str
+    today: int
+    positions: list[PositionOut]  # held or traded lots, by lot id
+    totals: PositionTotalsOut
+    pending: list[PendingFillOut]  # matched in the engine, not settled on chain yet

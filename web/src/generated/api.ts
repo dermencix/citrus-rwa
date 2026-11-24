@@ -695,6 +695,29 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/accounts/{address}/positions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Positions
+     * @description The account's positions per lot (M8.5, ADR-0012): held grams at average cost (a claim at
+     *     the Hal's value that day), realized results of sales, and today's value two ways: what the
+     *     Hal would pay and what the book's bids would. Read from the raw chain events up to the
+     *     projection's cursor; the bids from the engine when it runs.
+     */
+    get: operations["positions_accounts__address__positions_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/analytics/money-supply": {
     parameters: {
       query?: never;
@@ -1829,6 +1852,24 @@ export interface components {
       /** Chain Id */
       chain_id: number;
     };
+    /** PendingFillOut */
+    PendingFillOut: {
+      /** Fill Id */
+      fill_id: number;
+      /** Lot Id */
+      lot_id: number;
+      /**
+       * Side
+       * @enum {string}
+       */
+      side: "buy" | "sell";
+      /** Amount */
+      amount: number;
+      /** Price Per Gram */
+      price_per_gram: string;
+      /** Status */
+      status: string;
+    };
     /** PlaceSpotOrderIn */
     PlaceSpotOrderIn: {
       order: components["schemas"]["SpotOrderIn"];
@@ -1951,6 +1992,76 @@ export interface components {
       beneficiary_of: components["schemas"]["TreeSeasonOut"][];
       /** Listings */
       listings: components["schemas"]["ListingOut"][];
+    };
+    /**
+     * PositionOut
+     * @description One lot of an account (citrus.exchange.positions): average cost; SIM-wei as strings (the
+     *     realized result may be negative).
+     */
+    PositionOut: {
+      /** Lot Id */
+      lot_id: number;
+      /** Crop Id */
+      crop_id: number;
+      /** Grade */
+      grade: number;
+      /** Lot Status */
+      lot_status: string;
+      /** Held */
+      held: number;
+      /** Cost */
+      cost: string;
+      /** Cost Known */
+      cost_known: boolean;
+      /** Avg Cost Per Gram */
+      avg_cost_per_gram: string | null;
+      /** Realized */
+      realized: string;
+      /** Proceeds */
+      proceeds: string;
+      /** Disposed Cost */
+      disposed_cost: string;
+      /** Acquired */
+      acquired: {
+        [key: string]: number;
+      };
+      /** Disposed */
+      disposed: {
+        [key: string]: number;
+      };
+      /** Hal Value */
+      hal_value: string | null;
+      /** Unrealized Hal */
+      unrealized_hal: string | null;
+      /** Bid Value */
+      bid_value: string | null;
+      /** Bid Grams */
+      bid_grams: number | null;
+      /** Unrealized Bid */
+      unrealized_bid: string | null;
+    };
+    /** PositionTotalsOut */
+    PositionTotalsOut: {
+      /** Cost */
+      cost: string;
+      /** Realized */
+      realized: string;
+      /** Hal Value */
+      hal_value: string | null;
+      /** Unrealized Hal */
+      unrealized_hal: string | null;
+    };
+    /** PositionsOut */
+    PositionsOut: {
+      /** Address */
+      address: string;
+      /** Today */
+      today: number;
+      /** Positions */
+      positions: components["schemas"]["PositionOut"][];
+      totals: components["schemas"]["PositionTotalsOut"];
+      /** Pending */
+      pending: components["schemas"]["PendingFillOut"][];
     };
     /** PricePointOut */
     PricePointOut: {
@@ -3867,6 +3978,37 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PortfolioOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  positions_accounts__address__positions_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        address: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PositionsOut"];
         };
       };
       /** @description Validation Error */

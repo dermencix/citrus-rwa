@@ -5,6 +5,7 @@ import { Link, useSearchParams } from "react-router";
 
 import { OrderBook, FeedBadge } from "../components/exchange/OrderBook";
 import { OrderForm } from "../components/exchange/OrderForm";
+import { Positions } from "../components/exchange/Positions";
 import { MarketQuality } from "../components/exchange/MarketQuality";
 import { MyOrders } from "../components/exchange/MyOrders";
 import { SpotFills } from "../components/exchange/SpotFills";
@@ -63,6 +64,7 @@ const PANELS = [
 
 const TABS = [
   { key: "orders", label: "Açık emirlerim" },
+  { key: "positions", label: "Portföyüm" },
   { key: "mine", label: "Dolumlarım" },
   { key: "lot", label: "Son işlemler" },
 ] as const;
@@ -171,6 +173,7 @@ export function Exchange() {
         }
       >
         {tab === "orders" && <MyOrders live={feed === "live"} />}
+        {tab === "positions" && <Positions live={feed === "live"} />}
         {tab === "mine" && <SpotFills mine />}
         {tab === "lot" &&
           (lotId === undefined ? <Empty>Önce bir parti seçin.</Empty> : <SpotFills lotId={lotId} />)}
