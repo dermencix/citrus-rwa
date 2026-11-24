@@ -68,3 +68,15 @@ Motorun saati yok. Simulate'te duvar saati anlamsız; canlı oyunda günü yöne
 | Seçici | Kaynak: Hal referansı (varsayılan; her gün değeri var) ya da mum kapanışları. SMA, EMA, Bollinger, RSI dönemleri 2–100. Varsayılan: Hal referansında SMA(20). VWAP her zaman işlemlerden |
 | Bölmeler | RSI (70/30 kılavuzlarıyla) ve MACD (çizgi, sinyal, histogram) fiyatın altında ayrı bölmelerde. Bölmeler yüksekliği oranla paylaşır (`setStretchFactor`): fiyat 340, her gösterge bölmesi 110. Piksel yüksekliği, kutu bir kare sonra büyüdüğü için oransal dağıtılıp bozuluyordu |
 | Çizgi dönüşümü | `lib/indicatorLines.ts`, saf ve testli: ayarlar + kaynak → bölmesiyle çizgiler ve notlar. Bölmesi değişen çizgi yeniden çizilir. StrictMode'da grafik iki kez kurulur; yeni grafikte çizilmiş seri kaydı sıfırlanır |
+
+## M8.4 uygulama ayrıntıları: terminal düzeni ve emir akışı
+
+| Konu | Uygulama |
+|---|---|
+| Düzen | /borsa: grafik üstte; altında derinlik, emir formu, işlem bandı; ardından piyasa kalitesi ve açık emirler. `md` altında tek panel: "Grafik / Defter / İşlemler / Emir" sekmeleri; yatay taşma yok |
+| Kısayol | Emir formunda "Limit emir / Hemen (kısayol)". Kısayol bir emir türü değildir: sınır fiyatlı bir limit emir imzalar, eşleşmeyen kalanı hemen motorda iptal eder (ADR-0009 değişmez). Arayüz bunu yazar |
+| Sınır fiyat | `lib/marketable.ts` `marketableLimit`: alışta en iyi satış × (1 + sınır), adıma aşağı; satışta en iyi alış × (1 − sınır), adıma yukarı. Yuvarlama sınırı hiç genişletmez (testli). Varsayılan sınır %1, en çok %10 (`parseCapPercent`) |
+| Ömür | Kısayolun emri yalnızca bugün geçerlidir (`validUntilDay = today`), postOnly değildir: iptal başarısız olsa bile kalan gün sonunda düşer |
+| Akış | `runShortcut`: önce oturum (motorda iptal SIWE ister; yoksa giriş istenir), sonra imza, gönderim, kalanın iptali. Oturum açılamazsa hiçbir şey imzalanmaz ve gönderilmez. İptal başarısız olursa sonuç "Kalan N kg defterde bekliyor (bugün sonuna kadar)" der ve "Kalanı iptal et" düğmesi çıkar. Akış küçük fonksiyonlarla yazıldı; dört yolu da birim testli |
+| İşlem bandı | `TradeTape`: partinin eşleşmeleri, en yeni önce, `/exchange/trades`'ten. Gün (tarih), fiyat (yeşil: gelen emir aldı, kırmızı: sattı), miktar, alıcı ve satıcı (`actors` etiketi ya da adres), "bekliyor / uzlaştı"; kendi işlemleri vurgulu ("siz") |
+| Testler | Birim: sınır fiyat, yüzde girişi, akışın dört yolu. E2E: kısayolla 3 kg alış, 2 kg eşleşir, 1 kg iptal edilir; açık emir kalmaz; bantta kendi satırı |

@@ -143,3 +143,30 @@ test("Ayşe cancels everything on chain with a new epoch, then trades again", as
   // The next order carries the new epoch (read from the contract) and is accepted.
   await placeOrder("Sat", "31", "2", /Deftere yazıldı: 2 kg/);
 });
+
+test("Mehmet buys 3 kg with the shortcut: 2 kg match, the rest is cancelled (M8.4)", async () => {
+  // Ayşe's last order rests: 2 kg at 31 SIM/kg.
+  await openAs("mehmet", "/borsa?lot=1");
+  await form().getByRole("button", { name: "Hemen (kısayol)" }).click();
+  await form().getByRole("button", { name: "Al", exact: true }).click();
+  await expect(form().getByTestId("shortcut-limit")).toHaveText(/Sınır fiyat: 31,31 SIM\/kg \(en iyi 31/);
+  await form().getByLabel("Miktar (kg)").fill("3");
+  const approve = form().getByRole("button", { name: /onay(ı)? ver/ });
+  if (await approve.isVisible()) {
+    await approve.click();
+    await expect(form().getByRole("button", { name: "Hemen al" })).toBeEnabled();
+  }
+  // The engine cancel needs a session: the shortcut opens one (SIWE) before it signs the order.
+  await form().getByRole("button", { name: "Hemen al" }).click();
+  await expect(form().locator("[data-order-result]")).toHaveText(
+    "Eşleşti: 2 kg (uzlaşma bekleniyor) · Kalan 1 kg iptal edildi",
+  );
+  await expect(myOrders()).toHaveCount(0); // nothing of Mehmet rests in the book
+  const orders = await api<{ status: string; filled: number }[]>(
+    `/exchange/orders?trader=${ADDR.mehmet}&state=all`,
+  );
+  // Its order: 2 kg filled, the rest cancelled in the engine.
+  expect(orders.some((o) => o.status === "cancelled" && o.filled === 2_000)).toBe(true);
+  // The tape has the match, Mehmet's own row marked.
+  await expect(page.getByTestId("trade-tape").locator("tbody tr").first()).toContainText("siz");
+});

@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.27 (M8.3 göstergeler)  
+**Sürüm:** 0.28 (M8.4 terminal düzeni ve emir kısayolu)  
 **Tarih:** 23 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -1011,7 +1011,14 @@ M8 altı adıma bölünür. Her adım 3–5 gün; kendi başına teslim edilir v
   - StrictMode'un çift kurulumunda gösterge serileri eski grafikte kalıyordu.
   - Alt bölme yükseklikleri piksel yerine oranla verilmeliydi.
 
-M8.4 ve M8.5 birbirinden bağımsızdır. Sonradan eklenebilecek adımlar (M8.7+):
+*M8.4 durumu:* ✅ Terminal düzeni ve emir akışı.
+- **Düzen:** /borsa tek ekran: grafik, derinlik, emir formu, işlem bandı. Dar ekranda sekmeler.
+- **Kısayol:** "Hemen (kısayol)" bir pazarlanabilir limit emirdir: en iyi karşı fiyat ± kayma sınırı (varsayılan %1, en çok %10), yalnızca bugün geçerli, eşleşmeyen kalan hemen motorda iptal. Emir yapısı değişmedi; arayüz kısayolun bir emir türü olmadığını yazar.
+- **Kısayol hataları:** önce oturum açılır, açılamazsa hiçbir şey gönderilmez. İptal başarısız olursa kalan "bekliyor" diye gösterilir, tek tıkla yeniden iptal edilir.
+- **İşlem bandı:** eşleşme anından, "bekliyor / uzlaştı", alıcı ve satıcı etiketleri, kendi işlemler vurgulu.
+- **Testler:** sınır fiyat (yuvarlama sınırı genişletmez), yüzde girişi, akışın dört yolu. E2E'de kısayolla 3 kg alış: 2 kg eşleşir, 1 kg iptal edilir.
+
+M8.5 kaldı. Sonradan eklenebilecek adımlar (M8.7+):
 - gerçek Hal bülteni bandı;
 - çizim araçları;
 - göstergelerin Python eşi ve botlarla backtest köprüsü;
@@ -1242,3 +1249,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.25 | 23 Kasım 2026 | M8.1 piyasa verisi ve API: `citrus/exchange/marketdata.py` (işlem satırları, parti ve ürün mumları, ürün endeksi; sim takvimi), `/exchange/candles`, `/exchange/trades`, `/exchange/index`; hafif kayıt okuyucusu `live_trades`; ADR-0012 |
 | 0.26 | 24 Kasım 2026 | M8.2 fiyat grafiği: Lightweight Charts 5.3 (tembel yüklenen parça, atıf), parti ve ürün endeksi mumları, hacim, endeks ve Hal referansı çizgileri, M6.1 fanı, işlem görünümü, sim takvimi dönemleri (`lib/candles.ts`); ADR-0012 |
 | 0.27 | 24 Kasım 2026 | M8.3 göstergeler: SMA, EMA, Bollinger, birikimli VWAP, RSI (Wilder), MACD; kaynak Hal referansı ya da mum kapanışları; RSI/MACD alt bölmelerde; yalnızca dolu çubuklar, "yetersiz geçmiş" lejantı; ortak vektörler (`indicators.vectors.json`); ADR-0012 |
+| 0.28 | 24 Kasım 2026 | M8.4 terminal düzeni ve emir akışı: /borsa tek ekran (dar ekranda sekmeler), "Hemen (kısayol)" pazarlanabilir limit (kayma sınırı, bugün geçerli, kalan hemen iptal; `lib/marketable.ts`), işlem bandı (`TradeTape`); ADR-0012 |

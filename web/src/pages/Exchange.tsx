@@ -1,4 +1,5 @@
-/** Spot exchange (M7.5, ADR-0009): one limit order book per lot, signed orders, settlement on chain. */
+/** Spot exchange (M7.5, ADR-0009) and its trading terminal (M8, ADR-0012): one limit order book per
+ *  lot, signed orders, settlement on chain; chart, depth, tape and order entry on one screen. */
 import { lazy, Suspense, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
@@ -7,6 +8,7 @@ import { OrderForm } from "../components/exchange/OrderForm";
 import { MarketQuality } from "../components/exchange/MarketQuality";
 import { MyOrders } from "../components/exchange/MyOrders";
 import { SpotFills } from "../components/exchange/SpotFills";
+import { TradeTape } from "../components/exchange/TradeTape";
 import { Card, Empty, QueryView } from "../components/ui";
 import type { S } from "../lib/api";
 import { useEngineFeed } from "../lib/engineFeed";
@@ -52,6 +54,13 @@ function LotList({ lots, selected }: { lots: S["LotOut"][]; selected?: number })
   );
 }
 
+const PANELS = [
+  { key: "chart", label: "Grafik" },
+  { key: "book", label: "Defter" },
+  { key: "tape", label: "İşlemler" },
+  { key: "order", label: "Emir" },
+] as const;
+
 const TABS = [
   { key: "orders", label: "Açık emirlerim" },
   { key: "mine", label: "Dolumlarım" },
@@ -66,6 +75,8 @@ export function Exchange() {
   const feed = useEngineFeed(lotId);
   const book = useSpotBook(lotId, feed === "live");
   const [tab, setTab] = useState<(typeof TABS)[number]["key"]>("orders");
+  const [panel, setPanel] = useState<(typeof PANELS)[number]["key"]>("chart");
+  const shown = (key: (typeof PANELS)[number]["key"]) => (panel === key ? "" : "hidden md:block");
   const cropName = useCropName();
   const selected = lots.data?.find((l) => l.lot_id === lotId);
   const lotName = selected ? lotTitle(selected, cropName(selected.crop_id)) : `#${lotId}`;
@@ -88,27 +99,55 @@ export function Exchange() {
             <Empty>Soldan bir parti seçin.</Empty>
           </Card>
         ) : (
-          <div className="grid gap-6 md:grid-cols-2">
-            {selected && (
-              <div className="md:col-span-2">
-                <Card title={`Fiyat grafiği · ${lotName}`}>
-                  <Suspense fallback={<Empty>Grafik yükleniyor…</Empty>}>
-                    <PriceChart lot={selected} live={feed === "live"} />
-                  </Suspense>
+          <div className="space-y-4">
+            {/* M8.4: on a narrow screen one panel at a time; from md on, all of them. */}
+            <div className="flex gap-1 md:hidden" role="tablist" aria-label="Terminal">
+              {PANELS.map((p) => (
+                <button
+                  key={p.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={panel === p.key}
+                  className={`btn flex-1 py-1 text-xs ${panel === p.key ? "btn-primary" : "btn-secondary"}`}
+                  onClick={() => setPanel(p.key)}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+            <div className="grid gap-6 md:grid-cols-2">
+              {selected && (
+                <div className={`md:col-span-2 ${shown("chart")}`}>
+                  <Card title={`Fiyat grafiği · ${lotName}`}>
+                    <Suspense fallback={<Empty>Grafik yükleniyor…</Empty>}>
+                      <PriceChart lot={selected} live={feed === "live"} />
+                    </Suspense>
+                  </Card>
+                </div>
+              )}
+              <div className={shown("book")}>
+                <Card title="Derinlik" actions={<FeedBadge state={feed} />}>
+                  <OrderBook book={book.data} />
                 </Card>
               </div>
-            )}
-            <Card title="Derinlik" actions={<FeedBadge state={feed} />}>
-              <OrderBook book={book.data} />
-            </Card>
-            <Card title={`Emir ver · ${lotName}`}>
-              <OrderForm lotId={lotId} book={book.data} />
-            </Card>
-            {selected && (
-              <Card title="Piyasa kalitesi">
-                <MarketQuality cropId={selected.crop_id} grade={selected.grade} />
-              </Card>
-            )}
+              <div className={`md:row-span-2 ${shown("order")}`}>
+                <Card title={`Emir ver · ${lotName}`}>
+                  <OrderForm lotId={lotId} book={book.data} />
+                </Card>
+              </div>
+              <div className={shown("tape")}>
+                <Card title="İşlem bandı">
+                  <TradeTape lotId={lotId} live={feed === "live"} />
+                </Card>
+              </div>
+              {selected && (
+                <div className={`md:col-span-2 ${shown("chart")}`}>
+                  <Card title="Piyasa kalitesi">
+                    <MarketQuality cropId={selected.crop_id} grade={selected.grade} />
+                  </Card>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

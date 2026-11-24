@@ -1,7 +1,8 @@
 /**
  * Limit order entry (M7.5, ADR-0009): approvals as transactions when needed, then an EIP-712
  * signature (no transaction) and the API. There are no market orders: "best price" fills the price
- * field with the best opposite price.
+ * field with the best opposite price, and (M8.4) the "now" shortcut sends a marketable limit order
+ * for today and cancels its rest at once (lib/marketable.ts).
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -10,8 +11,16 @@ import { useConfig, useConnection, useReadContract } from "wagmi";
 import { signTypedData } from "wagmi/actions";
 
 import { api, type S, unwrap } from "../../lib/api";
+import { useApiSession } from "../../lib/apiSession";
 import { useAppConfig, useContracts } from "../../lib/config";
 import { explainError } from "../../lib/errors";
+import {
+  DEFAULT_CAP_BPS,
+  marketableLimit,
+  parseCapPercent,
+  runShortcut,
+  type ShortcutResult,
+} from "../../lib/marketable";
 import { EXCHANGE_KEY, useLot, useMySpotOrders, useSpotFills } from "../../lib/queries";
 import {
   BUY,
@@ -32,6 +41,7 @@ import {
 import { useSimCalendar } from "../../lib/time";
 import { allowanceAtLeast, approvedForAll } from "../../lib/txChecks";
 import { GRAMS_PER_KG, formatKg, formatSim, parseKgToGrams } from "../../lib/units";
+import { useSignIn } from "../../lib/useSignIn";
 import { txStep } from "../../lib/useTx";
 import { TxButton } from "../TxButton";
 import { Field } from "../ui";
@@ -49,6 +59,15 @@ function tryParse<T>(fn: () => T): [T | undefined, string | undefined] {
 /** wei per gram -> "26,5" (SIM/kg) for the price field. */
 function priceText(weiPerGram: string): string {
   return formatUnits(BigInt(weiPerGram) * GRAMS_PER_KG, 18).replace(".", ",");
+}
+
+/** What the shortcut did, in one line. */
+function shortcutText(r: Exclude<ShortcutResult, { stage: "session" }>): string {
+  const parts = [];
+  if (r.filled > 0n) parts.push(`Eşleşti: ${formatKg(r.filled)} (uzlaşma bekleniyor)`);
+  else parts.push("Sınır fiyatta eşleşen olmadı");
+  if (r.stage === "done" && r.cancelled > 0n) parts.push(`Kalan ${formatKg(r.cancelled)} iptal edildi`);
+  return parts.join(" · ");
 }
 
 /** What the engine did with the order, from its events. */
@@ -81,6 +100,11 @@ export function OrderForm({ lotId, book }: { lotId: number; book: S["SpotBookOut
   const [kg, setKg] = useState("");
   const [until, setUntil] = useState("");
   const [postOnly, setPostOnly] = useState(false);
+  const [mode, setMode] = useState<"limit" | "now">("limit");
+  const [capText, setCapText] = useState(String(Number(DEFAULT_CAP_BPS) / 100));
+  const [rest, setRest] = useState<{ orderHash: string; resting: bigint } | null>(null);
+  const session = useApiSession();
+  const { signIn } = useSignIn();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -104,10 +128,20 @@ export function OrderForm({ lotId, book }: { lotId: number; book: S["SpotBookOut
     query: { enabled: Boolean(address) },
   });
 
-  const [pricePerGram, priceError] = price ? tryParse(() => parsePricePerKg(price)) : [undefined, undefined];
+  const best = side === BUY ? book?.asks[0] : book?.bids[0];
+  const [capBps, capError] =
+    mode === "now" ? tryParse(() => parseCapPercent(capText)) : [undefined, undefined];
+  const [limitPrice, limitError] =
+    mode === "now" && best && capBps !== undefined
+      ? tryParse(() => marketableLimit(BigInt(best.price_per_gram), side, capBps))
+      : [undefined, undefined];
+  const [typedPrice, priceError] =
+    mode === "limit" && price ? tryParse(() => parsePricePerKg(price)) : [undefined, undefined];
+  const pricePerGram = mode === "now" ? limitPrice : typedPrice;
   const [amount, amountError] = kg ? tryParse(() => parseKgToGrams(kg)) : [undefined, undefined];
   const expiry = lot.data?.expiry_day;
-  const validUntil = until ? Number(until) : (expiry ?? today);
+  // The shortcut's order lives for today only: a rest that could not be cancelled expires tonight.
+  const validUntil = mode === "now" ? today : until ? Number(until) : (expiry ?? today);
   const tooSmall = amount !== undefined && amount < MIN_ORDER_GRAMS;
   const badUntil = !Number.isInteger(validUntil) || validUntil < today;
 
@@ -126,34 +160,100 @@ export function OrderForm({ lotId, book }: { lotId: number; book: S["SpotBookOut
   const invalid =
     !address || !amount || !pricePerGram || tooSmall || badUntil || epoch === undefined || shortOfLots;
 
-  const best = side === BUY ? book?.asks[0] : book?.bids[0];
   const total = amount && pricePerGram ? amount * pricePerGram : undefined;
+
+  async function sign() {
+    if (!address || !amount || !pricePerGram || epoch === undefined) throw new Error("form incomplete");
+    const order: SpotOrder = {
+      trader: address,
+      side,
+      lotId: BigInt(lotId),
+      amount,
+      pricePerGram,
+      validUntilDay: validUntil,
+      epoch,
+      salt: newSalt(),
+      postOnly: mode === "limit" && postOnly,
+    };
+    const signature = await signTypedData(wagmiConfig, {
+      domain: orderDomain(config.chain_id, contracts.spot.address),
+      types: ORDER_TYPES,
+      primaryType: "Order",
+      message: order,
+    });
+    return { order, signature };
+  }
+
+  const place = (signed: { order: SpotOrder; signature: string }) =>
+    unwrap(
+      api.POST("/exchange/orders", {
+        body: { order: toApiOrder(signed.order), signature: signed.signature },
+      }),
+    );
+
+  const cancel = async (orderHash: string) => {
+    await unwrap(
+      api.POST("/exchange/orders/{order_hash}/cancel", { params: { path: { order_hash: orderHash } } }),
+    );
+  };
+
+  /** The engine cancel needs a SIWE session: open one first if there is none. */
+  async function ensureSession() {
+    try {
+      await session.ensure();
+    } catch {
+      await signIn();
+      await session.ensure();
+    }
+  }
+
+  async function cancelRest() {
+    if (!rest) return;
+    setBusy(true);
+    try {
+      await ensureSession();
+      await cancel(rest.orderHash);
+      setResult({ ok: true, text: `Kalan ${formatKg(rest.resting)} iptal edildi` });
+      setRest(null);
+    } catch (e) {
+      setResult({ ok: false, text: `Kalan hâlâ defterde: ${explainError(e).message}` });
+    } finally {
+      setBusy(false);
+      await queryClient.invalidateQueries({ queryKey: EXCHANGE_KEY });
+    }
+  }
 
   async function signAndSend() {
     if (!address || !amount || !pricePerGram || epoch === undefined) return;
     setBusy(true);
     setResult(null);
+    setRest(null);
     try {
-      const order: SpotOrder = {
-        trader: address,
-        side,
-        lotId: BigInt(lotId),
-        amount,
-        pricePerGram,
-        validUntilDay: validUntil,
-        epoch,
-        salt: newSalt(),
-        postOnly,
-      };
-      const signature = await signTypedData(wagmiConfig, {
-        domain: orderDomain(config.chain_id, contracts.spot.address),
-        types: ORDER_TYPES,
-        primaryType: "Order",
-        message: order,
-      });
-      const placed = await unwrap(
-        api.POST("/exchange/orders", { body: { order: toApiOrder(order), signature } }),
-      );
+      if (mode === "now") {
+        const r = await runShortcut({
+          ensureSession,
+          sign,
+          place: (signed) => place(signed as { order: SpotOrder; signature: string }),
+          cancel,
+        });
+        if (r.stage === "session") {
+          setResult({
+            ok: false,
+            text: `Kısayol için oturum (SIWE) gerekir: ${explainError(r.error).message}`,
+          });
+        } else if (r.stage === "rest") {
+          setRest({ orderHash: r.orderHash, resting: r.resting });
+          setResult({
+            ok: false,
+            text: `${shortcutText(r)} · Kalan ${formatKg(r.resting)} defterde bekliyor (bugün sonuna kadar); iptal edilemedi: ${explainError(r.error).message}`,
+          });
+        } else {
+          setResult({ ok: true, text: shortcutText(r) });
+          setKg("");
+        }
+        return;
+      }
+      const placed = await place(await sign());
       setResult({ ok: true, text: outcome(placed.events) });
       setKg("");
     } catch (e) {
@@ -179,27 +279,72 @@ export function OrderForm({ lotId, book }: { lotId: number; book: S["SpotBookOut
           </button>
         ))}
       </div>
-      <Field
-        label="Fiyat (SIM/kg)"
-        hint={
+      <div className="flex gap-2" role="group" aria-label="Emir şekli">
+        {(
+          [
+            ["limit", "Limit emir"],
+            ["now", "Hemen (kısayol)"],
+          ] as const
+        ).map(([key, label]) => (
           <button
+            key={key}
             type="button"
-            className="text-brand-700 disabled:text-stone-400"
-            disabled={!best}
-            onClick={() => best && setPrice(priceText(best.price_per_gram))}
+            aria-pressed={mode === key}
+            className={`btn flex-1 py-1 text-xs ${mode === key ? "btn-primary" : "btn-secondary"}`}
+            onClick={() => setMode(key)}
           >
-            {best ? `En iyi karşı fiyat: ${priceText(best.price_per_gram)}` : "Karşı tarafta emir yok"}
+            {label}
           </button>
-        }
-      >
-        <input
-          className="input"
-          value={price}
-          onChange={(e) => setPrice(e.target.value)}
-          aria-label="Fiyat (SIM/kg)"
-        />
-      </Field>
-      {priceError && <p className="text-xs text-red-600">{priceError}</p>}
+        ))}
+      </div>
+      {mode === "now" ? (
+        <>
+          <Field label="Kayma sınırı (%)" hint="En iyi karşı fiyattan en çok bu kadar uzağa (en çok %10)">
+            <input
+              className="input"
+              value={capText}
+              onChange={(e) => setCapText(e.target.value)}
+              aria-label="Kayma sınırı (%)"
+            />
+          </Field>
+          {capError && <p className="text-xs text-red-600">{capError}</p>}
+          <p className="text-xs text-stone-600" data-testid="shortcut-limit">
+            {!best
+              ? "Karşı tarafta emir yok: kısayol kullanılamaz."
+              : limitPrice !== undefined
+                ? `Sınır fiyat: ${priceText(limitPrice.toString())} SIM/kg (en iyi ${priceText(best.price_per_gram)}, kayma sınırı %${capText.replace(".", ",")})`
+                : limitError}
+          </p>
+          <p className="text-xs text-stone-500">
+            Kısayol bir emir türü değildir: bu sınır fiyatla yalnızca bugün geçerli bir limit emir imzalanır,
+            eşleşmeyen kalan hemen motorda iptal edilir. İptal için oturum (SIWE) açılır.
+          </p>
+        </>
+      ) : (
+        <>
+          <Field
+            label="Fiyat (SIM/kg)"
+            hint={
+              <button
+                type="button"
+                className="text-brand-700 disabled:text-stone-400"
+                disabled={!best}
+                onClick={() => best && setPrice(priceText(best.price_per_gram))}
+              >
+                {best ? `En iyi karşı fiyat: ${priceText(best.price_per_gram)}` : "Karşı tarafta emir yok"}
+              </button>
+            }
+          >
+            <input
+              className="input"
+              value={price}
+              onChange={(e) => setPrice(e.target.value)}
+              aria-label="Fiyat (SIM/kg)"
+            />
+          </Field>
+          {priceError && <p className="text-xs text-red-600">{priceError}</p>}
+        </>
+      )}
       <Field label="Miktar (kg)" hint="En az 1 kg">
         <input
           className="input"
@@ -209,22 +354,26 @@ export function OrderForm({ lotId, book }: { lotId: number; book: S["SpotBookOut
         />
       </Field>
       {(amountError || tooSmall) && <p className="text-xs text-red-600">{amountError ?? "En az 1 kg"}</p>}
-      <Field
-        label="Son gün"
-        hint={expiry !== undefined ? `Boş bırakılırsa partinin son günü (${expiry})` : undefined}
-      >
-        <input
-          className="input"
-          value={until}
-          placeholder={expiry !== undefined ? String(expiry) : ""}
-          onChange={(e) => setUntil(e.target.value)}
-          aria-label="Son gün"
-        />
-      </Field>
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={postOnly} onChange={(e) => setPostOnly(e.target.checked)} />
-        Yalnızca deftere yaz (hemen eşleşecekse reddedilir; komisyon ödemezsiniz)
-      </label>
+      {mode === "limit" && (
+        <>
+          <Field
+            label="Son gün"
+            hint={expiry !== undefined ? `Boş bırakılırsa partinin son günü (${expiry})` : undefined}
+          >
+            <input
+              className="input"
+              value={until}
+              placeholder={expiry !== undefined ? String(expiry) : ""}
+              onChange={(e) => setUntil(e.target.value)}
+              aria-label="Son gün"
+            />
+          </Field>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={postOnly} onChange={(e) => setPostOnly(e.target.checked)} />
+            Yalnızca deftere yaz (hemen eşleşecekse reddedilir; komisyon ödemezsiniz)
+          </label>
+        </>
+      )}
 
       {total !== undefined && (
         <p className="text-xs text-stone-500">
@@ -269,7 +418,23 @@ export function OrderForm({ lotId, book }: { lotId: number; book: S["SpotBookOut
           disabled={invalid || busy}
           onClick={() => void signAndSend()}
         >
-          {busy ? "İmzalanıyor…" : "İmzala ve gönder"}
+          {busy
+            ? "İmzalanıyor…"
+            : mode === "now"
+              ? side === BUY
+                ? "Hemen al"
+                : "Hemen sat"
+              : "İmzala ve gönder"}
+        </button>
+      )}
+      {rest && (
+        <button
+          type="button"
+          className="btn btn-secondary w-full"
+          disabled={busy}
+          onClick={() => void cancelRest()}
+        >
+          Kalanı iptal et ({formatKg(rest.resting)})
         </button>
       )}
       {result && (
