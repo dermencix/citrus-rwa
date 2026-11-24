@@ -354,3 +354,54 @@ def live_quality(
     out["horizons"] = list(HORIZONS[tape.unit])
     out["participant"] = mm
     return tape, out
+
+
+def trades_from_log(rows: Iterable[LogRow], lots: Mapping[int, Product], statuses: Mapping[int, str]) -> Tape:
+    """Only the trades of the engine's log, without the books (M8.1: the terminal's market data
+    needs the matches, not the measures). The same trades as `tape_from_log`, without the arrival
+    prices and references; t is the log's seq. A fill's settlement carries its `spot_fills` status
+    (none when the operator has not pulled it)."""
+    tape = Tape("event", 0.0, 0.0)
+    day = 0
+    for row in sorted(rows, key=lambda r: r.seq):
+        for e in row.events:
+            kind = e["type"]
+            if kind == "day_advanced":
+                day = int(e["day"])
+            elif kind == "filled":
+                lot_id, fill_id, maker_side = int(e["lot_id"]), int(e["fill_id"]), int(e["maker_side"])
+                product = lots.get(lot_id, (0, 0))
+                tape.trades.append(
+                    Trade(
+                        float(row.seq),
+                        row.seq,
+                        fill_id,
+                        lot_id,
+                        product,
+                        day,
+                        SELL if maker_side == BUY else BUY,
+                        int(e["price_per_gram"]),
+                        int(e["amount"]),
+                        str(e["buyer"] if maker_side == BUY else e["seller"]).lower(),
+                        str(e["seller"] if maker_side == BUY else e["buyer"]).lower(),
+                        None,
+                        None,
+                    )
+                )
+                if fill_id in statuses:
+                    tape.settlements.append(
+                        Settlement(
+                            fill_id, lot_id, product, float(row.seq), None, None, None, statuses[fill_id]
+                        )
+                    )
+        tape.end_t = float(row.seq)
+    return tape
+
+
+def live_trades(s: Session) -> Tape:
+    """`trades_from_log` over the database: the engine's log and the operator's fill statuses."""
+    log = s.execute(select(EngineLog.seq, EngineLog.events))
+    rows = [LogRow(int(seq), list(events), None) for seq, events in log]
+    lots = {int(lot.lot_id): (int(lot.crop_id), int(lot.grade)) for lot in s.scalars(select(Lot))}
+    statuses = {int(fid): str(st) for fid, st in s.execute(select(SpotFill.fill_id, SpotFill.status))}
+    return trades_from_log(rows, lots, statuses)

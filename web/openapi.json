@@ -2120,6 +2120,315 @@
         }
       }
     },
+    "/exchange/candles": {
+      "get": {
+        "tags": [
+          "exchange"
+        ],
+        "summary": "Candles",
+        "description": "OHLCV of a lot, or of a product (crop, grade and, optionally, marketing year: the index's\ncandles), by sim day, week or month (ADR-0012). Only periods with a trade; busted fills left\nout, pending ones counted.",
+        "operationId": "candles_exchange_candles_get",
+        "parameters": [
+          {
+            "name": "lot",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lot"
+            }
+          },
+          {
+            "name": "crop",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Crop"
+            }
+          },
+          {
+            "name": "grade",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 255,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Grade"
+            }
+          },
+          {
+            "name": "year",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 9999,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Year"
+            }
+          },
+          {
+            "name": "interval",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "day",
+                "week",
+                "month"
+              ],
+              "type": "string",
+              "default": "day",
+              "title": "Interval"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandlesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/exchange/trades": {
+      "get": {
+        "tags": [
+          "exchange"
+        ],
+        "summary": "Trades",
+        "description": "The engine's matches of a lot or a product in engine order (busted ones left out), settled\nor pending, with the actors' labels; keyset pages by `fill_id`.",
+        "operationId": "trades_exchange_trades_get",
+        "parameters": [
+          {
+            "name": "lot",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lot"
+            }
+          },
+          {
+            "name": "crop",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Crop"
+            }
+          },
+          {
+            "name": "grade",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 255,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Grade"
+            }
+          },
+          {
+            "name": "year",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 9999,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Year"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 200,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,78}(-[0-9]{1,10})?$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SpotTradeOut"
+                  },
+                  "title": "Response Trades Exchange Trades Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/exchange/index": {
+      "get": {
+        "tags": [
+          "exchange"
+        ],
+        "summary": "Product Index",
+        "description": "The product index of every product (crop, grade, marketing year): per period, the VWAP of\nall its lots' trades, with volume and the number of trades and lots (ADR-0012).",
+        "operationId": "product_index_exchange_index_get",
+        "parameters": [
+          {
+            "name": "interval",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "day",
+                "week",
+                "month"
+              ],
+              "type": "string",
+              "default": "day",
+              "title": "Interval"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExchangeIndexOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/accounts/{address}/portfolio": {
       "get": {
         "tags": [
@@ -2949,6 +3258,161 @@
         ],
         "title": "AgreementOut"
       },
+      "CandleOut": {
+        "properties": {
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "open": {
+            "type": "string",
+            "title": "Open"
+          },
+          "high": {
+            "type": "string",
+            "title": "High"
+          },
+          "low": {
+            "type": "string",
+            "title": "Low"
+          },
+          "close": {
+            "type": "string",
+            "title": "Close"
+          },
+          "vwap": {
+            "type": "string",
+            "title": "Vwap"
+          },
+          "volume": {
+            "type": "integer",
+            "title": "Volume"
+          },
+          "notional": {
+            "type": "string",
+            "title": "Notional"
+          },
+          "trades": {
+            "type": "integer",
+            "title": "Trades"
+          },
+          "lots": {
+            "type": "integer",
+            "title": "Lots"
+          },
+          "pending": {
+            "type": "integer",
+            "title": "Pending"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "date",
+          "open",
+          "high",
+          "low",
+          "close",
+          "vwap",
+          "volume",
+          "notional",
+          "trades",
+          "lots",
+          "pending"
+        ],
+        "title": "CandleOut",
+        "description": "One period's OHLCV (citrus.exchange.marketdata.Candle): sim calendar, prices in wei/g."
+      },
+      "CandlesOut": {
+        "properties": {
+          "interval": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ],
+            "title": "Interval"
+          },
+          "today": {
+            "type": "integer",
+            "title": "Today"
+          },
+          "lot_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Id"
+          },
+          "crop_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crop Id"
+          },
+          "grade": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grade"
+          },
+          "marketing_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marketing Year"
+          },
+          "candles": {
+            "items": {
+              "$ref": "#/components/schemas/CandleOut"
+            },
+            "type": "array",
+            "title": "Candles"
+          }
+        },
+        "type": "object",
+        "required": [
+          "interval",
+          "today",
+          "lot_id",
+          "crop_id",
+          "grade",
+          "marketing_year",
+          "candles"
+        ],
+        "title": "CandlesOut"
+      },
       "CapacityDayOut": {
         "properties": {
           "day": {
@@ -3336,6 +3800,37 @@
           "report_hash"
         ],
         "title": "EvidenceOut"
+      },
+      "ExchangeIndexOut": {
+        "properties": {
+          "interval": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ],
+            "title": "Interval"
+          },
+          "today": {
+            "type": "integer",
+            "title": "Today"
+          },
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/ProductIndexOut"
+            },
+            "type": "array",
+            "title": "Products"
+          }
+        },
+        "type": "object",
+        "required": [
+          "interval",
+          "today",
+          "products"
+        ],
+        "title": "ExchangeIndexOut"
       },
       "ExchangeMetricsOut": {
         "properties": {
@@ -5608,6 +6103,45 @@
         ],
         "title": "ProblemOut"
       },
+      "ProductIndexOut": {
+        "properties": {
+          "crop_id": {
+            "type": "integer",
+            "title": "Crop Id"
+          },
+          "grade": {
+            "type": "integer",
+            "title": "Grade"
+          },
+          "marketing_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marketing Year"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/CandleOut"
+            },
+            "type": "array",
+            "title": "Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "crop_id",
+          "grade",
+          "marketing_year",
+          "points"
+        ],
+        "title": "ProductIndexOut",
+        "description": "The product index (ADR-0012): per period, the VWAP of all the product's lots."
+      },
       "ProductQualityOut": {
         "properties": {
           "observed": {
@@ -6916,6 +7450,131 @@
           "cancelled_on_chain"
         ],
         "title": "SpotOrderOut"
+      },
+      "SpotTradeOut": {
+        "properties": {
+          "fill_id": {
+            "type": "integer",
+            "title": "Fill Id"
+          },
+          "lot_id": {
+            "type": "integer",
+            "title": "Lot Id"
+          },
+          "crop_id": {
+            "type": "integer",
+            "title": "Crop Id"
+          },
+          "grade": {
+            "type": "integer",
+            "title": "Grade"
+          },
+          "marketing_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marketing Year"
+          },
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "seq": {
+            "type": "integer",
+            "title": "Seq"
+          },
+          "price_per_gram": {
+            "type": "string",
+            "title": "Price Per Gram"
+          },
+          "amount": {
+            "type": "integer",
+            "title": "Amount"
+          },
+          "taker_side": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ],
+            "title": "Taker Side"
+          },
+          "buyer": {
+            "type": "string",
+            "title": "Buyer"
+          },
+          "seller": {
+            "type": "string",
+            "title": "Seller"
+          },
+          "buyer_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Label"
+          },
+          "seller_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seller Label"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "settled",
+              "pending"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fill_id",
+          "lot_id",
+          "crop_id",
+          "grade",
+          "marketing_year",
+          "day",
+          "date",
+          "seq",
+          "price_per_gram",
+          "amount",
+          "taker_side",
+          "buyer",
+          "seller",
+          "buyer_label",
+          "seller_label",
+          "status"
+        ],
+        "title": "SpotTradeOut",
+        "description": "A match of the engine (busted ones are left out), in engine order."
       },
       "StockOut": {
         "properties": {

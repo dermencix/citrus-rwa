@@ -12,11 +12,13 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy import func, select
 
 from citrus.api import schemas
-from citrus.api.deps import UINT256_MAX, CurrentUser, Db, DeploymentDep, IdPath, SettingsDep, today
+from citrus.api.deps import UINT256_MAX, CurrentUser, Db, DeploymentDep, IdPath, SettingsDep, scenario, today
 from citrus.api.paging import PageDep
 from citrus.api.views import normalize_address
 from citrus.config import Settings, get_settings
 from citrus.db.models import SpotFill, SpotOrderState
+from citrus.domain.calendar import day_to_date
+from citrus.exchange import marketdata
 from citrus.exchange.checks import Context, check_order
 from citrus.exchange.engine_client import EngineClient, EngineError
 from citrus.exchange.metrics.live import live_quality
@@ -264,3 +266,158 @@ def metrics(
     ]
     out["lots"] = [x for x in out["lots"] if lot is None or x["lot_id"] == lot]
     return schemas.ExchangeMetricsOut.model_validate(out)
+
+
+# ---------------------------------------------------------------------------- M8.1 market data
+
+
+class _Market:
+    """The exchange's trades for the terminal (ADR-0012): the engine's log replayed (the same tape
+    as the measures), statuses from `spot_fills`, marketing years from the lots' seasons. Up to
+    today; works without the engine."""
+
+    def __init__(self, db: Any) -> None:
+        from citrus.db.models import Actor, HarvestReport, Season
+        from citrus.exchange.metrics.live import live_trades
+
+        years = db.execute(
+            select(HarvestReport.lot_id, func.min(Season.marketing_year))
+            .join(Season, Season.season_id == HarvestReport.season_id)
+            .where(HarvestReport.lot_id.is_not(None))
+            .group_by(HarvestReport.lot_id)
+        ).all()
+        self.today = today(db)
+        self.years: dict[int, int] = {int(lot): int(year) for lot, year in years}
+        rows = marketdata.trade_rows(live_trades(db), self.years)
+        self.rows = marketdata.select(rows, until_day=self.today)
+        sc = scenario(db)
+        self.start = sc.start_date if sc else None
+        self.labels = {a.address.lower(): a.label for a in db.scalars(select(Actor))}
+
+    def date(self, day: int) -> str | None:
+        return day_to_date(self.start, day).isoformat() if self.start else None
+
+    def candle(self, c: marketdata.Candle) -> schemas.CandleOut:
+        return schemas.CandleOut(
+            day=c.day,
+            date=self.date(c.day),
+            open=str(c.open),
+            high=str(c.high),
+            low=str(c.low),
+            close=str(c.close),
+            vwap=str(c.vwap),
+            volume=c.volume,
+            notional=str(c.notional),
+            trades=c.trades,
+            lots=c.lots,
+            pending=c.pending,
+        )
+
+
+def _subject(db: Any, lot: int | None, crop: int | None, grade: int | None) -> Any:
+    """A lot (returned), or a product (crop and grade; None returned); 404 for an unknown lot."""
+    from citrus.db.models import Lot
+
+    product = crop is not None and grade is not None
+    if (lot is None) != product or (lot is not None and (crop, grade) != (None, None)):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "give either lot, or crop and grade")
+    if lot is None:
+        return None
+    info = db.get(Lot, lot)
+    if info is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such lot")
+    return info
+
+
+LotQuery = Annotated[int | None, Query(ge=0, le=UINT256_MAX)]
+CropQuery = Annotated[int | None, Query(ge=0, le=65_535)]
+GradeQuery = Annotated[int | None, Query(ge=0, le=255)]
+YearQuery = Annotated[int | None, Query(ge=0, le=9_999)]
+
+
+@router.get("/candles")
+def candles(
+    db: Db,
+    lot: LotQuery = None,
+    crop: CropQuery = None,
+    grade: GradeQuery = None,
+    year: YearQuery = None,
+    interval: schemas.Interval = "day",
+) -> schemas.CandlesOut:
+    """OHLCV of a lot, or of a product (crop, grade and, optionally, marketing year: the index's
+    candles), by sim day, week or month (ADR-0012). Only periods with a trade; busted fills left
+    out, pending ones counted."""
+    info = _subject(db, lot, crop, grade)
+    m = _Market(db)
+    rows = marketdata.select(m.rows, lot=lot, crop=crop, grade=grade, year=year)
+    if info is not None:
+        crop, grade, year = int(info.crop_id), int(info.grade), m.years.get(int(info.lot_id))
+    return schemas.CandlesOut(
+        interval=interval,
+        today=m.today,
+        lot_id=lot,
+        crop_id=crop,
+        grade=grade,
+        marketing_year=year,
+        candles=[m.candle(c) for c in marketdata.candles(rows, interval, m.start)],
+    )
+
+
+@router.get("/trades")
+def trades(
+    db: Db,
+    page: PageDep,
+    lot: LotQuery = None,
+    crop: CropQuery = None,
+    grade: GradeQuery = None,
+    year: YearQuery = None,
+) -> list[schemas.SpotTradeOut]:
+    """The engine's matches of a lot or a product in engine order (busted ones left out), settled
+    or pending, with the actors' labels; keyset pages by `fill_id`."""
+    _subject(db, lot, crop, grade)
+    m = _Market(db)
+    after = page.after_id()
+    rows = [
+        r
+        for r in marketdata.select(m.rows, lot=lot, crop=crop, grade=grade, year=year)
+        if after is None or r.fill_id > after
+    ]
+    kept = page.take(sorted(rows, key=lambda r: r.fill_id), lambda r: str(r.fill_id))
+    return [
+        schemas.SpotTradeOut(
+            fill_id=r.fill_id,
+            lot_id=r.lot_id,
+            crop_id=r.crop_id,
+            grade=r.grade,
+            marketing_year=r.marketing_year,
+            day=r.day,
+            date=m.date(r.day),
+            seq=r.seq,
+            price_per_gram=str(r.price),
+            amount=r.amount,
+            taker_side=0 if r.taker_side == 0 else 1,
+            buyer=r.buyer,
+            seller=r.seller,
+            buyer_label=m.labels.get(r.buyer.lower()),
+            seller_label=m.labels.get(r.seller.lower()),
+            status="settled" if r.status == marketdata.SETTLED else "pending",
+        )
+        for r in kept
+    ]
+
+
+@router.get("/index")
+def product_index(db: Db, interval: schemas.Interval = "day") -> schemas.ExchangeIndexOut:
+    """The product index of every product (crop, grade, marketing year): per period, the VWAP of
+    all its lots' trades, with volume and the number of trades and lots (ADR-0012)."""
+    m = _Market(db)
+    return schemas.ExchangeIndexOut(
+        interval=interval,
+        today=m.today,
+        products=[
+            schemas.ProductIndexOut(
+                crop_id=crop, grade=grade, marketing_year=year, points=[m.candle(c) for c in points]
+            )
+            for (crop, grade, year), points in marketdata.index(m.rows, interval, m.start).items()
+        ],
+    )

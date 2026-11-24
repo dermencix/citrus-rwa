@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.24 (M8 işlem terminali ayrı milestone, M8.1–M8.6 planı)  
+**Sürüm:** 0.25 (M8.1 piyasa verisi ve API)  
 **Tarih:** 23 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -952,7 +952,7 @@ Ayrıntılar: [m7-6-4-stres.md](research/m7-6-4-stres.md). M7.6 tamamlandı.
 
 ### 13.1.3. v0.4.x milestone'u (M8 — İşlem terminali)
 
-M8, spot borsanın üstüne kurulan işlem terminalidir. İleride büyüyeceği için M7'nin bir adımı değil, kendi milestone'udur (kullanıcı kararı, 23 Kasım 2026). Araştırma, kararlar ve ayrıntılı plan: [m8-islem-terminali.md](research/m8-islem-terminali.md). Terminal kararları uygulamaya başlarken ADR-0012'ye yazılır.
+M8, spot borsanın üstüne kurulan işlem terminalidir. İleride büyüyeceği için M7'nin bir adımı değil, kendi milestone'udur (kullanıcı kararı, 23 Kasım 2026). Araştırma ve ayrıntılı plan: [m8-islem-terminali.md](research/m8-islem-terminali.md); kararlar [ADR-0012](adr/0012-m8-islem-terminali.md).
 
 **Kapsam:**
 - sim günü mum grafiği (parti ve türetilmiş ürün endeksi), hacim, Hal referansı ve M6.1 fanı;
@@ -983,6 +983,14 @@ M8 altı adıma bölünür. Her adım 3–5 gün; kendi başına teslim edilir v
 | M8.4 | Terminal düzeni ve emir akışı: tek ekran, pazarlanabilir limit kısayolu, işlem bandı paneli | Terminalden emir doğru ve güvenle verilebiliyor mu? |
 | M8.5 | Portföy: maliyet, gerçekleşen ve gerçekleşmemiş K/Z, bekleyen dolumlar; `/portfolio/{address}` | Maliyet, değer ve K/Z doğru mu? |
 | M8.6 | Bot, tahmin ve risk panelleri; E2E terminal senaryosu ve kapanış | Terminal simülasyonu anlaşılır ve dürüst gösteriyor mu? |
+
+*M8.1 durumu:* ✅ Piyasa verisi ve API.
+- **Modül:** `citrus/exchange/marketdata.py`, saf. İşlem satırları (bozulan dolum çıkar, uzlaşmamış "bekliyor"), parti ve ürün mumları (gün, takvim haftası, takvim ayı; boş dönem mum değil), ürün endeksi (ürün × kalite × pazarlama yılı, VWAP).
+- **Uçlar:** `GET /exchange/candles`, `/exchange/trades` (keyset sayfa, `actors` etiketleri), `/exchange/index`; motor gerekmez.
+- **Okuyucu:** `live_trades`, kayıttan yalnızca dolumları okur. Tam tekrarla aynı işlemleri verir; uç başına ~300 ms, tam tekrarla ~1 sn olurdu.
+- **Testler:** elle hesaplanmış mum, VWAP ve takvim dönemleri; API; okuyucuların eşitliği; kum havuzu.
+- **kumluca-100-exchange zincirinde:** 16 ürünün endeksi var. En işlek olanın (ürün 1 · kalite 1) 19 işlem gününde 53 işlemi var.
+- **Kararlar:** [ADR-0012](adr/0012-m8-islem-terminali.md).
 
 M8.3, M8.4 ve M8.5, M8.2'den sonra birbirinden bağımsızdır. Sonradan eklenebilecek adımlar (M8.7+):
 - gerçek Hal bülteni bandı;
@@ -1212,3 +1220,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.22 | 23 Kasım 2026 | §19 piyasa yapıcı teşvikleri kapandı: teşvik yok, RTS 8 tarzı yükümlülük yalnızca ölçülür (`participant_obligation`, "MM uyumu": raporlar, stres seti, `/exchange/metrics`, /borsa kartı); simulate borsa botlarını aktör olarak yazar (canlı ölçüm piyasa yapıcıyı bulur); ADR-0009 güncellendi |
 | 0.23 | 23 Kasım 2026 | M7.7 işlem terminali (§13.1.2, planlanıyor): araştırma notu, ilk kesim; kullanıcı kararları (türetilmiş ürün endeksi, pazarlanabilir limit kısayolu, sim günü mumları, eşleşme anı kaynağı, portföy maliyeti, TS göstergeleri, Lightweight Charts, M7.7 = v0.4 uzantısı, Hal bülteni bandı sonraya) |
 | 0.24 | 23 Kasım 2026 | İşlem terminali M7.7 değil, kendi milestone'u M8 (kullanıcı kararı; ileride büyüyecek): §13.1.3, sürüm tablosunda v0.4.x satırı; M8.1–M8.6 adımları (3–5 gün); sonraki milestone'lar kaydı: M9 futures (v0.5), M10 otonom ajanlar (v0.6); araştırma notu `m8-islem-terminali.md` adını aldı |
+| 0.25 | 23 Kasım 2026 | M8.1 piyasa verisi ve API: `citrus/exchange/marketdata.py` (işlem satırları, parti ve ürün mumları, ürün endeksi; sim takvimi), `/exchange/candles`, `/exchange/trades`, `/exchange/index`; hafif kayıt okuyucusu `live_trades`; ADR-0012 |

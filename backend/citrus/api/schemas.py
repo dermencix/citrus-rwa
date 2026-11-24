@@ -838,3 +838,72 @@ class ExchangeMetricsOut(BaseModel):
     orders: dict[str, int]  # placed, cancelled, rejected
     products: list[ProductQualityOut]
     lots: list[LotQualityOut]
+
+
+# ---------------------------------------------------------------------------- M8.1 market data
+
+
+Interval = Literal["day", "week", "month"]
+
+
+class CandleOut(BaseModel):
+    """One period's OHLCV (citrus.exchange.marketdata.Candle): sim calendar, prices in wei/g."""
+
+    day: int  # the period's first sim day
+    date: str | None  # its calendar date (ISO), when the scenario has a start date
+    open: Wei
+    high: Wei
+    low: Wei
+    close: Wei
+    vwap: Wei  # notional / volume, rounded down
+    volume: int  # grams
+    notional: Wei
+    trades: int
+    lots: int  # lots that traded in the period
+    pending: int  # trades matched but not settled on chain yet
+
+
+class CandlesOut(BaseModel):
+    interval: Interval
+    today: int
+    lot_id: int | None  # the lot, or None for a product
+    crop_id: int | None
+    grade: int | None
+    marketing_year: int | None  # None: every year (or the lot's year is unknown)
+    candles: list[CandleOut]  # only periods with a trade, oldest first
+
+
+class SpotTradeOut(BaseModel):
+    """A match of the engine (busted ones are left out), in engine order."""
+
+    fill_id: int
+    lot_id: int
+    crop_id: int
+    grade: int
+    marketing_year: int | None
+    day: int
+    date: str | None
+    seq: int  # the engine log row: the order within a day
+    price_per_gram: Wei
+    amount: int
+    taker_side: Literal[0, 1]  # 0 = the taker bought
+    buyer: str
+    seller: str
+    buyer_label: str | None  # the actor's label (scenario accounts, bots)
+    seller_label: str | None
+    status: Literal["settled", "pending"]
+
+
+class ProductIndexOut(BaseModel):
+    """The product index (ADR-0012): per period, the VWAP of all the product's lots."""
+
+    crop_id: int
+    grade: int
+    marketing_year: int | None
+    points: list[CandleOut]
+
+
+class ExchangeIndexOut(BaseModel):
+    interval: Interval
+    today: int
+    products: list[ProductIndexOut]

@@ -614,6 +614,70 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/exchange/candles": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Candles
+     * @description OHLCV of a lot, or of a product (crop, grade and, optionally, marketing year: the index's
+     *     candles), by sim day, week or month (ADR-0012). Only periods with a trade; busted fills left
+     *     out, pending ones counted.
+     */
+    get: operations["candles_exchange_candles_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/exchange/trades": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Trades
+     * @description The engine's matches of a lot or a product in engine order (busted ones left out), settled
+     *     or pending, with the actors' labels; keyset pages by `fill_id`.
+     */
+    get: operations["trades_exchange_trades_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/exchange/index": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Product Index
+     * @description The product index of every product (crop, grade, marketing year): per period, the VWAP of
+     *     all its lots' trades, with volume and the number of trades and lots (ADR-0012).
+     */
+    get: operations["product_index_exchange_index_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/accounts/{address}/portfolio": {
     parameters: {
       query?: never;
@@ -968,6 +1032,56 @@ export interface components {
       /** Fixed Fee Wei */
       fixed_fee_wei: string;
     };
+    /**
+     * CandleOut
+     * @description One period's OHLCV (citrus.exchange.marketdata.Candle): sim calendar, prices in wei/g.
+     */
+    CandleOut: {
+      /** Day */
+      day: number;
+      /** Date */
+      date: string | null;
+      /** Open */
+      open: string;
+      /** High */
+      high: string;
+      /** Low */
+      low: string;
+      /** Close */
+      close: string;
+      /** Vwap */
+      vwap: string;
+      /** Volume */
+      volume: number;
+      /** Notional */
+      notional: string;
+      /** Trades */
+      trades: number;
+      /** Lots */
+      lots: number;
+      /** Pending */
+      pending: number;
+    };
+    /** CandlesOut */
+    CandlesOut: {
+      /**
+       * Interval
+       * @enum {string}
+       */
+      interval: "day" | "week" | "month";
+      /** Today */
+      today: number;
+      /** Lot Id */
+      lot_id: number | null;
+      /** Crop Id */
+      crop_id: number | null;
+      /** Grade */
+      grade: number | null;
+      /** Marketing Year */
+      marketing_year: number | null;
+      /** Candles */
+      candles: components["schemas"]["CandleOut"][];
+    };
     /** CapacityDayOut */
     CapacityDayOut: {
       /** Day */
@@ -1100,6 +1214,18 @@ export interface components {
     EvidenceOut: {
       /** Report Hash */
       report_hash: string;
+    };
+    /** ExchangeIndexOut */
+    ExchangeIndexOut: {
+      /**
+       * Interval
+       * @enum {string}
+       */
+      interval: "day" | "week" | "month";
+      /** Today */
+      today: number;
+      /** Products */
+      products: components["schemas"]["ProductIndexOut"][];
     };
     /** ExchangeMetricsOut */
     ExchangeMetricsOut: {
@@ -1858,6 +1984,20 @@ export interface components {
       /** Fatal */
       fatal: boolean;
     };
+    /**
+     * ProductIndexOut
+     * @description The product index (ADR-0012): per period, the VWAP of all the product's lots.
+     */
+    ProductIndexOut: {
+      /** Crop Id */
+      crop_id: number;
+      /** Grade */
+      grade: number;
+      /** Marketing Year */
+      marketing_year: number | null;
+      /** Points */
+      points: components["schemas"]["CandleOut"][];
+    };
     /** ProductQualityOut */
     ProductQualityOut: {
       /** Observed */
@@ -2274,6 +2414,50 @@ export interface components {
       settled: number;
       /** Cancelled On Chain */
       cancelled_on_chain: boolean;
+    };
+    /**
+     * SpotTradeOut
+     * @description A match of the engine (busted ones are left out), in engine order.
+     */
+    SpotTradeOut: {
+      /** Fill Id */
+      fill_id: number;
+      /** Lot Id */
+      lot_id: number;
+      /** Crop Id */
+      crop_id: number;
+      /** Grade */
+      grade: number;
+      /** Marketing Year */
+      marketing_year: number | null;
+      /** Day */
+      day: number;
+      /** Date */
+      date: string | null;
+      /** Seq */
+      seq: number;
+      /** Price Per Gram */
+      price_per_gram: string;
+      /** Amount */
+      amount: number;
+      /**
+       * Taker Side
+       * @enum {integer}
+       */
+      taker_side: 0 | 1;
+      /** Buyer */
+      buyer: string;
+      /** Seller */
+      seller: string;
+      /** Buyer Label */
+      buyer_label: string | null;
+      /** Seller Label */
+      seller_label: string | null;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "settled" | "pending";
     };
     /** StockOut */
     StockOut: {
@@ -3550,6 +3734,108 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ExchangeMetricsOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  candles_exchange_candles_get: {
+    parameters: {
+      query?: {
+        lot?: number | null;
+        crop?: number | null;
+        grade?: number | null;
+        year?: number | null;
+        interval?: "day" | "week" | "month";
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CandlesOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  trades_exchange_trades_get: {
+    parameters: {
+      query?: {
+        lot?: number | null;
+        crop?: number | null;
+        grade?: number | null;
+        year?: number | null;
+        limit?: number;
+        after?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SpotTradeOut"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  product_index_exchange_index_get: {
+    parameters: {
+      query?: {
+        interval?: "day" | "week" | "month";
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ExchangeIndexOut"];
         };
       };
       /** @description Validation Error */
