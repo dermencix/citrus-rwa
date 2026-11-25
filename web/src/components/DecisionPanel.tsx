@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { HonestyBadge } from "./HonestyBadge";
 import { TxButton } from "./TxButton";
 import { LineChart } from "./charts";
 import { FAMILY_LABEL, FORECAST_REASON, ForecastNote, forecastBand, milliSimPerKg } from "./forecast";
@@ -441,7 +442,7 @@ export function DecisionPanel({
       actions={
         <div className="flex flex-wrap gap-2">
           {plan?.source === "demo" && <Badge tone="blue">Gösterim verisi</Badge>}
-          <Badge tone="amber">Doğrulanmamış kural modeli</Badge>
+          <HonestyBadge kind="unvalidated" />
         </div>
       }
     >

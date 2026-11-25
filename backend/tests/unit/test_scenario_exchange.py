@@ -46,3 +46,14 @@ def test_shocks_are_levels_from_their_day_on() -> None:
         ExchangeSpec.model_validate({"rounds_per_day": 0})
     with pytest.raises(ValidationError):
         ExchangeSpec.model_validate({"holders": {"exchange_share": 1.5}})
+
+
+def test_the_dev_scenario_marks_its_bots() -> None:
+    """M8.6: the dev stack's bot accounts (`scenarios/bots/dev.yaml`) carry a kind in the seed."""
+    from citrus.scenario.seed import load_scenario
+
+    spec = load_scenario(SCENARIOS / "kumluca-2026.yaml")
+    kinds = {a.index: a.kind for a in spec.actors}
+    assert kinds[19] == "market_maker"
+    assert all(kinds[i] == "bot" for i in range(20, 28))
+    assert all(kinds[i] is None for i in kinds if i < 19)

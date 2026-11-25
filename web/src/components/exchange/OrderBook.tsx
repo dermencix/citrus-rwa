@@ -23,10 +23,20 @@ function Side({ title, levels, tone }: { title: string; levels: S["SpotLevelOut"
         <table className="w-full text-sm" aria-label={title}>
           <tbody>
             {levels.map((lv) => (
-              <tr key={lv.price_per_gram}>
+              <tr key={lv.price_per_gram} data-mm={lv.mm_grams > 0 ? lv.mm_grams : undefined}>
                 <td className={`py-0.5 tabular-nums ${tone}`}>{formatSimPerKg(lv.price_per_gram)}</td>
                 <td className="py-0.5 text-right tabular-nums">{formatKg(lv.grams)}</td>
-                <td className="py-0.5 text-right text-xs text-stone-400">{lv.orders} emir</td>
+                <td className="py-0.5 text-right text-xs text-stone-400">
+                  {lv.mm_grams > 0 && (
+                    <span
+                      className="badge mr-1 bg-sky-100 text-sky-700"
+                      title={`${formatKg(lv.mm_grams)} piyasa yapıcının (simülasyon botu)`}
+                    >
+                      PY {lv.mm_grams === lv.grams ? "" : formatKg(lv.mm_grams)}
+                    </span>
+                  )}
+                  {lv.orders} emir
+                </td>
               </tr>
             ))}
           </tbody>
@@ -50,6 +60,12 @@ export function OrderBook({ book }: { book: S["SpotBookOut"] | null | undefined 
         {spread !== undefined ? `Fark: ${formatSimPerKg(spread)}` : "Karşılıklı emir yok"}
       </p>
       <Side title="Alışlar" levels={book.bids} tone="text-leaf-700" />
+      {[...book.asks, ...book.bids].some((lv) => lv.mm_grams > 0) && (
+        <p className="text-xs text-stone-500">
+          <span className="badge mr-1 bg-sky-100 text-sky-700">PY</span>
+          piyasa yapıcının emri (simülasyon botu); yanında yalnızca seviyenin bir kısmıysa miktarı.
+        </p>
+      )}
     </div>
   );
 }

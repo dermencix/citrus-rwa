@@ -331,7 +331,9 @@ MARKET_MAKER_KEY = "market_maker"  # the scenario actor whose quoting presence i
 def market_maker_address(s: Session) -> str | None:
     from citrus.db.models import Actor
 
-    actor = s.scalar(select(Actor).where(Actor.key == MARKET_MAKER_KEY))
+    # By its kind (M8.6), else by the key older seeds gave it.
+    actor = s.scalar(select(Actor).where(Actor.kind == MARKET_MAKER_KEY).order_by(Actor.anvil_index).limit(1))
+    actor = actor or s.scalar(select(Actor).where(Actor.key == MARKET_MAKER_KEY))
     return actor.address.lower() if actor else None
 
 

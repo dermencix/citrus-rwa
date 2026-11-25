@@ -1,6 +1,6 @@
 # M8: işlem terminali
 
-**Durum:** araştırma tamam, kararlar verildi (§9), plan M8.1–M8.6 (§8). Kod yok.
+**Durum:** uygulandı; M8.1–M8.6 tamam (§10). Kararlar §9'da, uygulama ayrıntıları [ADR-0012](../adr/0012-m8-islem-terminali.md)'de.
 **Tarih:** 23 Kasım 2026. İlk taslakta adı M7.7'ydi; kullanıcı ileride büyüyeceği için ayrı bir milestone (M8) yaptı.
 **Girdi:** kullanıcının başka bir asistanla yazdığı öneri. Kullanıcı emin değil ("belki şimdilik fazla karmaşık"), ama terminale yapay zekâ, botlar ve tahminler de bağlanabilsin istiyor.
 
@@ -326,6 +326,38 @@ Standart ürün defteri futures'la birlikte M9 / v0.5'te.
    - M8.2'de grafikte yalnızca oyunun Hal referansı ve tahmin fanı var.
 
 Bütün kararlar verildi; uygulama M8.1 ile başlar (§8).
+
+## 10. Sonuçlar (24 Kasım 2026)
+
+| Adım | Ne çıktı | Gerçek veriyle denetim |
+|---|---|---|
+| M8.1 | `marketdata.py`, `/exchange/candles`, `/trades`, `/index`; hafif kayıt okuyucusu | kumluca-100-exchange: 16 ürünün endeksi; en işlek ürünün 19 işlem gününde 53 işlemi |
+| M8.2 | Lightweight Charts, tembel parça (ana parça +0,9 kB); mum, hacim, endeks, Hal referansı, fan; işlem görünümü | Tarayıcıda kumluca-100-exchange verisiyle |
+| M8.3 | Altı gösterge, ortak vektörler, "yetersiz geçmiş" | StockCharts RSI örneği (70,46; makale yuvarlıyor) |
+| M8.4 | Tek ekran, "Hemen (kısayol)", işlem bandı | E2E: 3 kg alışta 2 kg eşleşir, 1 kg iptal |
+| M8.5 | Ortalama maliyetli portföy, iki değer | 23 hesap `LotBalance` ile 0 fark; claim, Hal satışı ve imha stok raporuyla aynı |
+| M8.6 | Aktör türü, PY seviyeleri, bot rozeti, PY uyumu, "botlar ne görüyor", risk şeridi, etiket sözlüğü | Gerçek yığında okuyucu eşitliği; E2E'de gerçek piyasa yapıcı botu; kumluca-100-exchange gezintisi (aşağıda) |
+
+Kontrat, motor ve EIP-712 emri M8 boyunca değişmedi. Bir migration eklendi (`actors.kind`).
+
+**Dürüstlük, uygulandığı biçimiyle:**
+- Boş dönem mum değil.
+- Gösterge yalnızca dolu çubukla.
+- Tahmin "Hal referansının tahmini, doğrulamada seçilen model".
+- Botların beklentisi "simülasyon içinde, ön ayarlar, gürültü gösterilmez".
+- Piyasa yapıcı yükümlülüğü "yalnız ölçülür".
+- Risk "doğrulanmamış kural modeli", fiyat ekseninde değil.
+- Arayüzde "AI" yok.
+
+**M8.6 gezintisi (kumluca-100-exchange, seed 42, 75. günde durduruldu; 16 aktif parti):**
+- **Parti 19 (portakal, A kalite):**
+  - Defterde piyasa yapıcının üç alış seviyesi PY rozetli: 34,94, 34,59 ve 34,23 SIM/kg. Merkez 35,479 SIM/kg; seviyeler merkezin %1,5, %2,5 ve %3,5 altında, hesapla aynı.
+  - Bantta yedi işlemin alıcısı "Bot: consumer-1", rozetli.
+- **Piyasa yapıcı uyumu:** parti başına bugün %0 iki taraflı, %0 yükümlülük; `citrus exchange metrics --days 1` ile aynı. Piyasa yapıcının stoku yok, yalnızca alış veriyor. M7.6.3 bulgusu böylece terminalde görünür.
+- **Botlar ne görüyor:** elle hesapla aynı. Temelci −%0,68 (referans 35,479, p 35,745). Bilgili −%1,80: tahmin −%1,15, ağırlık 10.000 / 10.500. Momentumcu %0, çünkü feed haftalık ve son rapor 70. günde, pencere 4 gün. Panel ilk sürümde bunu "0 günlük referans geçmişi" diye yazıyordu; "son 4 günde 0 referans raporu" oldu (`trend_window_days`).
+- **Risk şeridi:** gerçek havada 5 hafta (75.–106. gün). Yağışlı gün payı %17–32; don ve sıcak yok.
+- **Fan:** B kalitede "Tahmin: doğrulamada seçilen model" rozeti.
+- **Dar ekran:** "Botlar" sekmesi var, yatay taşma yok. Sinyal tablosunda sayılar satır kırıyordu; tek satır yapıldı.
 
 ## Kaynaklar
 

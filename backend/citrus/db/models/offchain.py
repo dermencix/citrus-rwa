@@ -36,7 +36,8 @@ class Scenario(Base):
 
 class Actor(Base):
     """Named simulation accounts from the scenario (Anvil accounts by index). Drives the web app's
-    local account switcher; carries no permission — roles live on chain."""
+    local account switcher and the terminal's bot labels; carries no permission — roles live on
+    chain."""
 
     __tablename__ = "actors"
 
@@ -45,6 +46,8 @@ class Actor(Base):
     label: Mapped[str] = mapped_column(String(60))
     hint: Mapped[str] = mapped_column(String(80))
     anvil_index: Mapped[int] = mapped_column(SmallInteger)
+    # M8.6: "market_maker", "bot" (a simulation bot) or None (a person or a role).
+    kind: Mapped[str | None] = mapped_column(String(20), default=None)
 
 
 class HarvestRiskDay(Base):

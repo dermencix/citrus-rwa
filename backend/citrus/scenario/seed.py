@@ -2,7 +2,7 @@
 
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel
@@ -36,12 +36,16 @@ class TreeSpec(BaseModel):
     expected_yield_kg: int
 
 
+ActorKind = Literal["market_maker", "bot"]  # simulation bots; a person or a role has none
+
+
 class ActorSpec(BaseModel):
     index: int
     key: str
     label: str
     hint: str
     address: str
+    kind: ActorKind | None = None
 
 
 class ScenarioSpec(BaseModel):
@@ -62,7 +66,16 @@ def seed_actors(s: Session, actors: list[ActorSpec]) -> None:
     """Replaces the actor list: a different scenario may name the same Anvil accounts differently."""
     s.execute(delete(Actor))
     for a in actors:
-        s.add(Actor(address=a.address.lower(), key=a.key, label=a.label, hint=a.hint, anvil_index=a.index))
+        s.add(
+            Actor(
+                address=a.address.lower(),
+                key=a.key,
+                label=a.label,
+                hint=a.hint,
+                anvil_index=a.index,
+                kind=a.kind,
+            )
+        )
     s.flush()
 
 

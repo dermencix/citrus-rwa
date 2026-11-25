@@ -1,7 +1,7 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.29 (M8.5 portföy)  
-**Tarih:** 23 Kasım 2026  
+**Sürüm:** 0.30 (M8.6 bot, tahmin ve risk panelleri; M8 tamam)  
+**Tarih:** 24 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
 
@@ -1026,7 +1026,16 @@ M8 altı adıma bölünür. Her adım 3–5 gün; kendi başına teslim edilir v
 - **Testler:** elle hesaplanmış hareket ve maliyet zinciri (korunum dahil), API, E2E'de Mehmet'in 7 kg'ı 193,92 SIM maliyetle.
 - **Doğrulama:** kumluca-100-exchange zincirinde 23 hesabın elde miktarları `LotBalance` ile birebir; claim, Hal satışı ve imha toplamları stok raporuyla aynı.
 
-M8.1–M8.6'dan M8.6 (bot, tahmin ve risk panelleri; kapanış) kaldı. Sonradan eklenebilecek adımlar (M8.7+):
+*M8.6 durumu:* ✅ Bot, tahmin ve risk panelleri; kapanış.
+- **Botlar:** aktörlerin türü var (`actors.kind`: piyasa yapıcı, bot). Defterde piyasa yapıcının seviyeleri "PY" rozetli (`mm_grams`); işlem bandında botların "bot" rozeti var.
+- **Piyasa yapıcı uyumu:** derinlik kartında bugünkü iki taraflı süre ve ≥10 kg yükümlülük payı, "Yalnız ölçülür" rozetiyle.
+- **Botlar ne görüyor:** `GET /exchange/signals`. Temelci, momentumcu ve bilgili ön ayarların bu partide gürültüsüz beklentisi ve piyasa yapıcının merkezi. Hesap botların kendi fonksiyonu (`expectation`); girdisi indexlenmiş durumdan, okuyucunun kurallarıyla. Gerçek yığın testi okuyucuyla aynılığı denetler.
+- **Risk:** grafiğin altında, partinin kalan haftaları için M6.2 hava riski şeridi; etiketi "Doğrulanmamış kural modeli".
+- **Etiketler:** tek sözlük (`lib/honesty.ts`): simülasyon içinde, simülasyon botu, tahmin (doğrulamada seçilen model), doğrulanmamış kural modeli, yalnız ölçülür. Arayüzde "AI" yok; test denetler.
+- **Kapanış:** E2E terminal senaryosu gerçek bir piyasa yapıcı botuyla (34 test). kumluca-100-exchange zincirinde tarayıcıda gezildi.
+- **Kararlar:** [ADR-0012](adr/0012-m8-islem-terminali.md).
+
+**M8 tamam.** Sonradan eklenebilecek adımlar (M8.7+):
 - gerçek Hal bülteni bandı;
 - çizim araçları;
 - göstergelerin Python eşi ve botlarla backtest köprüsü;
@@ -1259,3 +1268,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.27 | 24 Kasım 2026 | M8.3 göstergeler: SMA, EMA, Bollinger, birikimli VWAP, RSI (Wilder), MACD; kaynak Hal referansı ya da mum kapanışları; RSI/MACD alt bölmelerde; yalnızca dolu çubuklar, "yetersiz geçmiş" lejantı; ortak vektörler (`indicators.vectors.json`); ADR-0012 |
 | 0.28 | 24 Kasım 2026 | M8.4 terminal düzeni ve emir akışı: /borsa tek ekran (dar ekranda sekmeler), "Hemen (kısayol)" pazarlanabilir limit (kayma sınırı, bugün geçerli, kalan hemen iptal; `lib/marketable.ts`), işlem bandı (`TradeTape`); ADR-0012 |
 | 0.29 | 24 Kasım 2026 | M8.5 portföy: `GET /accounts/{address}/positions` (ham zincir olaylarından ortalama maliyet; claim Hal değeriyle; gerçekleşen K/Z; Hal ve defter değeri), /borsa "Portföyüm" sekmesi; ADR-0012 |
+| 0.30 | 24 Kasım 2026 | M8.6 bot, tahmin ve risk panelleri; M8 tamam: aktör türü (`actors.kind`), defterde piyasa yapıcı seviyeleri (`mm_grams`), bantta bot rozeti, piyasa yapıcı uyumu ("yalnız ölçülür"), "botlar ne görüyor" (`/exchange/signals`, `expectation`), M6.2 risk şeridi (`today_week`), dürüstlük etiketleri sözlüğü, E2E terminal senaryosu; ADR-0012 |

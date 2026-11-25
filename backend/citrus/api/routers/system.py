@@ -41,7 +41,16 @@ def config(db: Db, settings: SettingsDep, deployment: DeploymentDep) -> schemas.
         contracts={name: address.lower() for name, address in deployment.addresses.items()},
         siwe_domain=settings.siwe_domain,
         siwe_uri=settings.siwe_uri,
-        actors=[schemas.ActorOut(key=a.key, label=a.label, hint=a.hint, address=a.address) for a in actors],
+        actors=[
+            schemas.ActorOut(
+                key=a.key,
+                label=a.label,
+                hint=a.hint,
+                address=a.address,
+                kind=schemas.actor_kind(a.kind),
+            )
+            for a in actors
+        ],
     )
 
 

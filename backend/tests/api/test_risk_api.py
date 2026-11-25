@@ -103,4 +103,5 @@ def test_risk_calendar_uses_only_years_before_the_played_one(client: TestClient,
     assert body["available"] is True
     assert (body["played_year"], body["reference_from"], body["reference_to"]) == (1992, 1990, 1991)
     assert body["weeks"][0]["start"] == "1992-09-01"
+    assert body["today_week"] == 1  # 11 September: the second week
     assert all(w["p_frost"] == 0 for w in body["weeks"])

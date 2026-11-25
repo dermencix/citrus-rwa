@@ -6,6 +6,7 @@ the Hal's products, quota and budget, the feed's freshness, SIM allowances and b
 """
 
 from collections import deque
+from collections.abc import Iterable
 from typing import Any
 
 from web3 import Web3
@@ -33,6 +34,47 @@ FEED_HISTORY = 60  # feed reports read for the reference history
 
 def _levels(raw: list[dict[str, Any]]) -> tuple[Level, ...]:
     return tuple(Level(int(lv["price_per_gram"]), int(lv["grams"])) for lv in raw)
+
+
+# The pure parts of the reading, shared with the API's view of the same market (M8.6,
+# `citrus/api/market_view.py`): the terminal shows what the bots see from the same rules.
+
+
+def history_from(
+    recent: Iterable[dict[str, Any]], products: Iterable[tuple[int, int]]
+) -> dict[tuple[int, int], tuple[tuple[int, int], ...]]:
+    """The feed's recent reports per product, oldest first (one per day: the last of the day)."""
+    out: dict[tuple[int, int], dict[int, int]] = {p: {} for p in products}
+    for r in sorted(recent, key=lambda r: (int(r["day"]), int(r["block_number"]))):
+        key = (int(r["crop_id"]), int(r["grade"]))
+        if key in out:
+            out[key][int(r["day"])] = int(r["price_per_gram"])
+    return {k: tuple(sorted(v.items())) for k, v in out.items() if v}
+
+
+def forecast_change_bps(fc: dict[str, Any] | None, horizon_weeks: int) -> int | None:
+    """The M6.1 median forecast at the horizon as a change from the origin price (bps); None when
+    there is no forecast."""
+    if not fc or not fc.get("available") or not fc.get("origin_price_per_gram"):
+        return None
+    origin = int(fc["origin_price_per_gram"])
+    points = [p for p in fc.get("points", []) if int(p["horizon"]) <= horizon_weeks]
+    if origin <= 0 or not points:
+        return None
+    point = max(points, key=lambda p: int(p["horizon"]))
+    return (int(point["q50"]) - origin) * BPS // origin
+
+
+def settled_prices(fills: Iterable[dict[str, Any]], kept: int = TRADES_KEPT) -> tuple[int, ...]:
+    """Prices of the settled fills (by fill id) up to the first unfinished one, the last `kept`:
+    what a `FillCursor` has read so far."""
+    out: deque[int] = deque(maxlen=kept)
+    for f in sorted(fills, key=lambda f: int(f["fill_id"])):
+        if f["status"] not in FINAL:
+            break
+        if f["status"] == "settled":
+            out.append(int(f["price_per_gram"]))
+    return tuple(out)
 
 
 class FillCursor:
@@ -120,13 +162,7 @@ class MarketReader:
 
     def _history(self, products: list[tuple[int, int]]) -> dict[tuple[int, int], tuple[tuple[int, int], ...]]:
         """The feed's reports per product, oldest first (one per day: the last of the day)."""
-        out: dict[tuple[int, int], dict[int, int]] = {p: {} for p in products}
-        feed = self.api.get("/feed/latest", recent=FEED_HISTORY)
-        for r in sorted(feed.get("recent", []), key=lambda r: (int(r["day"]), int(r["block_number"]))):
-            key = (int(r["crop_id"]), int(r["grade"]))
-            if key in out:
-                out[key][int(r["day"])] = int(r["price_per_gram"])
-        return {k: tuple(sorted(v.items())) for k, v in out.items() if v}
+        return history_from(self.api.get("/feed/latest", recent=FEED_HISTORY).get("recent", []), products)
 
     def _forecasts(
         self, crops: list[int], products: list[tuple[int, int]], day: int
@@ -136,14 +172,9 @@ class MarketReader:
         out: dict[tuple[int, int], int] = {}
         for crop in crops:
             fc = self.api.get_optional("/analytics/forecast", crop_id=crop, day=day)
-            if not fc or not fc.get("available") or not fc.get("origin_price_per_gram"):
+            change = forecast_change_bps(fc, self.horizon)
+            if change is None:
                 continue
-            origin = int(fc["origin_price_per_gram"])
-            points = [p for p in fc.get("points", []) if int(p["horizon"]) <= self.horizon]
-            if origin <= 0 or not points:
-                continue
-            point = max(points, key=lambda p: int(p["horizon"]))
-            change = (int(point["q50"]) - origin) * BPS // origin
             for c, g in products:
                 if c == crop:
                     out[(c, g)] = change

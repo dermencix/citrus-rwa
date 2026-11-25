@@ -109,7 +109,16 @@ def log(db: Session) -> None:
             lot_id=1,
         )
     )
-    db.add(Actor(address=MM, key="market_maker", label="Piyasa yapıcı", hint="", anvil_index=19))
+    db.add(
+        Actor(
+            address=MM,
+            key="market_maker",
+            label="Piyasa yapıcı",
+            hint="",
+            anvil_index=19,
+            kind="market_maker",
+        )
+    )
     events = [
         [{"type": "day_advanced", "day": 3}],
         [{"type": "lot_registered", "lot_id": "1", "expiry_day": 60}],
@@ -181,6 +190,7 @@ def test_trades(client: TestClient) -> None:
         "Piyasa yapıcı",
         None,
     )
+    assert (first["seller_kind"], first["buyer_kind"]) == ("market_maker", None)  # M8.6
     assert (first["taker_side"], first["date"], first["price_per_gram"]) == (0, "2026-09-05", str(2510 * P))
     page = client.get("/exchange/trades?crop=1&grade=1&limit=1")
     assert [t["fill_id"] for t in page.json()] == [0] and page.headers["x-next-cursor"] == "0"

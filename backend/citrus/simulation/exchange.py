@@ -207,16 +207,17 @@ class SimExchange:
             self.api.stop()
             self.api = None
 
-    def bot_actors(self) -> list[tuple[str, str, int]]:
-        """(key, label, Anvil index) of the fleet's bots for the actors table: the market maker under
-        the key the live measures look for (`metrics.live.MARKET_MAKER_KEY`), one at most."""
+    def bot_actors(self) -> list[tuple[str, str, int, str]]:
+        """(key, label, Anvil index, kind) of the fleet's bots for the actors table: the market maker
+        under the key the live measures look for (`metrics.live.MARKET_MAKER_KEY`), one at most."""
         from citrus.exchange.metrics.live import MARKET_MAKER_KEY
 
-        out: list[tuple[str, str, int]] = []
+        out: list[tuple[str, str, int, str]] = []
         for bot in self.config.bots if self.config else ():
-            mm = bot.kind == "market_maker" and not any(k == MARKET_MAKER_KEY for k, _, _ in out)
+            mm = bot.kind == "market_maker" and not any(k == MARKET_MAKER_KEY for k, *_ in out)
             key = MARKET_MAKER_KEY if mm else f"bot_{bot.name}"
-            out.append((key, "Piyasa yapıcı" if mm else f"Bot: {bot.name}", bot.account))
+            label = "Piyasa yapıcı" if mm else f"Bot: {bot.name}"
+            out.append((key, label, bot.account, "market_maker" if mm else "bot"))
         return out
 
     def holder_keys(self) -> list[str]:

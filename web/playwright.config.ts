@@ -3,7 +3,7 @@ import { defineConfig, devices } from "@playwright/test";
 import { API_PORT, BACKEND_DIR, BACKEND_ENV, ENGINE_PORT, WEB_PORT, uvBin } from "./e2e/env";
 
 // The flows build on each other (one chain), so tests run in order on a single worker: the
-// exchange (M7.5) trades the lot the lifecycle creates.
+// exchange (M7.5) trades the lot the lifecycle creates; the terminal (M8.6) adds a bot to it.
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false,
@@ -21,6 +21,8 @@ export default defineConfig({
   projects: [
     { name: "lifecycle", testMatch: /lifecycle\.spec\.ts/ },
     { name: "exchange", testMatch: /exchange\.spec\.ts/, dependencies: ["lifecycle"] },
+    // M8.6: the terminal with a real market maker bot, on the exchange's chain.
+    { name: "terminal", testMatch: /terminal\.spec\.ts/, dependencies: ["exchange"] },
   ],
   webServer: [
     {

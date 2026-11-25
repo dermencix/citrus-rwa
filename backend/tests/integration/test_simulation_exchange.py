@@ -84,6 +84,11 @@ def simulate(engine: Engine, settings: Settings, port: int) -> RunResult:
             # The live measures find the market maker among the actors (its presence and obligation).
             mm = s.scalar(select(Actor.anvil_index).where(Actor.key == MARKET_MAKER_KEY))
             assert mm == 19, mm
+            # M8.6: the terminal labels the bots by their kind.
+            kinds = dict(
+                s.execute(select(Actor.anvil_index, Actor.kind).where(Actor.anvil_index >= 19)).all()
+            )
+            assert kinds[19] == "market_maker" and set(kinds.values()) == {"market_maker", "bot"}, kinds
         assert statuses.get("settled", 0) > 0 and set(statuses) <= {"settled"}, statuses
         assert {"market maker", "trader bot"} <= reasons, reasons
         return result

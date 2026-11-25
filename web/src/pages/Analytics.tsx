@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { DayBars, LineChart, StackedBars } from "../components/charts";
 import { ForecastModels, ForecastNote, forecastBand } from "../components/forecast";
-import { Badge, Card, Kg, QueryView, Sim, Stat, TableScroll } from "../components/ui";
+import { Card, Kg, QueryView, Sim, Stat, TableScroll } from "../components/ui";
 import type { S } from "../lib/api";
 import {
   useCrops,
@@ -19,6 +19,7 @@ import { HOLDER_GROUPS, holderBalances } from "../lib/money";
 import { useSimCalendar } from "../lib/time";
 import { formatKg, formatMilliSim, weiToMilliSim } from "../lib/units";
 import { useCropName } from "./Seasons";
+import { RiskCalendar } from "../components/RiskCalendar";
 
 const GRADE_LABEL: Record<number, string> = { 1: "A", 2: "B", 3: "C" };
 
@@ -305,75 +306,6 @@ const DATA_SOURCE_LABEL: Record<string, string> = {
   ecb: "Döviz kuru (ECB)",
   usda_psd: "Rekolte ve ihracat (USDA PSD)",
 };
-
-const MONTHS = ["Eyl", "Eki", "Kas", "Ara", "Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu"];
-const RISK_ROWS: { key: "p_frost" | "p_hard_frost" | "rain_day_share" | "p_heat"; label: string }[] = [
-  { key: "p_frost", label: "Don gecesi (≤ 0 °C) olan hafta" },
-  { key: "p_hard_frost", label: "Sert don (≤ −2 °C) olan hafta" },
-  { key: "rain_day_share", label: "Yağışlı gün (≥ 2 mm)" },
-  { key: "p_heat", label: "Sıcak gün (≥ 35 °C) olan hafta" },
-];
-
-/** M6.2: monthly means of the weekly climatology, years before the one being played (ADR-0005). */
-function RiskCalendar({ cal }: { cal: S["RiskCalendarOut"] }) {
-  if (!cal.available) {
-    return (
-      <Card title="Hava riski takvimi">
-        <p className="text-sm text-stone-500">
-          Sentetik havada takvim yok; gerçek hava oynatan bir senaryoda (kumluca-100) görünür.
-        </p>
-      </Card>
-    );
-  }
-  const weeks = cal.weeks ?? [];
-  const byMonth = MONTHS.map((_, m) => weeks.filter((w) => (new Date(w.start).getUTCMonth() + 4) % 12 === m));
-  const mean = (ws: typeof weeks, key: (typeof RISK_ROWS)[number]["key"]) =>
-    ws.length ? ws.reduce((a, w) => a + w[key], 0) / ws.length : 0;
-  return (
-    <Card title={`Hava riski takvimi · ${cal.location}`} actions={<Badge tone="amber">Klimatoloji</Badge>}>
-      <TableScroll>
-        <table className="table text-xs">
-          <thead>
-            <tr>
-              <th />
-              {MONTHS.map((m) => (
-                <th key={m} className="text-center">
-                  {m}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {RISK_ROWS.map((row) => (
-              <tr key={row.key}>
-                <td className="whitespace-nowrap">{row.label}</td>
-                {byMonth.map((ws, m) => {
-                  const v = mean(ws, row.key);
-                  return (
-                    <td
-                      key={m}
-                      className="text-center tabular-nums"
-                      style={{ backgroundColor: `rgba(217, 119, 6, ${Math.min(0.6, v)})` }}
-                    >
-                      {v >= 0.005 ? `%${Math.round(100 * v)}` : "·"}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </TableScroll>
-      <p className="mt-2 text-xs text-stone-500">
-        {cal.reference_from}/{((cal.reference_from ?? 0) + 1) % 100}–{cal.reference_to}/
-        {((cal.reference_to ?? 0) + 1) % 100} sezonlarının ortalaması (oynanan {cal.played_year}/
-        {((cal.played_year ?? 0) + 1) % 100} sezonu dahil değil). Kaynak: Open-Meteo ERA5 ızgarası; vadi
-        tabanındaki don bundan sert olabilir. Hasat gününe etkisi sezon sayfasındaki doğrulanmamış kural
-        modelinde.
-      </p>
-    </Card>
-  );
-}
 
 function sourceLabel(source: string): string {
   if (source.startsWith("openmeteo:")) return `Hava · ${source.slice("openmeteo:".length)}`;

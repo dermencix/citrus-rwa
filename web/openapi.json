@@ -2429,6 +2429,51 @@
         }
       }
     },
+    "/exchange/signals": {
+      "get": {
+        "tags": [
+          "exchange"
+        ],
+        "summary": "Signals",
+        "description": "What the exchange's bots see of a lot today, with the bots' own rules (M8.6, ADR-0012):\nthe trader presets' expectation before their noise, and the market maker's quoting centre.\nRead from the indexed state and the engine's book (`api/market_view.py`).",
+        "operationId": "signals_exchange_signals_get",
+        "parameters": [
+          {
+            "name": "lot",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+              "minimum": 0,
+              "title": "Lot"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotSignalsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/accounts/{address}/portfolio": {
       "get": {
         "tags": [
@@ -3267,6 +3312,21 @@
           "address": {
             "type": "string",
             "title": "Address"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "market_maker",
+                  "bot"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
           }
         },
         "type": "object",
@@ -3274,7 +3334,8 @@
           "key",
           "label",
           "hint",
-          "address"
+          "address",
+          "kind"
         ],
         "title": "ActorOut"
       },
@@ -3300,6 +3361,235 @@
           "fixed_fee_wei"
         ],
         "title": "AgreementOut"
+      },
+      "BotSignalOut": {
+        "properties": {
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "fundamentalist",
+              "chartist",
+              "informed"
+            ],
+            "title": "Strategy"
+          },
+          "fundamental": {
+            "type": "string",
+            "title": "Fundamental"
+          },
+          "trend_bps_per_day": {
+            "type": "number",
+            "title": "Trend Bps Per Day"
+          },
+          "fundamental_bps": {
+            "type": "number",
+            "title": "Fundamental Bps"
+          },
+          "chartist_bps": {
+            "type": "number",
+            "title": "Chartist Bps"
+          },
+          "signal_bps": {
+            "type": "number",
+            "title": "Signal Bps"
+          },
+          "min_edge_bps": {
+            "type": "integer",
+            "title": "Min Edge Bps"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "buy",
+              "sell",
+              "none"
+            ],
+            "title": "Direction"
+          }
+        },
+        "type": "object",
+        "required": [
+          "strategy",
+          "fundamental",
+          "trend_bps_per_day",
+          "fundamental_bps",
+          "chartist_bps",
+          "signal_bps",
+          "min_edge_bps",
+          "direction"
+        ],
+        "title": "BotSignalOut",
+        "description": "One trader preset's view of the lot before its noise (`heterogeneous.expectation`)."
+      },
+      "BotSignalsOut": {
+        "properties": {
+          "lot_id": {
+            "type": "integer",
+            "title": "Lot Id"
+          },
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "no_anchor",
+                  "lot_closed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "anchor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor"
+          },
+          "anchor_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "hal",
+                  "feed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor Source"
+          },
+          "mid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mid"
+          },
+          "mid_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "book",
+                  "trade",
+                  "anchor"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mid Source"
+          },
+          "engine_up": {
+            "type": "boolean",
+            "title": "Engine Up"
+          },
+          "book_open": {
+            "type": "boolean",
+            "title": "Book Open"
+          },
+          "trades_seen": {
+            "type": "integer",
+            "title": "Trades Seen"
+          },
+          "history_days": {
+            "type": "integer",
+            "title": "History Days"
+          },
+          "trend_window_days": {
+            "type": "integer",
+            "title": "Trend Window Days"
+          },
+          "forecast_bps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forecast Bps"
+          },
+          "strategies": {
+            "items": {
+              "$ref": "#/components/schemas/BotSignalOut"
+            },
+            "type": "array",
+            "title": "Strategies",
+            "default": []
+          },
+          "market_maker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarketMakerViewOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "label": {
+            "type": "string",
+            "const": "simulation",
+            "title": "Label",
+            "default": "simulation"
+          },
+          "params": {
+            "type": "string",
+            "const": "presets",
+            "title": "Params",
+            "default": "presets"
+          },
+          "excluded": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Excluded",
+            "default": [
+              "noise",
+              "margin",
+              "order_size",
+              "lot_choice"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "lot_id",
+          "day",
+          "available",
+          "engine_up",
+          "book_open",
+          "trades_seen",
+          "history_days",
+          "trend_window_days"
+        ],
+        "title": "BotSignalsOut"
       },
       "CandleOut": {
         "properties": {
@@ -5476,6 +5766,35 @@
         ],
         "title": "LotQualityOut"
       },
+      "MarketMakerViewOut": {
+        "properties": {
+          "anchor": {
+            "type": "string",
+            "title": "Anchor"
+          },
+          "half_spread_bps": {
+            "type": "integer",
+            "title": "Half Spread Bps"
+          },
+          "level_step_bps": {
+            "type": "integer",
+            "title": "Level Step Bps"
+          },
+          "levels": {
+            "type": "integer",
+            "title": "Levels"
+          }
+        },
+        "type": "object",
+        "required": [
+          "anchor",
+          "half_spread_bps",
+          "level_step_bps",
+          "levels"
+        ],
+        "title": "MarketMakerViewOut",
+        "description": "The market maker's quoting centre and its preset spreads; the inventory skew and the Hal floor\nit applies are not shown."
+      },
       "MeOut": {
         "properties": {
           "address": {
@@ -6971,6 +7290,17 @@
             ],
             "title": "Played Year"
           },
+          "today_week": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Today Week"
+          },
           "reference_from": {
             "anyOf": [
               {
@@ -7593,13 +7923,18 @@
           "orders": {
             "type": "integer",
             "title": "Orders"
+          },
+          "mm_grams": {
+            "type": "integer",
+            "title": "Mm Grams"
           }
         },
         "type": "object",
         "required": [
           "price_per_gram",
           "grams",
-          "orders"
+          "orders",
+          "mm_grams"
         ],
         "title": "SpotLevelOut"
       },
@@ -7857,6 +8192,36 @@
             ],
             "title": "Seller Label"
           },
+          "buyer_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "market_maker",
+                  "bot"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Kind"
+          },
+          "seller_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "market_maker",
+                  "bot"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seller Kind"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -7883,6 +8248,8 @@
           "seller",
           "buyer_label",
           "seller_label",
+          "buyer_kind",
+          "seller_kind",
           "status"
         ],
         "title": "SpotTradeOut",

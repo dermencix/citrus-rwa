@@ -141,4 +141,7 @@ def test_config_lists_actors_in_account_order(client: TestClient, db: Session) -
     db.add(Actor(address=AYSE, key="ayse", label="Ayşe", hint="Yatırımcı", anvil_index=4))
     db.add(Actor(address=TREASURY, key="treasury", label="Hazine", hint="Komisyon", anvil_index=3))
     db.commit()
-    assert [a["key"] for a in client.get("/config").json()["actors"]] == ["treasury", "ayse"]
+    assert [(a["key"], a["kind"]) for a in client.get("/config").json()["actors"]] == [
+        ("treasury", None),
+        ("ayse", None),
+    ]

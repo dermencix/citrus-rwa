@@ -20,6 +20,7 @@ import {
 } from "lightweight-charts";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { HonestyBadge } from "../HonestyBadge";
 import type { S } from "../../lib/api";
 import {
   candlePoints,
@@ -475,12 +476,15 @@ export default function PriceChart({ lot, live }: { lot: S["LotOut"]; live: bool
               />
             )}
             {layers.fan && (
-              <Toggle
-                label="Tahmin: B kalite, %80 aralık (as-of)"
-                color={FAN}
-                checked={show.fan}
-                onChange={(v) => setShow({ ...show, fan: v })}
-              />
+              <>
+                <Toggle
+                  label="Tahmin: B kalite, %80 aralık (as-of)"
+                  color={FAN}
+                  checked={show.fan}
+                  onChange={(v) => setShow({ ...show, fan: v })}
+                />
+                <HonestyBadge kind="forecast" />
+              </>
             )}
           </div>
           <IndicatorPicker settings={settings} onChange={setSettings} />

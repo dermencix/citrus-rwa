@@ -257,6 +257,42 @@ def test_pending_fills_are_counted_like_the_api_and_finished_ones_read_once() ->
     assert seen_after == [None, "1"]
 
 
+def test_the_pure_reading_rules_the_terminal_shares() -> None:
+    """M8.6: the API's view of the market (`api/market_view.py`) uses these same rules."""
+    from citrus.bots.reader import forecast_change_bps, history_from, settled_prices
+
+    # What a fill cursor has read: settled prices up to the first unfinished fill.
+    fills = [
+        {"fill_id": 3, "status": "settled", "price_per_gram": 30},
+        {"fill_id": 1, "status": "settled", "price_per_gram": 10},
+        {"fill_id": 2, "status": "busted", "price_per_gram": 20},
+        {"fill_id": 4, "status": "matched", "price_per_gram": 40},
+        {"fill_id": 5, "status": "settled", "price_per_gram": 50},
+    ]
+    assert settled_prices(fills) == (10, 30)
+    assert settled_prices(fills, kept=1) == (30,)
+    # The last report of a day wins; other products are left out.
+    recent = [
+        {"crop_id": 1, "grade": 1, "day": 5, "block_number": 9, "price_per_gram": 12},
+        {"crop_id": 1, "grade": 1, "day": 5, "block_number": 8, "price_per_gram": 11},
+        {"crop_id": 1, "grade": 1, "day": 3, "block_number": 2, "price_per_gram": 10},
+        {"crop_id": 2, "grade": 1, "day": 5, "block_number": 7, "price_per_gram": 99},
+    ]
+    assert history_from(recent, [(1, 1)]) == {(1, 1): ((3, 10), (5, 12))}
+    fc = {
+        "available": True,
+        "origin_price_per_gram": "1000",
+        "points": [
+            {"horizon": 1, "q50": "1010"},
+            {"horizon": 2, "q50": "1050"},
+            {"horizon": 4, "q50": "2000"},
+        ],
+    }
+    assert forecast_change_bps(fc, 2) == 500
+    assert forecast_change_bps({**fc, "available": False}, 2) is None
+    assert forecast_change_bps(None, 2) is None
+
+
 # ---------------------------------------------------------------------------- the fleet config
 
 

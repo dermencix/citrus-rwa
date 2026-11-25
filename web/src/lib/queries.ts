@@ -273,6 +273,15 @@ export const useExchangeMetrics = (days: number) =>
     queryFn: () => unwrap(api.GET("/exchange/metrics", { params: { query: { days } } })),
   });
 
+/** What the exchange's bots see of a lot (M8.6): the trader presets' expectation before their noise
+ *  and the market maker's centre. Moves with the book, so it refreshes on the engine's feed too. */
+export const useBotSignals = (lotId: number, live = false) =>
+  useQuery({
+    queryKey: [...EXCHANGE_KEY, "signals", lotId],
+    refetchInterval: live ? false : EXCHANGE_POLL_MS,
+    queryFn: () => unwrap(api.GET("/exchange/signals", { params: { query: { lot: lotId } } })),
+  });
+
 export const useSpotFills = (filter: { lot?: number; trader?: string }, live = false) =>
   useQuery({
     queryKey: [...EXCHANGE_KEY, "fills", filter],

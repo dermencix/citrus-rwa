@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { HonestyBadge } from "./HonestyBadge";
 import { Badge, Card, Empty, QueryView, Row, Sim, TableScroll } from "./ui";
 import type { S } from "../lib/api";
 import { useTreeValue } from "../lib/queries";
@@ -98,7 +99,7 @@ export function TreeValuation({ treeId }: { treeId: number }) {
       actions={
         <span className="space-x-1">
           <Badge tone="amber">Karar desteği, garanti değil</Badge>
-          <Badge>Simülasyon içinde</Badge>
+          <HonestyBadge kind="simulation" />
         </span>
       }
     >

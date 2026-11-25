@@ -149,6 +149,34 @@ def test_informed_trader_acts_on_the_forecast_and_falls_back_without_one() -> No
     assert all(t.decide(market(book), account()).actions.place == () for _ in range(30))
 
 
+def test_expectation_is_the_wish_without_the_noise() -> None:
+    """M8.6: the terminal shows `expectation`; with no noise and no margin the trader's limit is the
+    mid moved by exactly that signal."""
+    import math
+
+    from citrus.bots.traders.heterogeneous import PRESETS, expectation
+
+    book = lot(bids=((24.0, 10 * KG),), asks=((24.4, 50 * KG),), trades=(24 * SIM // KG, 24 * SIM // KG))
+    up = {(1, 1): ((6, REF * 90 // 100), (8, REF * 95 // 100), (10, REF))}
+    m = market(book, history=up, forecast={(1, 1): 500})
+    for preset in ("fundamentalist", "chartist", "informed"):
+        view = replace(PRESETS[preset], w_noise=1, sigma_bps=0, k_max_bps=0, max_buy_bps=30_000)
+        e = expectation(view, m, book)
+        assert e.mid == (book.bids[0].price_per_gram + book.asks[0].price_per_gram) // 2
+        assert e.anchor == REF and e.signal > 0, (preset, e)
+        t = trader("trader", preset, w_noise=1, sigma_bps=0, k_max_bps=0, max_buy_bps=30_000)
+        (w,) = t.wishes(m, account())
+        assert (w.side, w.limit_price) == (BUY, int(e.mid * math.exp(e.signal))), preset
+    # By hand: the fundamentalist's term is w_f·(F − p)/p, the informed one's F is the forecast.
+    f = expectation(PRESETS["fundamentalist"], m, book)
+    assert f.fundamental_term == BPS * (REF - f.mid) / f.mid and f.chartist_term == 0
+    assert expectation(PRESETS["informed"], m, book).fundamental == REF * 10_500 // BPS
+    c = expectation(PRESETS["chartist"], m, book)
+    # The last 4 days of the reference (days 8 and 10), averaged with the flat trades (0).
+    assert c.trend_per_day == math.log(REF / (REF * 95 // 100)) / 2 / 2
+    assert c.chartist_term == BPS * c.trend_per_day * 5
+
+
 def test_zi_c_never_buys_above_value_nor_sells_below_cost() -> None:
     # A wide noise trader whose value is the reference and whose cost is 95% of it.
     for seed in range(300):

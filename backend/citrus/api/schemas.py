@@ -28,11 +28,20 @@ class ClockOut(BaseModel):
     date: date | None
 
 
+ActorKind = Literal["market_maker", "bot"]
+
+
+def actor_kind(value: str | None) -> ActorKind | None:
+    """The stored `actors.kind` as the API's literal (anything else is no kind)."""
+    return "market_maker" if value == "market_maker" else "bot" if value == "bot" else None
+
+
 class ActorOut(BaseModel):
     key: str
     label: str
     hint: str
     address: str
+    kind: ActorKind | None  # M8.6: a simulation bot, or None (a person or a role)
 
 
 class ConfigOut(BaseModel):
@@ -629,6 +638,7 @@ class RiskCalendarOut(BaseModel):
     available: bool
     reason: str | None = None  # synthetic_weather | no_weather
     played_year: int | None = None  # real marketing year the scenario replays today
+    today_week: int | None = None  # the week (0 = from 1 September) today's real date falls in
     reference_from: int | None = None
     reference_to: int | None = None
     weeks: list[WeekRiskOut] = Field(default_factory=list)
@@ -752,6 +762,7 @@ class SpotLevelOut(BaseModel):
     price_per_gram: Wei
     grams: int
     orders: int
+    mm_grams: int  # M8.6: of `grams`, the market maker's (a simulation bot); 0 without one
 
 
 class SpotBookOut(BaseModel):
@@ -891,6 +902,8 @@ class SpotTradeOut(BaseModel):
     seller: str
     buyer_label: str | None  # the actor's label (scenario accounts, bots)
     seller_label: str | None
+    buyer_kind: ActorKind | None  # M8.6: a simulation bot ("bot", "market_maker") or None
+    seller_kind: ActorKind | None
     status: Literal["settled", "pending"]
 
 
@@ -958,3 +971,53 @@ class PositionsOut(BaseModel):
     positions: list[PositionOut]  # held or traded lots, by lot id
     totals: PositionTotalsOut
     pending: list[PendingFillOut]  # matched in the engine, not settled on chain yet
+
+
+# ---------------------------------------------------------------------------- M8.6 what the bots see
+
+
+class BotSignalOut(BaseModel):
+    """One trader preset's view of the lot before its noise (`heterogeneous.expectation`)."""
+
+    strategy: Literal["fundamentalist", "chartist", "informed"]
+    fundamental: Wei  # F: the reference, or the forecast applied to it (informed)
+    trend_bps_per_day: float  # the chartist's trend (every preset computes it; only weights differ)
+    fundamental_bps: float  # w_f·(F − p)/p / Σw, in bps
+    chartist_bps: float  # w_c·trend·h / Σw, in bps
+    signal_bps: float  # their sum: the expected change without the noise
+    min_edge_bps: int  # no order below this
+    direction: Literal["buy", "sell", "none"]  # by the signal alone; the noise can change it
+
+
+class MarketMakerViewOut(BaseModel):
+    """The market maker's quoting centre and its preset spreads; the inventory skew and the Hal floor
+    it applies are not shown."""
+
+    anchor: Wei
+    half_spread_bps: int
+    level_step_bps: int
+    levels: int
+
+
+class BotSignalsOut(BaseModel):
+    lot_id: int
+    day: int
+    available: bool
+    reason: Literal["no_anchor", "lot_closed"] | None = None
+    anchor: Wei | None = None  # the reference price
+    anchor_source: Literal["hal", "feed"] | None = None
+    mid: Wei | None = None  # p: what the traders compare with
+    mid_source: Literal["book", "trade", "anchor"] | None = None
+    engine_up: bool  # without the engine the bots see no book either
+    book_open: bool  # the bots place orders only on a lot whose book is open
+    trades_seen: int  # the lot's settled trades the bots count (recent ones)
+    history_days: int  # days with a reference report inside the chartist's window
+    trend_window_days: int  # that window (the chartist preset's `trend_days`)
+    forecast_bps: int | None = None  # the M6.1 change the informed preset applies
+    strategies: list[BotSignalOut] = []
+    market_maker: MarketMakerViewOut | None = None
+    # Honesty: a simulation, the presets' parameters (a scenario's bots may differ), and what is
+    # random per bot and round, so not shown.
+    label: Literal["simulation"] = "simulation"
+    params: Literal["presets"] = "presets"
+    excluded: list[str] = ["noise", "margin", "order_size", "lot_choice"]

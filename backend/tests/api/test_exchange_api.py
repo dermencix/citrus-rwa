@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from citrus.api.routers.exchange import get_engine_client
 from citrus.db.models import (
+    Actor,
     Lot,
     LotBalance,
     OperatorApproval,
@@ -384,7 +385,29 @@ def test_reads_merge_the_chain_state(client: TestClient, engine_fake: FakeEngine
     assert client.get(f"/exchange/orders/{h}").json()["remaining"] == 1000
     assert client.get(f"/exchange/orders/{'0x' + 'cd' * 32}").status_code == 404
     book = client.get("/exchange/books/1").json()
-    assert book["asks"][0] == {"price_per_gram": str(PRICE), "grams": 2000, "orders": 1}
+    assert book["asks"][0] == {"price_per_gram": str(PRICE), "grams": 2000, "orders": 1, "mm_grams": 0}
     assert client.get("/exchange/books/2").status_code == 404
     fills = client.get(f"/exchange/fills?trader={SELLER.address}&lot=1").json()
     assert [(f["fill_id"], f["status"], f["fee_preview"]) for f in fills] == [(5, "settled", str(PRICE * 4))]
+
+
+@pytest.mark.usefixtures("market")
+def test_the_book_marks_the_market_makers_share(
+    client: TestClient, engine_fake: FakeEngine, db: Session
+) -> None:
+    """M8.6: of a level, the grams the market maker (by its actor kind) has resting there."""
+    mm = "0x" + "19" * 20
+    db.add(Actor(address=mm, key="mm", label="Piyasa yapıcı", hint="", anvil_index=19, kind="market_maker"))
+    db.commit()
+    same_price = _engine_order("0x" + "01" * 32, mm)
+    same_price["remaining"] = "1500"
+    elsewhere = _engine_order("0x" + "02" * 32, mm)
+    elsewhere["order"]["lotId"] = "2"  # another lot's order is not this book's
+    buy = _engine_order("0x" + "03" * 32, mm)
+    buy["order"]["side"] = BUY  # a bid at the ask's price is the other side
+    engine_fake.open[mm] = [same_price, elsewhere, buy]
+    (ask,) = client.get("/exchange/books/1").json()["asks"]
+    assert (ask["grams"], ask["mm_grams"]) == (2000, 1500)
+    # A share larger than the level (two engine reads) is cut to the level.
+    same_price["remaining"] = "9000"
+    assert client.get("/exchange/books/1").json()["asks"][0]["mm_grams"] == 2000

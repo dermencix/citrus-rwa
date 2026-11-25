@@ -1,6 +1,7 @@
 /** Market quality of a lot's product (M7.6.3): how two-sided, tight, deep and fast the market is. */
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
+import { HonestyBadge } from "../HonestyBadge";
 import { Empty, QueryView } from "../ui";
 import {
   formatBps,
@@ -18,7 +19,7 @@ const WINDOWS = [
   { days: 7, label: "7 gün" },
 ] as const;
 
-function Row({ label, value, hint }: { label: string; value: string; hint?: string }) {
+function Row({ label, value, hint }: { label: ReactNode; value: string; hint?: string }) {
   return (
     <div className="flex items-baseline justify-between gap-4 border-b border-stone-100 py-1.5 last:border-0">
       <dt className="text-stone-600" title={hint}>
@@ -94,7 +95,11 @@ export function MarketQuality({ cropId, grade }: { cropId: number; grade: number
                 <Row label="İşlem · hacim" value={`${q.trades} · ${formatKgFloat(q.volume_kg)}`} />
                 {m.participant && (
                   <Row
-                    label="Piyasa yapıcı varlığı · uyumu"
+                    label={
+                      <>
+                        Piyasa yapıcı varlığı · uyumu <HonestyBadge kind="measured" />
+                      </>
+                    }
                     value={`${formatShare(q.participant_presence)} · ${formatShare(q.participant_obligation)}`}
                     hint="Spread'i %5'i aşmayan iki taraflı kotasyon verdiği zamanın payı; uyum: her iki tarafta da en az 10 kg ile (RTS 8 tarzı, yalnızca ölçülür)"
                   />

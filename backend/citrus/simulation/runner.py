@@ -306,9 +306,13 @@ class Simulator:
                 )
             if self.exchange is not None:
                 # The exchange's bots: the live measures find the market maker by its key.
-                for key, label, index in self.exchange.bot_actors():
+                for key, label, index, kind in self.exchange.bot_actors():
                     address = self.w3.eth.accounts[index].lower()
-                    s.add(Actor(address=address, key=key, label=label, hint=BOT_HINT, anvil_index=index))
+                    s.add(
+                        Actor(
+                            address=address, key=key, label=label, hint=BOT_HINT, anvil_index=index, kind=kind
+                        )
+                    )
             for c in sc.crops:
                 s.merge(
                     Crop(

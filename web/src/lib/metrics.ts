@@ -53,3 +53,14 @@ export function productQuality(
 export function hasBook(q: ProductQuality | undefined): q is ProductQuality {
   return q !== undefined && q.observed > 0 && q.two_sided_share !== null;
 }
+
+export type LotQuality = S["LotQualityOut"];
+
+/** The measures of one lot's book; undefined when the window saw nothing of it. */
+export function lotQuality(m: Metrics | undefined, lotId: number): LotQuality | undefined {
+  return m?.lots.find((l) => l.lot_id === lotId);
+}
+
+/** The market maker's obligation as RTS 8 words it (M7.6.3): two-sided within the spread limit,
+ *  at least this much on each side, this share of the time. Only measured (§19). */
+export const OBLIGATION = { minKg: 10, share: 0.5 } as const;

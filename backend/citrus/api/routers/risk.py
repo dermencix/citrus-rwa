@@ -91,6 +91,7 @@ def risk_calendar(db: Db, location: str = "kumluca") -> schemas.RiskCalendarOut:
     out.played_year = played
     out.reference_from, out.reference_to = years[0], years[-1]
     start = date(played, 9, 1)
+    out.today_week = (real - start).days // 7  # M8.6: where today falls (the terminal's strip)
     out.weeks = [
         schemas.WeekRiskOut(
             week=w.week,

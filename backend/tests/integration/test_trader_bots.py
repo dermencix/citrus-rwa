@@ -140,3 +140,22 @@ def test_the_fleet_trades_on_the_real_exchange(stack: Stack, engine: Engine) -> 
         assert verify(s, registry) == []
         assert all(c.ok for c in money_supply(s, hal.address.lower()).checks)
         assert all(c.ok for c in stock(s).checks)
+
+    # M8.6: the terminal's view of the lot (indexed state + the engine's book) is what the bots read.
+    from citrus.api.market_view import lot_view
+    from citrus.db.models import Lot
+    from citrus.exchange.engine_client import EngineClient
+
+    sync(stack, engine)
+    seen = fleet.market.read()
+    with session_scope(engine) as s:
+        lot_row = s.get(Lot, 1)
+        assert lot_row is not None
+        view = lot_view(s, EngineClient(stack.engine_url), lot_row, seen.day)
+    product = (crop, grade)
+    assert view.lot == seen.lot(1)
+    assert view.market.anchor(crop, grade) == seen.anchor(crop, grade) > 0
+    assert view.market.hal[product] == seen.hal[product]
+    assert view.market.feed.get(product) == seen.feed.get(product)
+    assert view.market.history.get(product) == seen.history.get(product)
+    assert view.market.forecast_bps.get(product) == seen.forecast_bps.get(product)

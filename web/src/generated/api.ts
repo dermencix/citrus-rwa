@@ -678,6 +678,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/exchange/signals": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Signals
+     * @description What the exchange's bots see of a lot today, with the bots' own rules (M8.6, ADR-0012):
+     *     the trader presets' expectation before their noise, and the market maker's quoting centre.
+     *     Read from the indexed state and the engine's book (`api/market_view.py`).
+     */
+    get: operations["signals_exchange_signals_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/accounts/{address}/portfolio": {
     parameters: {
       query?: never;
@@ -1045,6 +1067,8 @@ export interface components {
       hint: string;
       /** Address */
       address: string;
+      /** Kind */
+      kind: ("market_maker" | "bot") | null;
     };
     /** AgreementOut */
     AgreementOut: {
@@ -1054,6 +1078,93 @@ export interface components {
       beneficiary_share_bps: number;
       /** Fixed Fee Wei */
       fixed_fee_wei: string;
+    };
+    /**
+     * BotSignalOut
+     * @description One trader preset's view of the lot before its noise (`heterogeneous.expectation`).
+     */
+    BotSignalOut: {
+      /**
+       * Strategy
+       * @enum {string}
+       */
+      strategy: "fundamentalist" | "chartist" | "informed";
+      /** Fundamental */
+      fundamental: string;
+      /** Trend Bps Per Day */
+      trend_bps_per_day: number;
+      /** Fundamental Bps */
+      fundamental_bps: number;
+      /** Chartist Bps */
+      chartist_bps: number;
+      /** Signal Bps */
+      signal_bps: number;
+      /** Min Edge Bps */
+      min_edge_bps: number;
+      /**
+       * Direction
+       * @enum {string}
+       */
+      direction: "buy" | "sell" | "none";
+    };
+    /** BotSignalsOut */
+    BotSignalsOut: {
+      /** Lot Id */
+      lot_id: number;
+      /** Day */
+      day: number;
+      /** Available */
+      available: boolean;
+      /** Reason */
+      reason?: ("no_anchor" | "lot_closed") | null;
+      /** Anchor */
+      anchor?: string | null;
+      /** Anchor Source */
+      anchor_source?: ("hal" | "feed") | null;
+      /** Mid */
+      mid?: string | null;
+      /** Mid Source */
+      mid_source?: ("book" | "trade" | "anchor") | null;
+      /** Engine Up */
+      engine_up: boolean;
+      /** Book Open */
+      book_open: boolean;
+      /** Trades Seen */
+      trades_seen: number;
+      /** History Days */
+      history_days: number;
+      /** Trend Window Days */
+      trend_window_days: number;
+      /** Forecast Bps */
+      forecast_bps?: number | null;
+      /**
+       * Strategies
+       * @default []
+       */
+      strategies: components["schemas"]["BotSignalOut"][];
+      market_maker?: components["schemas"]["MarketMakerViewOut"] | null;
+      /**
+       * Label
+       * @default simulation
+       * @constant
+       */
+      label: "simulation";
+      /**
+       * Params
+       * @default presets
+       * @constant
+       */
+      params: "presets";
+      /**
+       * Excluded
+       * @default [
+       *       "noise",
+       *       "margin",
+       *       "order_size",
+       *       "lot_choice"
+       *     ]
+       */
+      excluded: string[];
     };
     /**
      * CandleOut
@@ -1761,6 +1872,21 @@ export interface components {
       /** Lot Id */
       lot_id: number;
     };
+    /**
+     * MarketMakerViewOut
+     * @description The market maker's quoting centre and its preset spreads; the inventory skew and the Hal floor
+     *     it applies are not shown.
+     */
+    MarketMakerViewOut: {
+      /** Anchor */
+      anchor: string;
+      /** Half Spread Bps */
+      half_spread_bps: number;
+      /** Level Step Bps */
+      level_step_bps: number;
+      /** Levels */
+      levels: number;
+    };
     /** MeOut */
     MeOut: {
       /** Address */
@@ -2257,6 +2383,8 @@ export interface components {
       reason?: string | null;
       /** Played Year */
       played_year?: number | null;
+      /** Today Week */
+      today_week?: number | null;
       /** Reference From */
       reference_from?: number | null;
       /** Reference To */
@@ -2463,6 +2591,8 @@ export interface components {
       grams: number;
       /** Orders */
       orders: number;
+      /** Mm Grams */
+      mm_grams: number;
     };
     /**
      * SpotOrderIn
@@ -2564,6 +2694,10 @@ export interface components {
       buyer_label: string | null;
       /** Seller Label */
       seller_label: string | null;
+      /** Buyer Kind */
+      buyer_kind: ("market_maker" | "bot") | null;
+      /** Seller Kind */
+      seller_kind: ("market_maker" | "bot") | null;
       /**
        * Status
        * @enum {string}
@@ -3947,6 +4081,37 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ExchangeIndexOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  signals_exchange_signals_get: {
+    parameters: {
+      query: {
+        lot: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BotSignalsOut"];
         };
       };
       /** @description Validation Error */

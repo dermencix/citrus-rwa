@@ -6,10 +6,13 @@ import { Link, useSearchParams } from "react-router";
 import { OrderBook, FeedBadge } from "../components/exchange/OrderBook";
 import { OrderForm } from "../components/exchange/OrderForm";
 import { Positions } from "../components/exchange/Positions";
+import { BotSignals } from "../components/exchange/BotSignals";
+import { MarketMakerDuty } from "../components/exchange/MarketMakerDuty";
 import { MarketQuality } from "../components/exchange/MarketQuality";
 import { MyOrders } from "../components/exchange/MyOrders";
 import { SpotFills } from "../components/exchange/SpotFills";
 import { TradeTape } from "../components/exchange/TradeTape";
+import { LotRiskStrip } from "../components/RiskCalendar";
 import { Card, Empty, QueryView } from "../components/ui";
 import type { S } from "../lib/api";
 import { useEngineFeed } from "../lib/engineFeed";
@@ -60,6 +63,7 @@ const PANELS = [
   { key: "book", label: "Defter" },
   { key: "tape", label: "İşlemler" },
   { key: "order", label: "Emir" },
+  { key: "bots", label: "Botlar" },
 ] as const;
 
 const TABS = [
@@ -121,15 +125,22 @@ export function Exchange() {
               {selected && (
                 <div className={`md:col-span-2 ${shown("chart")}`}>
                   <Card title={`Fiyat grafiği · ${lotName}`}>
-                    <Suspense fallback={<Empty>Grafik yükleniyor…</Empty>}>
-                      <PriceChart lot={selected} live={feed === "live"} />
-                    </Suspense>
+                    <div className="space-y-4">
+                      <Suspense fallback={<Empty>Grafik yükleniyor…</Empty>}>
+                        <PriceChart lot={selected} live={feed === "live"} />
+                      </Suspense>
+                      {/* M8.6: weather risk under the chart, never on its price axis. */}
+                      <LotRiskStrip expiryDay={selected.expiry_day} />
+                    </div>
                   </Card>
                 </div>
               )}
               <div className={shown("book")}>
                 <Card title="Derinlik" actions={<FeedBadge state={feed} />}>
-                  <OrderBook book={book.data} />
+                  <div className="space-y-3">
+                    <OrderBook book={book.data} />
+                    <MarketMakerDuty lotId={lotId} />
+                  </div>
                 </Card>
               </div>
               <div className={`md:row-span-2 ${shown("order")}`}>
@@ -140,6 +151,11 @@ export function Exchange() {
               <div className={shown("tape")}>
                 <Card title="İşlem bandı">
                   <TradeTape lotId={lotId} live={feed === "live"} />
+                </Card>
+              </div>
+              <div className={`md:col-span-2 ${shown("bots")}`}>
+                <Card title="Botlar ne görüyor">
+                  <BotSignals lotId={lotId} live={feed === "live"} />
                 </Card>
               </div>
               {selected && (

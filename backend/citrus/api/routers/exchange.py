@@ -21,8 +21,8 @@ from citrus.domain.calendar import day_to_date
 from citrus.exchange import marketdata
 from citrus.exchange.checks import Context, check_order
 from citrus.exchange.engine_client import EngineClient, EngineError
-from citrus.exchange.metrics.live import live_quality
-from citrus.exchange.order import Order
+from citrus.exchange.metrics.live import live_quality, market_maker_address
+from citrus.exchange.order import BUY, SELL, Order
 
 router = APIRouter(prefix="/exchange", tags=["exchange"])
 
@@ -177,34 +177,51 @@ def get_order(
     return _order_out(db, o)
 
 
+def _market_maker_levels(engine: EngineClient, mm: str | None, lot_id: int) -> dict[tuple[int, int], int]:
+    """(side, price per gram) -> grams of the market maker's open orders on the lot (M8.6)."""
+    if mm is None:
+        return {}
+    out: dict[tuple[int, int], int] = {}
+    for o in engine.orders(mm, open_only=True):
+        order = o["order"]
+        if int(order["lotId"]) == lot_id and int(o["remaining"]) > 0:
+            key = (int(order["side"]), int(order["pricePerGram"]))
+            out[key] = out.get(key, 0) + int(o["remaining"])
+    return out
+
+
 @router.get("/books/{lot_id}")
 def book(
-    lot_id: IdPath, engine: EngineDep, depth: Annotated[int, Query(ge=1, le=200)] = 20
+    lot_id: IdPath, db: Db, engine: EngineDep, depth: Annotated[int, Query(ge=1, le=200)] = 20
 ) -> schemas.SpotBookOut:
     try:
         b = engine.book(lot_id, depth)
+        mm = _market_maker_levels(engine, market_maker_address(db), lot_id) if b is not None else {}
     except EngineError as exc:
         raise _engine_failure(exc) from exc
     if b is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no book for this lot")
+
+    def levels(raw: list[dict[str, Any]], side: int) -> list[schemas.SpotLevelOut]:
+        return [
+            schemas.SpotLevelOut(
+                price_per_gram=lv["price_per_gram"],
+                grams=int(lv["grams"]),
+                orders=lv["orders"],
+                # Never more than the level: the two engine reads are not one snapshot.
+                mm_grams=min(int(lv["grams"]), mm.get((side, int(lv["price_per_gram"])), 0)),
+            )
+            for lv in raw
+        ]
+
     return schemas.SpotBookOut(
         lot_id=int(b["lot_id"]),
         open=b["open"],
         expiry_day=b["expiry_day"],
         day=b["day"],
         last_seq=b["last_seq"],
-        bids=[
-            schemas.SpotLevelOut(
-                price_per_gram=lv["price_per_gram"], grams=int(lv["grams"]), orders=lv["orders"]
-            )
-            for lv in b["bids"]
-        ],
-        asks=[
-            schemas.SpotLevelOut(
-                price_per_gram=lv["price_per_gram"], grams=int(lv["grams"]), orders=lv["orders"]
-            )
-            for lv in b["asks"]
-        ],
+        bids=levels(b["bids"], BUY),
+        asks=levels(b["asks"], SELL),
     )
 
 
@@ -292,7 +309,11 @@ class _Market:
         self.rows = marketdata.select(rows, until_day=self.today)
         sc = scenario(db)
         self.start = sc.start_date if sc else None
-        self.labels = {a.address.lower(): a.label for a in db.scalars(select(Actor))}
+        actors = list(db.scalars(select(Actor)))
+        self.labels = {a.address.lower(): a.label for a in actors}
+        self.kinds: dict[str, schemas.ActorKind | None] = {
+            a.address.lower(): schemas.actor_kind(a.kind) for a in actors
+        }
 
     def date(self, day: int) -> str | None:
         return day_to_date(self.start, day).isoformat() if self.start else None
@@ -400,6 +421,8 @@ def trades(
             seller=r.seller,
             buyer_label=m.labels.get(r.buyer.lower()),
             seller_label=m.labels.get(r.seller.lower()),
+            buyer_kind=m.kinds.get(r.buyer.lower()),
+            seller_kind=m.kinds.get(r.seller.lower()),
             status="settled" if r.status == marketdata.SETTLED else "pending",
         )
         for r in kept
@@ -421,3 +444,81 @@ def product_index(db: Db, interval: schemas.Interval = "day") -> schemas.Exchang
             for (crop, grade, year), points in marketdata.index(m.rows, interval, m.start).items()
         ],
     )
+
+
+# ---------------------------------------------------------------------------- M8.6 what the bots see
+
+SIGNAL_PRESETS = ("fundamentalist", "chartist", "informed")
+
+
+@router.get("/signals")
+def signals(
+    lot: Annotated[int, Query(ge=0, le=UINT256_MAX)], db: Db, engine: EngineDep
+) -> schemas.BotSignalsOut:
+    """What the exchange's bots see of a lot today, with the bots' own rules (M8.6, ADR-0012):
+    the trader presets' expectation before their noise, and the market maker's quoting centre.
+    Read from the indexed state and the engine's book (`api/market_view.py`)."""
+    from citrus.api.market_view import lot_view
+    from citrus.bots.common import BPS
+    from citrus.bots.params import MarketMakerParams
+    from citrus.bots.traders.base import mid_price
+    from citrus.bots.traders.heterogeneous import PRESETS, expectation
+    from citrus.db.models import Lot
+
+    row = db.get(Lot, lot)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown lot")
+    day = today(db)
+    view = lot_view(db, engine, row, day)
+    market, lm = view.market, view.lot
+    anchor = market.anchor(lm.crop_id, lm.grade)
+    product = market.hal.get((lm.crop_id, lm.grade))
+    window = PRESETS["chartist"].trend_days
+    out = schemas.BotSignalsOut(
+        lot_id=lot,
+        day=day,
+        available=False,
+        engine_up=view.engine_up,
+        book_open=lm.book_open,
+        trades_seen=len(lm.trades),
+        history_days=sum(1 for d, _ in market.history.get((lm.crop_id, lm.grade), ()) if d > day - window),
+        trend_window_days=window,
+        forecast_bps=market.forecast_bps.get((lm.crop_id, lm.grade)),
+    )
+    if anchor <= 0:
+        out.reason = "no_anchor"
+        return out
+    out.anchor = str(anchor)
+    out.anchor_source = "hal" if product is not None and product.ref_price_per_gram > 0 else "feed"
+    p = mid_price(lm, anchor)
+    out.mid = str(p)
+    out.mid_source = "book" if lm.bids and lm.asks else "trade" if lm.trades else "anchor"
+    if lm.expiry_day < day:
+        out.reason = "lot_closed"
+        return out
+    out.available = True
+    for name in SIGNAL_PRESETS:
+        v = PRESETS[name]
+        e = expectation(v, market, lm)
+        signal = e.signal * BPS
+        trades = abs(signal) >= v.min_edge_bps and e.signal != 0
+        out.strategies.append(
+            schemas.BotSignalOut(
+                strategy=name,  # type: ignore[arg-type]  # one of SIGNAL_PRESETS
+                fundamental=str(e.fundamental),
+                trend_bps_per_day=round(e.trend_per_day * BPS, 2),
+                fundamental_bps=round(e.fundamental_term / e.weights * BPS, 2),
+                chartist_bps=round(e.chartist_term / e.weights * BPS, 2),
+                signal_bps=round(signal, 2),
+                min_edge_bps=v.min_edge_bps,
+                direction=("buy" if e.signal > 0 else "sell") if trades else "none",
+            )
+        )
+    mm = MarketMakerParams()
+    out.market_maker = schemas.MarketMakerViewOut(
+        anchor=str(anchor),
+        half_spread_bps=mm.half_spread_bps,
+        level_step_bps=mm.level_step_bps,
+        levels=mm.levels,
+    )
+    return out

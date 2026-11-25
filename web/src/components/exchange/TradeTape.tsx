@@ -6,6 +6,7 @@
 import { useConnection } from "wagmi";
 
 import type { S } from "../../lib/api";
+import { HONESTY, isBot } from "../../lib/honesty";
 import { useSpotTrades } from "../../lib/queries";
 import { useSimCalendar } from "../../lib/time";
 import { formatKg, formatSimPerKg } from "../../lib/units";
@@ -13,17 +14,38 @@ import { Address, Badge, Empty, TableScroll } from "../ui";
 
 const ROWS = 30;
 
-function Who({ address, label, you }: { address: string; label: string | null; you?: string }) {
+function Who({
+  address,
+  label,
+  kind,
+  you,
+}: {
+  address: string;
+  label: string | null;
+  kind: string | null;
+  you?: string;
+}) {
+  const bot = isBot(kind) && (
+    <span className="badge ml-1 bg-sky-100 text-sky-700" title={HONESTY.bot.label} data-bot={kind}>
+      bot
+    </span>
+  );
   if (label) {
     const isYou = you !== undefined && you.toLowerCase() === address.toLowerCase();
     return (
       <span className="text-xs" title={address}>
         {label}
+        {bot}
         {isYou && <span className="badge ml-1 bg-brand-100 text-brand-700">siz</span>}
       </span>
     );
   }
-  return <Address value={address} you={you} />;
+  return (
+    <>
+      <Address value={address} you={you} />
+      {bot}
+    </>
+  );
 }
 
 export function TradeTape({ lotId, live }: { lotId: number; live: boolean }) {
@@ -62,10 +84,10 @@ export function TradeTape({ lotId, live }: { lotId: number; live: boolean }) {
                 </td>
                 <td className="tabular-nums">{formatKg(t.amount)}</td>
                 <td>
-                  <Who address={t.buyer} label={t.buyer_label} you={address} />
+                  <Who address={t.buyer} label={t.buyer_label} kind={t.buyer_kind} you={address} />
                 </td>
                 <td>
-                  <Who address={t.seller} label={t.seller_label} you={address} />
+                  <Who address={t.seller} label={t.seller_label} kind={t.seller_kind} you={address} />
                 </td>
                 <td>
                   {t.status === "pending" ? (
@@ -81,6 +103,8 @@ export function TradeTape({ lotId, live }: { lotId: number; live: boolean }) {
       </table>
       <p className="mt-1 text-xs text-stone-500">
         Eşleşme anından; zincirde bozulan dolumlar listede yok. Yeşil: gelen emir aldı; kırmızı: sattı.
+        {rows.some((t) => isBot(t.buyer_kind) || isBot(t.seller_kind)) &&
+          " bot: simülasyon botu; kararları simülasyon içinde."}
       </p>
     </TableScroll>
   );

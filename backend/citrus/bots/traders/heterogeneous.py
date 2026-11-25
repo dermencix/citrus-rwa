@@ -22,7 +22,7 @@ import math
 from dataclasses import dataclass, replace
 from typing import Any
 
-from citrus.bots.common import BPS, AccountView, MarketView, others
+from citrus.bots.common import BPS, AccountView, LotMarket, MarketView, others
 from citrus.bots.traders.base import Trader, TraderParams, Wish, check_ranges, mid_price, uniform_grams
 from citrus.exchange.order import BUY, MIN_ORDER_GRAMS, SELL
 
@@ -101,6 +101,48 @@ def trend_per_day(market: MarketView, crop_id: int, grade: int, trades: tuple[in
     return sum(signals) / len(signals) if signals else 0.0
 
 
+@dataclass(frozen=True, slots=True)
+class Expectation:
+    """The deterministic part of the trader's view of one lot (M8.6: what the terminal shows as
+    "what the bots see"); `wishes` adds the noise ε and the margin k to exactly these terms."""
+
+    anchor: int  # the reference price (the Hal's, else the fresh feed's)
+    fundamental: int  # F: the anchor, or for `informed` the forecast applied to it
+    mid: int  # p: the book mid, else the last trade, else the anchor
+    trend_per_day: float
+    fundamental_term: float  # w_f·(F − p)/p
+    chartist_term: float  # w_c·trend·h
+    weights: int  # w_f + w_c + w_n
+
+    @property
+    def signal(self) -> float:
+        """r without the noise: the expected log change the weights give F and the trend."""
+        return (self.fundamental_term + self.chartist_term) / self.weights
+
+
+def fundamental_value(view: HeterogeneousParams, market: MarketView, crop_id: int, grade: int) -> int:
+    anchor = market.anchor(crop_id, grade)
+    change = market.forecast_bps.get((crop_id, grade)) if view.informed else None
+    return anchor if change is None else anchor * (BPS + change) // BPS
+
+
+def expectation(view: HeterogeneousParams, market: MarketView, lot: LotMarket) -> Expectation:
+    """The trader's view of a lot before the noise; the lot must have an anchor."""
+    anchor = market.anchor(lot.crop_id, lot.grade)
+    fundamental = fundamental_value(view, market, lot.crop_id, lot.grade)
+    p = mid_price(lot, anchor)
+    trend = trend_per_day(market, lot.crop_id, lot.grade, lot.trades, view.trend_days)
+    return Expectation(
+        anchor=anchor,
+        fundamental=fundamental,
+        mid=p,
+        trend_per_day=trend,
+        fundamental_term=view.w_fundamental * (fundamental - p) / p,
+        chartist_term=view.w_chartist * trend * view.horizon_days,
+        weights=view.w_fundamental + view.w_chartist + view.w_noise,
+    )
+
+
 class HeterogeneousTrader(Trader):
     name = "trader"
 
@@ -109,9 +151,7 @@ class HeterogeneousTrader(Trader):
         self.view = view
 
     def fundamental(self, market: MarketView, crop_id: int, grade: int) -> int:
-        anchor = market.anchor(crop_id, grade)
-        change = market.forecast_bps.get((crop_id, grade)) if self.view.informed else None
-        return anchor if change is None else anchor * (BPS + change) // BPS
+        return fundamental_value(self.view, market, crop_id, grade)
 
     def wishes(self, market: MarketView, account: AccountView) -> list[Wish]:
         v = self.view
@@ -123,17 +163,13 @@ class HeterogeneousTrader(Trader):
         if not lots:
             return []
         lot = lots[int(self.rng.integers(len(lots)))]
-        anchor = market.anchor(lot.crop_id, lot.grade)
-        fundamental = self.fundamental(market, lot.crop_id, lot.grade)
-        p = mid_price(lot, anchor)
-        trend = trend_per_day(market, lot.crop_id, lot.grade, lot.trades, v.trend_days)
+        e = expectation(v, market, lot)
+        fundamental, p = e.fundamental, e.mid
         eps = float(self.rng.normal(0.0, v.sigma_bps / BPS)) if v.sigma_bps else 0.0
         k = float(self.rng.uniform(0.0, v.k_max_bps / BPS)) if v.k_max_bps else 0.0
         grams = uniform_grams(self.rng, MIN_ORDER_GRAMS, self.base.max_order_g)
-        weights = v.w_fundamental + v.w_chartist + v.w_noise
-        r = (
-            v.w_fundamental * (fundamental - p) / p + v.w_chartist * trend * v.horizon_days + v.w_noise * eps
-        ) / weights
+        # The same terms in the same order as before the split (M8.6): bit for bit the same r.
+        r = (e.fundamental_term + e.chartist_term + v.w_noise * eps) / e.weights
         if abs(r) * BPS < v.min_edge_bps or r == 0:
             return []
         expected = p * math.exp(r)
