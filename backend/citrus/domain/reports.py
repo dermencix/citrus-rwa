@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from citrus.db.models import Actor, Claimable, Lot, SimBalance, SimClockState, SimSupplyEvent
+from citrus.db.models import Actor, Claimable, Lot, SimBalance, SimClockState, SimSupplyEvent, TreeSeason
 from citrus.domain.lots import lot_status
 
 
@@ -31,6 +31,7 @@ class MoneySupply:
     minted_by_reason: dict[str, int]
     held_by_group: dict[str, int]
     checks: list[Check]
+    service_fees_paid: int = 0  # SIM that changed hands as producer service fees (M11; not a mint)
 
 
 @dataclass
@@ -78,7 +79,9 @@ def money_supply(s: Session, hal_address: str | None) -> MoneySupply:
 
     total_minted = sum(minted_by_reason.values())
     total_held = sum(held_by_group.values())
+    fees = s.scalar(select(func.sum(TreeSeason.fee_wei)).where(TreeSeason.fee_payer.is_not(None)))
     return MoneySupply(
+        service_fees_paid=int(fees or 0),
         total_minted=total_minted,
         total_held=total_held,
         minted_by_reason=dict(minted_by_reason),

@@ -51,7 +51,17 @@ def tree_season_out(ts: TreeSeason) -> schemas.TreeSeasonOut:
         planned=ts.planned,
         harvest_day=ts.harvest_day,
         latest_report_id=ts.latest_report_id,
+        fee_wei=wei(ts.fee_wei),
+        fee_due_wei=wei(fee_due_wei(ts)),
+        fee_paid=ts.fee_payer is not None,
+        fee_payer=ts.fee_payer,
+        forfeited_grams=ts.forfeited_grams,
     )
+
+
+def fee_due_wei(ts: TreeSeason) -> int:
+    """CitrusSeasonManager.feeDue: the fee until it is paid, independent of the clock."""
+    return 0 if ts.fee_payer is not None else int(ts.fee_wei)
 
 
 def lot_out(lot: Lot, today: int) -> schemas.LotOut:

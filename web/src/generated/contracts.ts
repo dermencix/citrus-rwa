@@ -1567,6 +1567,7 @@ export const citrusSeasonManagerAbi = [
         internalType: "contract ICitrusHarvestToken",
         type: "address",
       },
+      { name: "sim_", internalType: "contract IERC20", type: "address" },
     ],
     stateMutability: "nonpayable",
   },
@@ -1595,6 +1596,13 @@ export const citrusSeasonManagerAbi = [
     type: "function",
     inputs: [],
     name: "MAX_BATCH",
+    outputs: [{ name: "", internalType: "uint256", type: "uint256" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [],
+    name: "MAX_FEE_WEI",
     outputs: [{ name: "", internalType: "uint256", type: "uint256" }],
     stateMutability: "view",
   },
@@ -1676,6 +1684,26 @@ export const citrusSeasonManagerAbi = [
     inputs: [],
     name: "clock",
     outputs: [{ name: "", internalType: "contract ISimClock", type: "address" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "seasonId", internalType: "uint256", type: "uint256" },
+      { name: "treeId", internalType: "uint256", type: "uint256" },
+    ],
+    name: "feeDue",
+    outputs: [{ name: "", internalType: "uint256", type: "uint256" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "seasonId", internalType: "uint256", type: "uint256" },
+      { name: "treeId", internalType: "uint256", type: "uint256" },
+    ],
+    name: "feePaid",
+    outputs: [{ name: "", internalType: "bool", type: "bool" }],
     stateMutability: "view",
   },
   {
@@ -1914,6 +1942,16 @@ export const citrusSeasonManagerAbi = [
     type: "function",
     inputs: [
       { name: "seasonId", internalType: "uint256", type: "uint256" },
+      { name: "treeIds", internalType: "uint256[]", type: "uint256[]" },
+    ],
+    name: "payServiceFees",
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    inputs: [
+      { name: "seasonId", internalType: "uint256", type: "uint256" },
       { name: "day", internalType: "uint32", type: "uint32" },
     ],
     name: "plannedOnDay",
@@ -1994,6 +2032,13 @@ export const citrusSeasonManagerAbi = [
     ],
     name: "seasonIdOf",
     outputs: [{ name: "seasonId", internalType: "uint256", type: "uint256" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    inputs: [],
+    name: "sim",
+    outputs: [{ name: "", internalType: "contract IERC20", type: "address" }],
     stateMutability: "view",
   },
   {
@@ -2491,6 +2536,80 @@ export const citrusSeasonManagerAbi = [
     ],
     name: "SeasonStateChanged",
   },
+  {
+    type: "event",
+    anonymous: false,
+    inputs: [
+      {
+        name: "seasonId",
+        internalType: "uint256",
+        type: "uint256",
+        indexed: true,
+      },
+      {
+        name: "treeId",
+        internalType: "uint256",
+        type: "uint256",
+        indexed: true,
+      },
+      {
+        name: "payer",
+        internalType: "address",
+        type: "address",
+        indexed: true,
+      },
+      {
+        name: "producer",
+        internalType: "address",
+        type: "address",
+        indexed: false,
+      },
+      {
+        name: "amount",
+        internalType: "uint256",
+        type: "uint256",
+        indexed: false,
+      },
+    ],
+    name: "ServiceFeePaid",
+  },
+  {
+    type: "event",
+    anonymous: false,
+    inputs: [
+      {
+        name: "reportId",
+        internalType: "uint256",
+        type: "uint256",
+        indexed: true,
+      },
+      {
+        name: "seasonId",
+        internalType: "uint256",
+        type: "uint256",
+        indexed: true,
+      },
+      {
+        name: "treeId",
+        internalType: "uint256",
+        type: "uint256",
+        indexed: true,
+      },
+      {
+        name: "beneficiary",
+        internalType: "address",
+        type: "address",
+        indexed: false,
+      },
+      {
+        name: "grams",
+        internalType: "uint256",
+        type: "uint256",
+        indexed: false,
+      },
+    ],
+    name: "ShareForfeited",
+  },
   { type: "error", inputs: [], name: "AccessControlBadConfirmation" },
   {
     type: "error",
@@ -2550,6 +2669,27 @@ export const citrusSeasonManagerAbi = [
     name: "DayOutsideWindow",
   },
   { type: "error", inputs: [], name: "EmptyBatch" },
+  {
+    type: "error",
+    inputs: [{ name: "treeId", internalType: "uint256", type: "uint256" }],
+    name: "FeeAlreadyPaid",
+  },
+  {
+    type: "error",
+    inputs: [
+      { name: "deadline", internalType: "uint32", type: "uint32" },
+      { name: "today", internalType: "uint32", type: "uint32" },
+    ],
+    name: "FeeDeadlinePassed",
+  },
+  {
+    type: "error",
+    inputs: [
+      { name: "seasonId", internalType: "uint256", type: "uint256" },
+      { name: "treeId", internalType: "uint256", type: "uint256" },
+    ],
+    name: "FeeNotDue",
+  },
   {
     type: "error",
     inputs: [
@@ -2671,6 +2811,11 @@ export const citrusSeasonManagerAbi = [
       { name: "value", internalType: "uint256", type: "uint256" },
     ],
     name: "SafeCastOverflowedUintDowncast",
+  },
+  {
+    type: "error",
+    inputs: [{ name: "token", internalType: "address", type: "address" }],
+    name: "SafeERC20FailedOperation",
   },
   {
     type: "error",

@@ -131,6 +131,12 @@ class TreeSeason(Base):
     planned: Mapped[bool] = mapped_column(Boolean, default=False)
     harvest_day: Mapped[int | None] = mapped_column(Uint32)
     latest_report_id: Mapped[int | None] = mapped_column(UintId)
+    # Service fee (M11, ADR-0013): what the agreement charges this tree (0 for a harvest share or the
+    # producer's own tree), who paid it and when; the share forfeited on approval when it was not paid.
+    fee_wei: Mapped[Decimal] = mapped_column(Uint256, default=Decimal(0), server_default="0")
+    fee_payer: Mapped[str | None] = mapped_column(String(42))
+    fee_paid_block: Mapped[int | None] = mapped_column(BigInteger)
+    forfeited_grams: Mapped[int | None] = mapped_column(Grams)
 
 
 class SeasonDayCapacity(Base):
@@ -156,6 +162,7 @@ class HarvestReport(Base):
     lot_id: Mapped[int | None] = mapped_column(UintId, index=True)
     beneficiary_grams: Mapped[int | None] = mapped_column(Grams)
     producer_grams: Mapped[int | None] = mapped_column(Grams)
+    forfeited_grams: Mapped[int | None] = mapped_column(Grams)  # ShareForfeited (M11); None: kept
     reject_reason_hash: Mapped[str | None] = mapped_column(String(66))
 
 

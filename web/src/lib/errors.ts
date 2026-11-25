@@ -101,7 +101,10 @@ const MESSAGES: Record<string, string> = {
   InsufficientCapacity:
     "Hasat penceresi bütün ağaçlara yetmiyor: pencere gün sayısı × günlük kapasite, ağaç sayısından az",
   SeasonKeyChanged: "Sezonun ürünü ve pazarlama yılı değiştirilemez",
-  AgreementNotSupported: "Bu üretici sözleşmesi türü henüz desteklenmiyor",
+  AgreementNotSupported: "Bu üretici sözleşmesi türü desteklenmiyor",
+  FeeNotDue: "Bu ağaç için hizmet bedeli yok: hasat paylaşımı sezonu ya da üreticinin kendi ağacı",
+  FeeAlreadyPaid: "Bu ağacın hizmet bedeli zaten ödendi",
+  FeeDeadlinePassed: "Hizmet bedelinin son ödeme günü geçti",
   SeasonAlreadyExists: "Bu ürün ve yıl için sezon zaten açık",
   UnknownSeason: "Sezon bulunamadı",
   WrongSeasonState: "Sezon bu işlem için uygun durumda değil",

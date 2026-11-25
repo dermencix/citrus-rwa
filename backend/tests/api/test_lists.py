@@ -82,7 +82,9 @@ def world(db: Session, n: int) -> None:
                 state="Open" if i % 2 else "Locked",
             )
         )
-        db.add(ProducerAgreement(season_id=i, kind="Share", beneficiary_share_bps=5000, fixed_fee_wei=0))
+        db.add(
+            ProducerAgreement(season_id=i, kind="HarvestShare", beneficiary_share_bps=5000, fixed_fee_wei=0)
+        )
         for season_id in (1, 2):
             db.add(TreeSeason(season_id=season_id, tree_id=i, beneficiary=seller, planned=False))
         db.add(

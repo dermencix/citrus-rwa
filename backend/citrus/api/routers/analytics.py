@@ -26,6 +26,7 @@ def money_supply(db: Db, deployment: DeploymentDep) -> schemas.MoneySupplyOut:
         total_held=wei(report.total_held),
         minted_by_reason={k: wei(v) for k, v in report.minted_by_reason.items()},
         held_by_group={k: wei(v) for k, v in report.held_by_group.items()},
+        service_fees_paid=wei(report.service_fees_paid),
         checks=_checks(report.checks),
     )
 

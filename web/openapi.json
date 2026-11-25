@@ -2516,6 +2516,53 @@
         }
       }
     },
+    "/accounts/{address}/service-fees": {
+      "get": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Service Fees",
+        "description": "The account's trees that owe a service fee (fixed-fee and hybrid seasons, M11, ADR-0013),\nper season: paid, still due or forfeited, and whether it can still be paid today.",
+        "operationId": "service_fees_accounts__address__service_fees_get",
+        "parameters": [
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Address"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ServiceFeeSeasonOut"
+                  },
+                  "title": "Response Service Fees Accounts  Address  Service Fees Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/accounts/{address}/positions": {
       "get": {
         "tags": [
@@ -3343,6 +3390,11 @@
         "properties": {
           "kind": {
             "type": "string",
+            "enum": [
+              "HarvestShare",
+              "FixedFee",
+              "Hybrid"
+            ],
             "title": "Kind"
           },
           "beneficiary_share_bps": {
@@ -5974,6 +6026,10 @@
             "type": "object",
             "title": "Held By Group"
           },
+          "service_fees_paid": {
+            "type": "string",
+            "title": "Service Fees Paid"
+          },
           "checks": {
             "items": {
               "$ref": "#/components/schemas/CheckOut"
@@ -5988,6 +6044,7 @@
           "total_held",
           "minted_by_reason",
           "held_by_group",
+          "service_fees_paid",
           "checks"
         ],
         "title": "MoneySupplyOut"
@@ -7215,6 +7272,17 @@
             ],
             "title": "Producer Grams"
           },
+          "forfeited_grams": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forfeited Grams"
+          },
           "reject_reason_hash": {
             "anyOf": [
               {
@@ -7253,6 +7321,7 @@
           "lot_id",
           "beneficiary_grams",
           "producer_grams",
+          "forfeited_grams",
           "reject_reason_hash",
           "evidence"
         ],
@@ -7686,6 +7755,122 @@
           "label"
         ],
         "title": "SeasonRiskOut"
+      },
+      "ServiceFeeSeasonOut": {
+        "properties": {
+          "season_id": {
+            "type": "integer",
+            "title": "Season Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "producer": {
+            "type": "string",
+            "title": "Producer"
+          },
+          "plan_deadline_day": {
+            "type": "integer",
+            "title": "Plan Deadline Day"
+          },
+          "fee_wei": {
+            "type": "string",
+            "title": "Fee Wei"
+          },
+          "payable": {
+            "type": "boolean",
+            "title": "Payable"
+          },
+          "days_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Left"
+          },
+          "due_wei": {
+            "type": "string",
+            "title": "Due Wei"
+          },
+          "paid_wei": {
+            "type": "string",
+            "title": "Paid Wei"
+          },
+          "trees": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceFeeTreeOut"
+            },
+            "type": "array",
+            "title": "Trees"
+          }
+        },
+        "type": "object",
+        "required": [
+          "season_id",
+          "label",
+          "state",
+          "producer",
+          "plan_deadline_day",
+          "fee_wei",
+          "payable",
+          "days_left",
+          "due_wei",
+          "paid_wei",
+          "trees"
+        ],
+        "title": "ServiceFeeSeasonOut",
+        "description": "An account's fee-bearing trees in one fixed-fee or hybrid season (M11.2, ADR-0013)."
+      },
+      "ServiceFeeTreeOut": {
+        "properties": {
+          "tree_id": {
+            "type": "integer",
+            "title": "Tree Id"
+          },
+          "fee_due_wei": {
+            "type": "string",
+            "title": "Fee Due Wei"
+          },
+          "fee_payer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Payer"
+          },
+          "forfeited_grams": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forfeited Grams"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tree_id",
+          "fee_due_wei",
+          "fee_payer",
+          "forfeited_grams"
+        ],
+        "title": "ServiceFeeTreeOut"
       },
       "SignInIn": {
         "properties": {
@@ -8503,6 +8688,40 @@
               }
             ],
             "title": "Latest Report Id"
+          },
+          "fee_wei": {
+            "type": "string",
+            "title": "Fee Wei"
+          },
+          "fee_due_wei": {
+            "type": "string",
+            "title": "Fee Due Wei"
+          },
+          "fee_paid": {
+            "type": "boolean",
+            "title": "Fee Paid"
+          },
+          "fee_payer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Payer"
+          },
+          "forfeited_grams": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forfeited Grams"
           }
         },
         "type": "object",
@@ -8512,7 +8731,12 @@
           "beneficiary",
           "planned",
           "harvest_day",
-          "latest_report_id"
+          "latest_report_id",
+          "fee_wei",
+          "fee_due_wei",
+          "fee_paid",
+          "fee_payer",
+          "forfeited_grams"
         ],
         "title": "TreeSeasonOut"
       },

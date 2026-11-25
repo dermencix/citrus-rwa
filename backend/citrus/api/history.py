@@ -66,6 +66,8 @@ def tree_filter(s: Session, tree_id: int) -> ColumnElement[bool]:
                 "HarvestDayChosen",
                 "HarvestDaySetByProducer",
                 "ReportSubmitted",
+                "ServiceFeePaid",
+                "ShareForfeited",
             ),
             _has(treeId=tid),
         ),

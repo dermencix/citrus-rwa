@@ -1,16 +1,26 @@
+from itertools import groupby
+
 from fastapi import APIRouter
 from sqlalchemy import or_, select
 
 from citrus.api import schemas
 from citrus.api.deps import Db, DeploymentDep, SettingsDep, today
 from citrus.api.routers.exchange import EngineDep
-from citrus.api.views import listings_out, normalize_address, tree_season_out, wei
+from citrus.api.views import (
+    fee_due_wei,
+    listings_out,
+    normalize_address,
+    season_label,
+    tree_season_out,
+    wei,
+)
 from citrus.db.models import (
     Claimable,
     HalProduct,
     Listing,
     Lot,
     LotBalance,
+    Season,
     SimBalance,
     SpotFill,
     TreeOwnership,
@@ -79,6 +89,51 @@ def portfolio(address: str, db: Db, deployment: DeploymentDep) -> schemas.Portfo
             day,
         ),
     )
+
+
+@router.get("/{address}/service-fees")
+def service_fees(address: str, db: Db) -> list[schemas.ServiceFeeSeasonOut]:
+    """The account's trees that owe a service fee (fixed-fee and hybrid seasons, M11, ADR-0013),
+    per season: paid, still due or forfeited, and whether it can still be paid today."""
+    account = normalize_address(address)
+    day = today(db)
+    rows = db.execute(
+        select(TreeSeason, Season)
+        .join(Season, Season.season_id == TreeSeason.season_id)
+        .where(TreeSeason.beneficiary == account, TreeSeason.fee_wei > 0)
+        .order_by(TreeSeason.season_id, TreeSeason.tree_id)
+    ).all()
+    out: list[schemas.ServiceFeeSeasonOut] = []
+    for season_id, group in groupby(rows, key=lambda row: row[1].season_id):
+        items = list(group)
+        season = items[0][1]
+        payable = season.state == "Locked" and day <= season.plan_deadline_day
+        due = sum(fee_due_wei(ts) for ts, _ in items)
+        paid = sum(int(ts.fee_wei) for ts, _ in items if ts.fee_payer is not None)
+        out.append(
+            schemas.ServiceFeeSeasonOut(
+                season_id=season_id,
+                label=season_label(season.marketing_year),
+                state=season.state,
+                producer=season.producer,
+                plan_deadline_day=season.plan_deadline_day,
+                fee_wei=wei(items[0][0].fee_wei),
+                payable=payable,
+                days_left=season.plan_deadline_day - day if payable else None,
+                due_wei=wei(due),
+                paid_wei=wei(paid),
+                trees=[
+                    schemas.ServiceFeeTreeOut(
+                        tree_id=ts.tree_id,
+                        fee_due_wei=wei(fee_due_wei(ts)),
+                        fee_payer=ts.fee_payer,
+                        forfeited_grams=ts.forfeited_grams,
+                    )
+                    for ts, _ in items
+                ],
+            )
+        )
+    return out
 
 
 @router.get("/{address}/positions")

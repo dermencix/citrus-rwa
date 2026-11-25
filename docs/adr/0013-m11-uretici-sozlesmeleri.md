@@ -61,7 +61,10 @@ K11–K15 sonraki adımların kararlarıdır (portföy, simulate, değerleme, ha
   - olay sırası: önce `ReportApproved`, sonra `ShareForfeited`;
   - **0 g raporda da** el koyma olayı yayılır (gram 0). Böylece ödenmemiş ücretli ağacın her onayında tam bir olay olur ve "el konmuş" durumu tek yerden okunur.
 - **Gas:** paylaşımlı sezonda onay ek SLOAD yapmaz (tür, pay oranıyla aynı yuvada). Ödemede ağaç başına ~28 bin gas ([gas ölçümleri](../research/gaz-olcumleri.md)).
-- **Zincir dışı (geçici):** iki yeni olay M11.2'ye kadar `IGNORED_EVENTS`'tedir; M11.1'de hiçbir araç ücretli sezon açmaz.
+- **Zincir dışı (M11.2):**
+  - **Projeksiyon:** `tree_seasons.fee_wei` snapshot'ta projeksiyondaki sözleşmeden hesaplanır (kontratın `_feeDue` kuralı); `ServiceFeePaid` ödeyeni ve bloğu yazar, SIM onayını düşer; `ShareForfeited` el konan gramı rapora ve ağaç-sezona yazar.
+  - **`verify`:** sözleşme türü ve ücret; ağaç-sezon başına `feePaid` ve `feeDue`; onaylı raporda el koyma ⇔ `feeDue > 0`.
+  - **API:** ağaç-sezon ve rapor çıktısında ücret alanları; `GET /accounts/{address}/service-fees` (sezon başına ödenecek, ödenmiş, el konmuş ağaçlar, son gün ve ödenebilirlik); para arzında sözleşme ücreti; ağaç geçmişinde iki olay.
 
 ## Sonuçlar
 

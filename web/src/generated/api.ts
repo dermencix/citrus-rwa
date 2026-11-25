@@ -717,6 +717,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/accounts/{address}/service-fees": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Service Fees
+     * @description The account's trees that owe a service fee (fixed-fee and hybrid seasons, M11, ADR-0013),
+     *     per season: paid, still due or forfeited, and whether it can still be paid today.
+     */
+    get: operations["service_fees_accounts__address__service_fees_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/accounts/{address}/positions": {
     parameters: {
       query?: never;
@@ -1072,8 +1093,11 @@ export interface components {
     };
     /** AgreementOut */
     AgreementOut: {
-      /** Kind */
-      kind: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "HarvestShare" | "FixedFee" | "Hybrid";
       /** Beneficiary Share Bps */
       beneficiary_share_bps: number;
       /** Fixed Fee Wei */
@@ -1959,6 +1983,8 @@ export interface components {
       held_by_group: {
         [key: string]: string;
       };
+      /** Service Fees Paid */
+      service_fees_paid: string;
       /** Checks */
       checks: components["schemas"]["CheckOut"][];
     };
@@ -2366,6 +2392,8 @@ export interface components {
       beneficiary_grams: number | null;
       /** Producer Grams */
       producer_grams: number | null;
+      /** Forfeited Grams */
+      forfeited_grams: number | null;
       /** Reject Reason Hash */
       reject_reason_hash: string | null;
       /** Evidence */
@@ -2506,6 +2534,45 @@ export interface components {
       reference_to?: number | null;
       /** Days */
       days?: components["schemas"]["RiskDayOut"][];
+    };
+    /**
+     * ServiceFeeSeasonOut
+     * @description An account's fee-bearing trees in one fixed-fee or hybrid season (M11.2, ADR-0013).
+     */
+    ServiceFeeSeasonOut: {
+      /** Season Id */
+      season_id: number;
+      /** Label */
+      label: string;
+      /** State */
+      state: string;
+      /** Producer */
+      producer: string;
+      /** Plan Deadline Day */
+      plan_deadline_day: number;
+      /** Fee Wei */
+      fee_wei: string;
+      /** Payable */
+      payable: boolean;
+      /** Days Left */
+      days_left: number | null;
+      /** Due Wei */
+      due_wei: string;
+      /** Paid Wei */
+      paid_wei: string;
+      /** Trees */
+      trees: components["schemas"]["ServiceFeeTreeOut"][];
+    };
+    /** ServiceFeeTreeOut */
+    ServiceFeeTreeOut: {
+      /** Tree Id */
+      tree_id: number;
+      /** Fee Due Wei */
+      fee_due_wei: string;
+      /** Fee Payer */
+      fee_payer: string | null;
+      /** Forfeited Grams */
+      forfeited_grams: number | null;
     };
     /** SignInIn */
     SignInIn: {
@@ -2782,6 +2849,16 @@ export interface components {
       harvest_day: number | null;
       /** Latest Report Id */
       latest_report_id: number | null;
+      /** Fee Wei */
+      fee_wei: string;
+      /** Fee Due Wei */
+      fee_due_wei: string;
+      /** Fee Paid */
+      fee_paid: boolean;
+      /** Fee Payer */
+      fee_payer: string | null;
+      /** Forfeited Grams */
+      forfeited_grams: number | null;
     };
     /** TreeValueDetailOut */
     TreeValueDetailOut: {
@@ -4143,6 +4220,37 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PortfolioOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  service_fees_accounts__address__service_fees_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        address: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ServiceFeeSeasonOut"][];
         };
       };
       /** @description Validation Error */

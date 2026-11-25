@@ -162,6 +162,9 @@ def report(kind: str = typer.Argument("all", help="supply, stock or all")) -> No
                 typer.echo(f"  mint · {reason:<20} {format_sim(amount):>22}")
             for group, amount in sorted(money.held_by_group.items()):
                 typer.echo(f"  elde · {group:<20} {format_sim(amount):>22}")
+            if money.service_fees_paid:
+                fees = format_sim(money.service_fees_paid)
+                typer.echo(f"  el değiştirme · sözleşme ücreti {fees:>14}")
             checks += money.checks
         if kind in ("stock", "all"):
             stock = reports.stock(s)

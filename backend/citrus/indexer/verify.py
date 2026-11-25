@@ -58,7 +58,7 @@ from citrus.db.models import (
 )
 from citrus.indexer.handlers import ZERO_ADDRESS
 from citrus.indexer.handlers.market import ASSET_TYPES
-from citrus.indexer.handlers.seasons import SEASON_STATES
+from citrus.indexer.handlers.seasons import AGREEMENT_KINDS, SEASON_STATES
 from citrus.indexer.ingest import _chain_hash
 
 REPORT_STATUSES = ["None", "Pending", "Approved", "Rejected"]
@@ -630,12 +630,18 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
         for sid in known_seasons
         for day in range(season_chain[sid][0][4], season_chain[sid][0][5] + 1)
     ]
+    n_keys = len(tree_season_keys)
     second = at_all(
         [seasons.functions.getTreeSeason(sid, t) for sid, t in tree_season_keys]
+        + [seasons.functions.feePaid(sid, t) for sid, t in tree_season_keys]
+        + [seasons.functions.feeDue(sid, t) for sid, t in tree_season_keys]
         + [seasons.functions.plannedOnDay(sid, day) for sid, day in day_keys]
     )
-    tree_season_chain = dict(zip(tree_season_keys, second[: len(tree_season_keys)], strict=True))
-    planned_chain = dict(zip(day_keys, second[len(tree_season_keys) :], strict=True))
+    tree_season_chain = dict(zip(tree_season_keys, second[:n_keys], strict=True))
+    # Service fees (M11, ADR-0013): paid flag and what is still owed, per tree-season.
+    fee_paid_chain = dict(zip(tree_season_keys, second[n_keys : 2 * n_keys], strict=True))
+    fee_due_chain = dict(zip(tree_season_keys, second[2 * n_keys : 3 * n_keys], strict=True))
+    planned_chain = dict(zip(day_keys, second[3 * n_keys :], strict=True))
     for season_id in range(1, season_count + 1):
         season = season_rows.get(season_id)
         record = Record("seasons", {"season_id": season_id}, f"/seasons/{season_id}")
@@ -669,7 +675,9 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
                     name: (getattr(season, name), chain)
                     for name, chain in zip(cfg_names, chain_cfg, strict=True)
                 },
+                "agreement_kind": (agreement.kind if agreement else None, AGREEMENT_KINDS[cfg[10][0]]),
                 "beneficiary_share_bps": (agreement.beneficiary_share_bps if agreement else None, cfg[10][1]),
+                "fixed_fee_wei": (int(agreement.fixed_fee_wei) if agreement else None, cfg[10][2]),
             },
             record,
             season_events,
@@ -720,6 +728,22 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
                 ts_record,
                 lambda sid=season_id, t=ts.tree_id: and_(
                     _event("CitrusSeasonManager", *planning), _has(seasonId=sid, treeId=t)
+                ),
+            )
+            check(
+                "season",
+                f"season {season_id} tree {ts.tree_id} fee",
+                {
+                    "fee_paid": (ts.fee_payer is not None, fee_paid_chain[(season_id, ts.tree_id)]),
+                    "fee_due": (
+                        int(ts.fee_wei) if ts.fee_payer is None else 0,
+                        fee_due_chain[(season_id, ts.tree_id)],
+                    ),
+                },
+                ts_record,
+                lambda sid=season_id, t=ts.tree_id: and_(
+                    _event("CitrusSeasonManager", "BeneficiaryRecorded", "ServiceFeePaid"),
+                    _has(seasonId=sid, treeId=t),
                 ),
             )
             check(
@@ -789,6 +813,19 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
             record,
             report_events,
         )
+        # ADR-0013: an approved report forfeited its share exactly when the tree's fee is still due
+        # (approval happens while Harvesting, when the fee can no longer be paid).
+        due = fee_due_chain.get((r[0], r[1]))
+        if REPORT_STATUSES[r[7]] == "Approved" and due is not None:
+            check(
+                "report",
+                f"report {report_id} forfeit",
+                {"forfeited": (row.forfeited_grams is not None, due > 0)},
+                record,
+                lambda rid=report_id: and_(
+                    _event("CitrusSeasonManager", "ReportApproved", "ShareForfeited"), _has(reportId=rid)
+                ),
+            )
 
     # ---------------------------------------------------------------- market
     listing_rows = {r.listing_id: r for r in s.scalars(select(Listing))}

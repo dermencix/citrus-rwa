@@ -1,6 +1,6 @@
 # M11: üretici sözleşme türleri
 
-**Durum:** M11.1 (kontrat) ✅, [ADR-0013](../adr/0013-m11-uretici-sozlesmeleri.md) yazıldı; M11.2–M11.5 sırada. Kararlar kullanıcının devrettiği yetkiyle bu notta verildi (§6). M11.1 uygulamasında iki küçük karar eklendi:
+**Durum:** M11.1 (kontrat) ✅, M11.2 (indexer, `verify`, API) ✅, [ADR-0013](../adr/0013-m11-uretici-sozlesmeleri.md) yazıldı; M11.3–M11.5 sırada. Kararlar kullanıcının devrettiği yetkiyle bu notta verildi (§6). M11.1 uygulamasında iki küçük karar eklendi:
 - `feeDue` saatten bağımsızdır; onayda el koymanın tek koşulu `feeDue > 0`.
 - El koyma olayı 0 g raporda da yayılır (gram 0).
 **Tarih:** 25 Kasım 2026.

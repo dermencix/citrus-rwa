@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.33 (M11.1 sabit ücretli ve hibrit sözleşme kontratı)  
+**Sürüm:** 0.34 (M11.2 sözleşme ücretleri: indexer, verify ve API)  
 **Tarih:** 25 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -602,8 +602,8 @@ Tablolar `backend/citrus/db/models/` altındadır; şema Alembic migration'ları
 | `sim_balances`, `sim_supply_events` | SIM bakiyeleri, mint geçmişi (`reason` ile) | P |
 | `tree_ownership`, `crop_freezes`, `operator_approvals` | sahip, tekil onay, ürün dondurma, `ApprovalForAll` | P |
 | `seasons`, `producer_agreements` | sezon ayarları, `state`, sayaçlar; sözleşme türü ve payı | P |
-| `tree_seasons`, `season_day_capacity` | hak sahibi, hasat günü; gün başına planlanan ağaç | P |
-| `harvest_reports` | `grams`, `grade`, `report_hash`, `submitter`, `auditor`, `status`, `lot_id`, paylar | P |
+| `tree_seasons`, `season_day_capacity` | hak sahibi, hasat günü, hizmet bedeli (`fee_wei`, ödeyen, el konan gram; M11); gün başına planlanan ağaç | P |
+| `harvest_reports` | `grams`, `grade`, `report_hash`, `submitter`, `auditor`, `status`, `lot_id`, paylar, el konan gram (M11) | P |
 | `lots`, `lot_balances`, `claimables` | `LotSpec`, arz, onaylanan/claim edilen gram; bakiyeler; talep edilebilir | P |
 | `listings`, `trades` | ilanlar; satışlar (`total_price`, `fee`) | P |
 
@@ -1074,7 +1074,7 @@ Eski kayıtta M9 bütün v0.5'i (forward, futures, teminat, hedge, üretici söz
 | Adım | Kapsam | Test |
 |---|---|---|
 | M11.1 ✅ | Kontrat ([ADR-0013](adr/0013-m11-uretici-sozlesmeleri.md)): `FixedFee` ve `Hybrid` doğrulaması; sezon yöneticisine SIM; ağaç başına ücret, `payServiceFees` (yalnızca toplu, `Locked` iken plan son gününe kadar, doğrudan üreticiye); ödenmeyen ağacın payı onayda üreticiye (`ShareForfeited`); yeni invariant'lar, gas | Ücret doğru alınıyor, ödenmezse ürün doğru gidiyor, toplamlar korunuyor mu? |
-| M11.2 | Indexer, `verify`, API: iki olayın handler'ı, `spend_allowance`, ağaç-sezon ücret durumu, hesabın ödenecek ücretleri, para arzında ücret satırı | Zincirdeki ücret ve el koyma birebir projekte ediliyor mu? |
+| M11.2 ✅ | Indexer, `verify`, API: iki olayın handler'ı, `spend_allowance`, ağaç-sezon ücret durumu, hesabın ödenecek ücretleri, para arzında ücret satırı | Zincirdeki ücret ve el koyma birebir projekte ediliyor mu? |
 | M11.3 | Web: sezon formunda tür seçici, ücret ödeme (onay + toplu ödeme), el koyma etiketi, yapılacaklar uyarısı; E2E | Kullanıcı ücreti görüp zamanında ödeyebiliyor mu? |
 | M11.4 | Simulate ve değerleme: senaryoda üç tür, deterministik ödeme, değerlemede ücret; ücretli sezon yoksa hash'ler aynı | Senaryo yeni türleri oynuyor, eski hash'ler aynı mı? |
 | M11.5 | Karşılaştırma ve kapanış: aynı seed'le üç sözleşme; risk dağılımı, el koyma, ağaç değeri, denk ücret; dokümanlar | Sözleşme türü riski kime, ne kadar taşıyor? |
@@ -1321,3 +1321,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.31 | 25 Kasım 2026 | M8 sonrası yol haritası (§13, §13.1.4): eski M9 (bütün v0.5) bölündü; M9 ürün piyasası ve forward, M10 futures ve risk motoru, M11 üretici sözleşme türleri, M12 otonom ajanlar ve backtest, M13 çoklu bahçe; cila hattı (landing, tasarım, bakım, M8.7+, testnet). Sıra M11 → M9 → M10 → M12 → M13. Kullanıcının devrettiği kararlar (§19): nakit uzlaşma imzalı Hal referansına göre, M9 forward'ı kullanıcılar arası tam teminatlı (merkezi karşı taraf M10'da), standart ürün = ürün × kalite × aylık vade, M11 M9'dan önce |
 | 0.32 | 25 Kasım 2026 | M11 planı (§13.1.4): M11.1 kontrat, M11.2 indexer ve API, M11.3 web, M11.4 simulate ve değerleme, M11.5 karşılaştırma; sabit ücretli ve hibrit sözleşme kuralları kullanıcının devrettiği kararla (§19); araştırma notu `m11-uretici-sozlesmeleri.md` |
 | 0.33 | 25 Kasım 2026 | M11.1 kontrat ([ADR-0013](adr/0013-m11-uretici-sozlesmeleri.md)): `CitrusSeasonManager` sabit ücretli ve hibrit sözleşmeleri kabul eder; kurucuya SIM, ağaç başına `payServiceFees` (yalnızca toplu, `Locked` iken plan son gününe kadar, doğrudan üreticiye), `feeDue`, ödenmeyen ağacın payının onayda üreticiye geçmesi (`ShareForfeited`). §4.6 tablo ve ücret kuralları, §8.5 #31–#34, §13.1.4 M11.1 ✅. |
+| 0.34 | 25 Kasım 2026 | M11.2: `ServiceFeePaid` ve `ShareForfeited` projekte edilir (`tree_seasons.fee_wei`, ödeyen, el konan gram; `harvest_reports.forfeited_grams`; ödeme SIM onayını düşer). `verify` sözleşme türü ve ücreti, ağaç-sezon başına `feePaid` / `feeDue` ve onaylı raporda el koymayı zincirle karşılaştırır. API: ağaç-sezon ve rapor çıktısında ücret alanları, `GET /accounts/{address}/service-fees`, para arzında sözleşme ücreti, ağaç geçmişinde iki olay. §9 tablo, §13.1.4 M11.2 ✅. |

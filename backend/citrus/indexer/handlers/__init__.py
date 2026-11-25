@@ -108,9 +108,6 @@ IGNORED_EVENTS: dict[tuple[str, str], str] = {
     ("CitrusSpotSettlement", "FeeSet"): "the fee is part of each Settled event",
     ("CitrusSpotSettlement", "TreasurySet"): "the treasury is part of each SIM transfer",
     ("CitrusSpotSettlement", "EIP712DomainChanged"): "the order domain is fixed at deploy",
-    # Temporary (M11.1): the fee events have handlers in M11.2. No M11.1 tool opens a fee season.
-    ("CitrusSeasonManager", "ServiceFeePaid"): "M11.2 adds the handler; no M11.1 tool emits it",
-    ("CitrusSeasonManager", "ShareForfeited"): "M11.2 adds the handler; no M11.1 tool emits it",
 }
 
 

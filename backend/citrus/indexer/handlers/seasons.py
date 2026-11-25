@@ -16,12 +16,14 @@ from citrus.db.models import (
 )
 from citrus.indexer.handlers import find, get_or_create, on
 from citrus.indexer.handlers.harvest import require_lot
+from citrus.indexer.handlers.sim import spend_allowance
 
 C = "CitrusSeasonManager"
 
 # Order matches the Solidity enums.
 SEASON_STATES = ["None", "Open", "Snapshotting", "Locked", "Harvesting", "Finalized"]
 AGREEMENT_KINDS = ["None", "HarvestShare", "FixedFee", "Hybrid"]
+FEE_KINDS = ("FixedFee", "Hybrid")  # agreements with a per-tree service fee (ADR-0013)
 
 
 def _season(s: Session, e: ChainEvent) -> Season:
@@ -95,17 +97,51 @@ def state_changed(s: Session, e: ChainEvent) -> None:
         )
 
 
+def tree_fee_wei(kind: str, fixed_fee_wei: int, beneficiary: str, producer: str) -> int:
+    """What a tree-season owes; mirrors CitrusSeasonManager._feeDue before any payment."""
+    if kind not in FEE_KINDS or beneficiary == producer:
+        return 0
+    return fixed_fee_wei
+
+
 @on(C, "BeneficiaryRecorded")
 def beneficiary_recorded(s: Session, e: ChainEvent) -> None:
+    season = _season(s, e)
+    agreement = find(s, ProducerAgreement, season.season_id)
+    if agreement is None:
+        raise LookupError(f"agreement of season {season.season_id} not projected yet")
+    beneficiary = e.args["beneficiary"]
+    # The agreement changes only while Open, so it is final once the snapshot runs.
+    fee = tree_fee_wei(agreement.kind, int(agreement.fixed_fee_wei), beneficiary, season.producer)
     s.add(
         TreeSeason(
-            season_id=int(e.args["seasonId"]),
+            season_id=season.season_id,
             tree_id=int(e.args["treeId"]),
-            beneficiary=e.args["beneficiary"],
+            beneficiary=beneficiary,
             planned=False,
+            fee_wei=Decimal(fee),
         )
     )
-    _season(s, e).snapshotted += 1
+    season.snapshotted += 1
+
+
+@on(C, "ServiceFeePaid")
+def service_fee_paid(s: Session, e: ChainEvent) -> None:
+    """The fee goes straight to the producer (MockSIM.Transfer moves the balances); the manager
+    pulled it with transferFrom, which lowers the payer's allowance without an Approval event."""
+    ts = _tree_season(s, int(e.args["seasonId"]), int(e.args["treeId"]))
+    ts.fee_payer = e.args["payer"]
+    ts.fee_paid_block = e.block_number
+    spend_allowance(s, e.args["payer"], e.address, int(e.args["amount"]))
+
+
+@on(C, "ShareForfeited")
+def share_forfeited(s: Session, e: ChainEvent) -> None:
+    """Emitted after ReportApproved, which already credited the real split (beneficiary 0)."""
+    report = _report(s, e)
+    grams = int(e.args["grams"])
+    report.forfeited_grams = grams
+    _tree_season(s, report.season_id, report.tree_id).forfeited_grams = grams
 
 
 def _plan(s: Session, e: ChainEvent) -> None:

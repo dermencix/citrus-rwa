@@ -29,6 +29,11 @@ const treeSeason = (seasonId: number, treeId: number, planned: boolean) => ({
   planned,
   harvest_day: planned ? 70 : null,
   latest_report_id: null,
+  fee_wei: "0",
+  fee_due_wei: "0",
+  fee_paid: false,
+  fee_payer: null,
+  forfeited_grams: null,
 });
 
 const listing = (id: number, validUntil: number | null, status = "buyable") => ({

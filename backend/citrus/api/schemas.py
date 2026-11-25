@@ -65,6 +65,7 @@ class MoneySupplyOut(BaseModel):
     total_held: Wei
     minted_by_reason: dict[str, Wei]
     held_by_group: dict[str, Wei]
+    service_fees_paid: Wei  # SIM moved from tree owners to producers as service fees (M11)
     checks: list[CheckOut]
 
 
@@ -181,6 +182,12 @@ class TreeSeasonOut(BaseModel):
     planned: bool
     harvest_day: int | None
     latest_report_id: int | None
+    # Service fee (M11, ADR-0013): "0" for a harvest share or the producer's own tree.
+    fee_wei: Wei
+    fee_due_wei: Wei  # still owed (CitrusSeasonManager.feeDue): payable while Locked until the deadline
+    fee_paid: bool
+    fee_payer: str | None
+    forfeited_grams: int | None  # the beneficiary share that went to the producer (unpaid fee)
 
 
 class TreeOut(BaseModel):
@@ -220,10 +227,13 @@ class FarmOperationOut(BaseModel):
     created_at: datetime
 
 
+AgreementKind = Literal["HarvestShare", "FixedFee", "Hybrid"]
+
+
 class AgreementOut(BaseModel):
-    kind: str
+    kind: AgreementKind
     beneficiary_share_bps: int
-    fixed_fee_wei: Wei
+    fixed_fee_wei: Wei  # per tree and season; "0" for a harvest share
 
 
 class SeasonOut(BaseModel):
@@ -266,8 +276,32 @@ class ReportOut(BaseModel):
     lot_id: int | None
     beneficiary_grams: int | None
     producer_grams: int | None
+    forfeited_grams: int | None  # M11: share forfeited to the producer (fee unpaid); None: kept
     reject_reason_hash: str | None
     evidence: dict[str, Any] | None
+
+
+class ServiceFeeTreeOut(BaseModel):
+    tree_id: int
+    fee_due_wei: Wei
+    fee_payer: str | None
+    forfeited_grams: int | None
+
+
+class ServiceFeeSeasonOut(BaseModel):
+    """An account's fee-bearing trees in one fixed-fee or hybrid season (M11.2, ADR-0013)."""
+
+    season_id: int
+    label: str
+    state: str
+    producer: str
+    plan_deadline_day: int
+    fee_wei: Wei  # per tree
+    payable: bool  # Locked and today <= plan_deadline_day
+    days_left: int | None  # days after today the fee can still be paid; None when not payable
+    due_wei: Wei
+    paid_wei: Wei
+    trees: list[ServiceFeeTreeOut]
 
 
 class EvidenceIn(BaseModel):

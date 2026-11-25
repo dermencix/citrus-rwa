@@ -353,6 +353,89 @@ def test_batch_planning_and_claims_project_like_single_calls(
     assert projection_snapshot(engine) == before
 
 
+def test_service_fees_and_forfeits_are_projected(chain: tuple[Registry, Settings], engine: Engine) -> None:
+    """M11.2 (ADR-0013) on a hybrid Valencia season: Ayse pays one tree's fee with an exact allowance,
+    a third party pays Mehmet's, Ayse's second tree stays unpaid (its share is forfeited), the producer's
+    own tree owes nothing; a zero harvest too. Projections, verify, API and rebuild agree."""
+    registry, settings = chain
+    names = ("CitrusSeasonManager", "CitrusTreeNFT", "SimClock", "MockSIM")
+    seasons, trees, clock, sim = (registry.contract(n) for n in names)
+    cs = Web3.to_checksum_address
+    fee = 100 * SIM
+    d = clock.functions.today().call()
+    for tree_id, owner in ((10, AYSE), (11, AYSE), (12, MEHMET), (13, PRODUCER)):
+        trees.functions.mint(cs(owner), tree_id, 2).transact({"from": cs(ADMIN)})
+    cfg = [2, 2027, 7, cs(PRODUCER), d + 20, d + 40, d + 10, 2, 30, 1, (3, 7_000, fee)]
+    seasons.functions.openSeason(cfg).transact({"from": cs(ADMIN)})
+    season_id = seasons.functions.seasonIdOf(2, 2027).call()
+    seasons.functions.beginSnapshot(season_id).transact({"from": cs(ADMIN)})
+    seasons.functions.snapshotBatch(season_id, [10, 11, 12, 13]).transact({"from": cs(ADMIN)})
+    seasons.functions.finalizeSnapshot(season_id).transact({"from": cs(ADMIN)})
+
+    sim.functions.approve(seasons.address, fee).transact({"from": cs(AYSE)})  # exactly one fee
+    seasons.functions.payServiceFees(season_id, [10]).transact({"from": cs(AYSE)})
+    sim.functions.mint(cs(AUDITOR), fee, "test").transact({"from": cs(ADMIN)})  # a third party pays
+    sim.functions.approve(seasons.address, 2**256 - 1).transact({"from": cs(AUDITOR)})
+    seasons.functions.payServiceFees(season_id, [12]).transact({"from": cs(AUDITOR)})
+
+    seasons.functions.chooseHarvestDays(season_id, [10, 11], [d + 20, d + 20]).transact({"from": cs(AYSE)})
+    seasons.functions.chooseHarvestDay(season_id, 12, d + 21).transact({"from": cs(MEHMET)})
+    seasons.functions.chooseHarvestDay(season_id, 13, d + 21).transact({"from": cs(PRODUCER)})
+    clock.functions.advanceTo(d + 11).transact({"from": cs(ADMIN)})
+    seasons.functions.startHarvest(season_id).transact({"from": cs(ADMIN)})
+    clock.functions.advanceTo(d + 21).transact({"from": cs(ADMIN)})
+    for tree_id, grams in ((10, 50_000), (11, 30_000), (12, 0), (13, 20_000)):
+        report_hash = Web3.keccak(text=f"fee-{tree_id}")
+        seasons.functions.submitReport(season_id, tree_id, grams, 1, report_hash).transact(
+            {"from": cs(PRODUCER)}
+        )
+        report_id = seasons.functions.reportCount().call()
+        seasons.functions.approveReport(report_id).transact({"from": cs(AUDITOR)})
+
+    index_once(engine, registry, settings)
+    with session_scope(engine) as s:
+        assert verify(s, registry) == []
+        rows = {t.tree_id: t for t in s.scalars(select(TreeSeason).where(TreeSeason.season_id == season_id))}
+        assert {t: (int(r.fee_wei), r.fee_payer, r.forfeited_grams) for t, r in rows.items()} == {
+            10: (fee, AYSE, None),
+            11: (fee, None, 21_000),  # floor(30,000 x 0.7) went to the producer
+            12: (fee, AUDITOR, None),
+            13: (0, None, None),
+        }
+        forfeited = s.scalars(select(HarvestReport).where(HarvestReport.tree_id == 11)).one()
+        assert (forfeited.beneficiary_grams, forfeited.producer_grams, forfeited.forfeited_grams) == (
+            0,
+            30_000,
+            21_000,
+        )
+        allowance = sim.functions.allowance(cs(AYSE), seasons.address).call()
+        assert allowance == 0
+        assert reports.money_supply(s, None).service_fees_paid >= 2 * fee
+
+    client = _api(engine, registry, settings)
+    fees = client.get(f"/accounts/{AYSE}/service-fees").json()
+    mine = next(f for f in fees if f["season_id"] == season_id)
+    assert (mine["due_wei"], mine["paid_wei"], mine["payable"]) == (str(fee), str(fee), False)
+    assert [e["event"] for e in client.get("/trees/11/history").json()][-1] == "ShareForfeited"
+    assert "ServiceFeePaid" in [e["event"] for e in client.get("/trees/10/history").json()]
+
+    before = projection_snapshot(engine)
+    rebuild(engine, registry)
+    assert projection_snapshot(engine) == before
+
+    # Fault injection: a lost payment is reported in the season group, then a rebuild repairs it.
+    with session_scope(engine) as s:
+        ts = s.get(TreeSeason, (season_id, 10))
+        assert ts is not None
+        ts.fee_payer = None
+    with session_scope(engine) as s:
+        lines = verify(s, registry)
+        assert any("[season]" in line and "tree 10 fee" in line for line in lines), lines
+    rebuild(engine, registry)
+    with session_scope(engine) as s:
+        assert verify(s, registry) == []
+
+
 def test_reorg_is_rolled_back(chain: tuple[Registry, Settings], engine: Engine) -> None:
     registry, settings = chain
     w3 = registry.w3

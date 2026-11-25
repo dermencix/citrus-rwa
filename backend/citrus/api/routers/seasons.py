@@ -1,4 +1,4 @@
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
@@ -40,7 +40,8 @@ def _season_out(season: Season, agreement: ProducerAgreement | None) -> schemas.
         planned=season.planned,
         approved=season.approved,
         agreement=schemas.AgreementOut(
-            kind=agreement.kind,
+            # The contract accepts only these three kinds (None reverts), so the projection holds one.
+            kind=cast(schemas.AgreementKind, agreement.kind),
             beneficiary_share_bps=agreement.beneficiary_share_bps,
             fixed_fee_wei=wei(agreement.fixed_fee_wei),
         )
@@ -127,6 +128,7 @@ def _report_out(r: HarvestReport, evidence: ReportEvidence | None) -> schemas.Re
         lot_id=r.lot_id,
         beneficiary_grams=r.beneficiary_grams,
         producer_grams=r.producer_grams,
+        forfeited_grams=r.forfeited_grams,
         reject_reason_hash=r.reject_reason_hash,
         evidence=evidence.payload if evidence else None,
     )
