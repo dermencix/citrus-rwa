@@ -1,7 +1,7 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.30 (M8.6 bot, tahmin ve risk panelleri; M8 tamam)  
-**Tarih:** 24 Kasım 2026  
+**Sürüm:** 0.31 (M8 sonrası yol haritası: M9–M13 ve cila hattı)  
+**Tarih:** 25 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
 
@@ -786,9 +786,12 @@ Futures sözleşmesi tekil ağaca değil, **standart parti tanımına** (ürün,
 | **v0.3** | Citrus Intelligence | Hasat ve fiyat tahmini, ağaç değerlemesi, karar destek | ML, zaman serileri, optimizasyon |
 | **v0.4** | Spot Exchange | İmzalı emirler, order book, Rust eşleştirme motoru (M7) | Rust, piyasa mikro yapısı, concurrency |
 | **v0.4.x** | Trading Terminal | Mum grafiği, ürün endeksi, göstergeler, portföy, bot ve tahmin panelleri (M8) | Piyasa verisi, görselleştirme, teknik analiz |
-| **v0.5** | Futures & Risk | Forward/futures, teminat, settlement, hedge; sabit ücretli ve hibrit sözleşmeler; standart ürün defteri (M9) | Finansal matematik, risk |
-| **v0.6** | Autonomous Agents | AI trader, hasat agent'ı, strateji karşılaştırmaları, backtest (M10) | RL, multi-agent, oyun teorisi |
-| **v0.7+** | Multi-Farm Ecosystem | Çoklu üretici, lojistik, sigorta ve finansman simülasyonları | Tedarik zinciri, mekanizma tasarımı |
+| **v0.5** | Forward | Standart ürün tanımı, tam teminatlı forward, imzalı Hal referansına göre nakit uzlaşma ile hedge (M9) | Türevler, hedge |
+| **v0.5.x** | Futures & Risk | Standart vadeli sözleşme, mark-to-market, teminat, likidasyon, sigorta fonu, ürün defteri (M10) | Finansal matematik, risk |
+| **v0.5.y** | Producer Agreements | §4.6'nın sabit ücretli ve hibrit sözleşmeleri (M11; futures'a bağlı değil, M9'dan önce de olabilir) | Sözleşme tasarımı |
+| **v0.6** | Autonomous Agents | Önce backtest çerçevesi; sonra AI/RL trader, hasat agent'ı, strateji karşılaştırmaları (M12) | RL, multi-agent, oyun teorisi |
+| **v0.7+** | Multi-Farm Ecosystem | Çoklu üretici, bahçe ve ürün; lojistik, sigorta ve finansman simülasyonları (M13) | Tedarik zinciri, mekanizma tasarımı |
+| — | Cila hattı | Landing page, tasarım sistemi, ertelenen bakım, M8.7+ küçükleri, testnet; milestone'ların arasına serpiştirilir | Ürün, UX |
 
 ### 13.1. v0.1 milestone'ları
 
@@ -1041,6 +1044,24 @@ M8 altı adıma bölünür. Her adım 3–5 gün; kendi başına teslim edilir v
 - göstergelerin Python eşi ve botlarla backtest köprüsü;
 - izleme listesi.
 
+### 13.1.4. Sonraki milestone'lar (öneri, 25 Kasım 2026)
+
+Eski kayıtta M9 bütün v0.5'i (forward, futures, teminat, hedge, üretici sözleşmeleri, ürün defteri), M10 da v0.6'yı kapsıyordu. M9 tek milestone için fazla büyüktü ve bağımsız işleri bir araya topluyordu; kullanıcının onayıyla şöyle ayrıldı. Uygulama sırası: **M11 → M9 → M10 → M12 → M13** (M11 küçük ve bağımsız olduğu için önce). Her milestone başlarken kendi planı ve ADR'si yazılır. Uzlaşma biçimi, forward'ın karşı tarafı, ürün standardı ve M11'in sırası kullanıcının devrettiği kararla kapandı (§19).
+
+| Milestone | Başlık | Kapsam | Neden ayrı | Bağımlılık |
+|---|---|---|---|---|
+| **M9** | Ürün piyasası ve forward | Standart ürün tanımı (ürün × kalite × aylık vade). Tam teminatlı, kullanıcılar arası forward: üretici hasattan önce fiyat sabitler, vadede imzalı Hal referansına göre nakit uzlaşma; M8.1'in ürün endeksi yanında gösterilir. Terminale forward ekranı. | Futures'ın en basit hali: teminat çağrısı ve likidasyon yok, hedge fikri tam çalışır. | M8 (sırada M11'den sonra) |
+| **M10** | Futures ve risk motoru | Standart vadeli sözleşme, günlük mark-to-market, başlangıç ve sürdürme teminatı, likidasyon, sigorta fonu; ürün sınıfı defteri (motorda yeni enstrüman). | En zor kısım; M9'un ürün tanımı ve referansı üstüne kurulur. | M9 |
+| **M11** | Üretici sözleşme türleri | §4.6'nın sabit ücretli ve hibrit sözleşmeleri. | Futures'a bağlı değil, küçük; M9'dan önce ısınma turu olabilir. | M1 sözleşme modeli |
+| **M12** | Otonom ajanlar ve backtest | Önce backtest çerçevesi (M8.7+'daki gösterge ve bot köprüsü dahil), sonra AI/RL trader, hasat agent'ı, strateji karşılaştırmaları. Dürüstlük etiketleri (`lib/honesty.ts`) aynen geçerli. | Futures'tan sonra ajanların oynayacağı enstrüman artar; backtest olmadan ajan değerlendirilemez. | M10 (tercihen), M8 |
+| **M13** | Çoklu bahçe ekosistemi | Birden çok üretici, bahçe ve ürün (narenciye dışı); lojistik, sigorta, finansman simülasyonları. | En geniş kapsam; tek bahçe varsayımlarını açar. | M12 |
+
+**Cila hattı** (milestone değil; aralara serpiştirilir, istenen zaman yapılır):
+- landing page bağlantısı, tasarım sistemi ve site genelinde görsel iyileştirme;
+- ertelenen bakım: süresi dolan partilerin Hal kuyruğu temizliği, ana bundle'ı bölme (~800 kB), büyük listelerde kullanıcı kontrollü sayfalama, 2⁵³ form uyarısı;
+- M8.7+ küçükleri: Hal bülteni bandı, çizim araçları, izleme listesi;
+- testnet'e deploy (§19'da açık).
+
 ### 13.2. Ek araştırma (isteğe bağlı)
 
 - Rust ile sıfırdan mini blockchain (blok, hash, Merkle tree, PoW/PoS kavramları); Citrus'tan ayrı bir eğitim projesi olarak.
@@ -1220,7 +1241,11 @@ Bunlar ilgili milestone'a gelindiğinde küçük ADR'lerle kapatılır.
 | Borsa operatörü ve güven modeli | ✅ ADR-0009 | Yalnızca `SETTLER_ROLE` uzlaştırır (yerelde Anvil #18); operatör emrin limitini ve miktarını aşamaz, sırayı ve canlılığı etkileyebilir, maker'ı seçerek işlem fiyatını iki limit arasında belirler (M7.2); kullanıcı zincirde iptal edebilir |
 | Borsa komisyonu ve emir türleri | ✅ ADR-0009 | Maker %0, taker %1; yalnızca limit emir (postOnly isteğe bağlı); adım 0,01 SIM/kg, en küçük emir 1 kg |
 | Piyasa yapıcı teşvikleri | ✅ ADR-0009 | Teşvik yok (kullanıcı kararı, 23 Kasım 2026). Bağlayıcı yükümlülük ve maker iadesi yok: MM teşviksiz kârlı, varlığını sınırlayan stok ve parti başına defterlerin parçalılığı; iade bunları değiştirmez. RTS 8 tarzı yükümlülük yalnızca ölçülür ("MM uyumu": spread ≤ 500 bps, her tarafta en iyi fiyatta ≥ 10 kg, hedef zamanın %50'si; ölçüm raporları, stres seti, /borsa kartı). Stok kaynağı: hak sahibinin satılmayan teklifi Hal'den önce Hal tabanındaki alışlara gider (son çağrı); kum havuzunda iki taraflılık %39 → %47, MM varlığı %15 → %25; kumluca-100-exchange'de borsada uzlaşan 741 → 1.835 kg. Yeniden açılır: birden çok piyasa yapıcı ya da ürün sınıfı defteri geldiğinde ([m7-6-4-stres.md](research/m7-6-4-stres.md)) |
-| Ürün sınıfı defteri | Açık | v0.5 futures standardıyla birlikte |
+| Ürün sınıfı defteri | Açık | M10 (futures) standardıyla birlikte |
+| Forward/futures uzlaşma biçimi | ✅ Kullanıcının devrettiği karar (25 Kasım 2026) | Nakit uzlaşma; fiziki teslim yok (ürün bozulabilir, partiler tekil). Uzlaşma fiyatı imzalı Hal referansıdır (`CitrusPriceFeed`); borsanın ürün endeksi ince likiditede yönlendirilebileceği için yalnızca yanında gösterilir |
+| Forward karşı tarafı (M9) | ✅ Kullanıcının devrettiği karar (25 Kasım 2026) | Kullanıcılar arası; her iki taraf azami kaybı kadar tam teminat yatırır, borsa merkezi karşı taraf olmaz. Merkezi karşı taraf, teminat çağrısı ve sigorta fonu M10'da |
+| Standart ürün tanımı (M9) | ✅ Kullanıcının devrettiği karar (25 Kasım 2026) | Ürün × kalite × aylık vade; vade günü ayın son sim günü. Pazarlama yılı vadeden türetilir. Ayrıntılar M9 ADR'sinde |
+| M11'in sırası | ✅ Kullanıcının devrettiği karar (25 Kasım 2026) | M9'dan önce: küçük ve bağımsız, ısınma turu |
 | Testnet'e deploy | Açık | v0.1 sonrası, isteğe bağlı |
 
 Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
@@ -1269,3 +1294,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.28 | 24 Kasım 2026 | M8.4 terminal düzeni ve emir akışı: /borsa tek ekran (dar ekranda sekmeler), "Hemen (kısayol)" pazarlanabilir limit (kayma sınırı, bugün geçerli, kalan hemen iptal; `lib/marketable.ts`), işlem bandı (`TradeTape`); ADR-0012 |
 | 0.29 | 24 Kasım 2026 | M8.5 portföy: `GET /accounts/{address}/positions` (ham zincir olaylarından ortalama maliyet; claim Hal değeriyle; gerçekleşen K/Z; Hal ve defter değeri), /borsa "Portföyüm" sekmesi; ADR-0012 |
 | 0.30 | 24 Kasım 2026 | M8.6 bot, tahmin ve risk panelleri; M8 tamam: aktör türü (`actors.kind`), defterde piyasa yapıcı seviyeleri (`mm_grams`), bantta bot rozeti, piyasa yapıcı uyumu ("yalnız ölçülür"), "botlar ne görüyor" (`/exchange/signals`, `expectation`), M6.2 risk şeridi (`today_week`), dürüstlük etiketleri sözlüğü, E2E terminal senaryosu; ADR-0012 |
+| 0.31 | 25 Kasım 2026 | M8 sonrası yol haritası (§13, §13.1.4): eski M9 (bütün v0.5) bölündü; M9 ürün piyasası ve forward, M10 futures ve risk motoru, M11 üretici sözleşme türleri, M12 otonom ajanlar ve backtest, M13 çoklu bahçe; cila hattı (landing, tasarım, bakım, M8.7+, testnet). Sıra M11 → M9 → M10 → M12 → M13. Kullanıcının devrettiği kararlar (§19): nakit uzlaşma imzalı Hal referansına göre, M9 forward'ı kullanıcılar arası tam teminatlı (merkezi karşı taraf M10'da), standart ürün = ürün × kalite × aylık vade, M11 M9'dan önce |
