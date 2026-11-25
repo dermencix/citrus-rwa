@@ -23,6 +23,8 @@ export default defineConfig({
     { name: "exchange", testMatch: /exchange\.spec\.ts/, dependencies: ["lifecycle"] },
     // M8.6: the terminal with a real market maker bot, on the exchange's chain.
     { name: "terminal", testMatch: /terminal\.spec\.ts/, dependencies: ["exchange"] },
+    // M11.3: a hybrid season with a service fee paid by one beneficiary and forfeited by the other.
+    { name: "agreements", testMatch: /agreements\.spec\.ts/, dependencies: ["terminal"] },
   ],
   webServer: [
     {

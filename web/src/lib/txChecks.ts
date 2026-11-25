@@ -77,3 +77,14 @@ export const seasonPast =
     };
     return Number(season.state) > SEASON_STATE[state];
   };
+
+/** `payServiceFees(seasonId, treeIds)` (M11): every tree's service fee is already paid. */
+export const feesPaid =
+  (seasons: Contract, seasonId: bigint, treeIds: readonly bigint[]): Check =>
+  async (ctx) => {
+    for (const treeId of treeIds) {
+      const paid = await ctx.read({ ...seasons, functionName: "feePaid", args: [seasonId, treeId] });
+      if (paid !== true) return false;
+    }
+    return true;
+  };

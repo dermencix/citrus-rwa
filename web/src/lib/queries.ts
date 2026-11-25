@@ -111,6 +111,15 @@ export const usePortfolio = (address: string | undefined) =>
       unwrap(api.GET("/accounts/{address}/portfolio", { params: { path: { address: address ?? "" } } })),
   });
 
+/** M11: the account's fee-bearing trees per fixed-fee or hybrid season (paid, due, forfeited). */
+export const useServiceFees = (address: string | undefined) =>
+  useQuery({
+    queryKey: [KEY, "service-fees", address],
+    enabled: Boolean(address),
+    queryFn: () =>
+      unwrap(api.GET("/accounts/{address}/service-fees", { params: { path: { address: address ?? "" } } })),
+  });
+
 /** `active`: open listings only; dead ones (expired, epoch-cancelled, tree moved; ADR-0010) can
  * never be bought, so they are left out too. The seller still sees them in the dashboard. */
 export type ListingStatus = S["ListingOut"]["status"];

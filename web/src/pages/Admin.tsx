@@ -1,10 +1,18 @@
 import { type ChangeEvent, useState } from "react";
 import { Link } from "react-router";
-import { getAddress, isAddress } from "viem";
+import { formatUnits, getAddress, isAddress } from "viem";
 
 import { RoleGate } from "../components/RoleGate";
 import { TxButton } from "../components/TxButton";
 import { Badge, Card, Empty, Field, QueryView, StatusBadge, TableScroll } from "../components/ui";
+import {
+  AGREEMENT_KINDS,
+  AGREEMENT_LABELS,
+  type AgreementKind,
+  BPS,
+  chargesFee,
+  validateAgreement,
+} from "../lib/agreement";
 import type { S } from "../lib/api";
 import { useContracts } from "../lib/config";
 import { devAccountByKey, getDevAccounts } from "../lib/connectors";
@@ -193,6 +201,8 @@ function SeasonConfigForm({ season }: { season?: S["SeasonOut"] }) {
           shelfLifeDays: season.shelf_life_days,
           storageClass: season.storage_class,
           beneficiaryShareBps: season.agreement?.beneficiary_share_bps ?? 7000,
+          kind: (season.agreement?.kind ?? "HarvestShare") as AgreementKind,
+          feeSim: season.agreement ? formatUnits(BigInt(season.agreement.fixed_fee_wei), 18) : "0",
         }
       : {
           cropId: 1,
@@ -206,8 +216,31 @@ function SeasonConfigForm({ season }: { season?: S["SeasonOut"] }) {
           shelfLifeDays: 30,
           storageClass: 1,
           beneficiaryShareBps: 7000,
+          kind: "HarvestShare" as AgreementKind,
+          feeSim: "0",
         },
   );
+  // The fee only counts for fee-bearing kinds; the contract requires 0 for a harvest share.
+  let feeWei: bigint | undefined = 0n;
+  if (chargesFee(f.kind)) {
+    try {
+      feeWei = parseSim(f.feeSim || "0");
+    } catch {
+      feeWei = undefined;
+    }
+  }
+  const agreementError =
+    feeWei === undefined
+      ? "Geçersiz SIM tutarı"
+      : validateAgreement({ kind: f.kind, bps: f.beneficiaryShareBps, feeWei });
+  const setKind = (kind: AgreementKind) =>
+    setF({
+      ...f,
+      kind,
+      // A fixed fee gives the whole harvest to the beneficiary; leaving it implies a split again.
+      beneficiaryShareBps:
+        kind === "FixedFee" ? BPS : f.beneficiaryShareBps === BPS ? 7000 : f.beneficiaryShareBps,
+    });
   const num = (key: keyof typeof f) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setF({ ...f, [key]: Number(e.target.value) });
   // The contract requires room for every tree of the crop (window days x daily capacity).
@@ -220,8 +253,7 @@ function SeasonConfigForm({ season }: { season?: S["SeasonOut"] }) {
     f.planDeadlineDay < f.windowStartDay &&
     f.dailyCapacity > 0 &&
     capacity >= cropTrees &&
-    f.beneficiaryShareBps >= 0 &&
-    f.beneficiaryShareBps <= 10_000;
+    agreementError === null;
 
   return (
     <Card title={season ? "Sezon ayarları" : "Yeni sezon"}>
@@ -290,17 +322,42 @@ function SeasonConfigForm({ season }: { season?: S["SeasonOut"] }) {
             <option value={2}>Ortam sıcaklığı</option>
           </select>
         </Field>
+        <Field label="Üretici sözleşmesi">
+          <select className="input" value={f.kind} onChange={(e) => setKind(e.target.value as AgreementKind)}>
+            {(Object.keys(AGREEMENT_KINDS) as AgreementKind[]).map((kind) => (
+              <option key={kind} value={kind}>
+                {AGREEMENT_LABELS[kind]}
+              </option>
+            ))}
+          </select>
+        </Field>
         <Field
           label="Hak sahibi payı (bps)"
-          hint={`Hak sahibi %${f.beneficiaryShareBps / 100}, üretici %${100 - f.beneficiaryShareBps / 100}`}
+          hint={
+            agreementError ??
+            `Hak sahibi %${f.beneficiaryShareBps / 100}, üretici %${100 - f.beneficiaryShareBps / 100}`
+          }
         >
           <input
             className="input"
             type="number"
             value={f.beneficiaryShareBps}
             onChange={num("beneficiaryShareBps")}
+            disabled={f.kind === "FixedFee"}
           />
         </Field>
+        {chargesFee(f.kind) && (
+          <Field
+            label="Ağaç başına hizmet bedeli (SIM)"
+            hint="Hak sahibi, plan son gününe kadar ağaç başına öder; ödenmeyen ağacın payı onayda üreticiye geçer"
+          >
+            <input
+              className="input"
+              value={f.feeSim}
+              onChange={(e) => setF({ ...f, feeSim: e.target.value })}
+            />
+          </Field>
+        )}
       </div>
       <div className="mt-4">
         <TxButton
@@ -317,8 +374,11 @@ function SeasonConfigForm({ season }: { season?: S["SeasonOut"] }) {
               dailyCapacity: f.dailyCapacity,
               shelfLifeDays: f.shelfLifeDays,
               storageClass: f.storageClass,
-              // v0.1 implements the harvest-share agreement only (kind 1).
-              agreement: { kind: 1, beneficiaryShareBps: f.beneficiaryShareBps, fixedFeeWei: 0n },
+              agreement: {
+                kind: AGREEMENT_KINDS[f.kind],
+                beneficiaryShareBps: f.beneficiaryShareBps,
+                fixedFeeWei: feeWei ?? 0n,
+              },
             };
             return [
               season

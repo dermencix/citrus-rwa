@@ -15,7 +15,7 @@ Citrus, eğitim amaçlı bir tarımsal dijital ikiz + blockchain + emtia piyasas
 | `contracts/` | Foundry projesi (Solidity) | M1 ✅ · `HalBuyer` M4 ✅ · `CitrusPriceFeed` M5 ✅ · `CitrusSpotSettlement` M7.2 ✅ · üretici sözleşmeleri M11.1 ✅ |
 | `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı + ağaç değerlemesi (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ · ağaç değerlemesi ✅ · M7.2 borsa indexing ✅ · M7.4 borsa entegrasyonu ✅ · M7.6.1 piyasa yapıcı ✅ · M7.6.2 trader botları ✅ · M7.6.3 piyasa ölçümleri ✅ · M7.6.4 entegrasyon ve stres ✅ · M8.1 terminal piyasa verisi ✅ · M8.5 portföy ✅ · M8.6 bot sinyalleri ✅ · M11.2 üretici sözleşmesi ücretleri ✅ |
 | `scenarios/` | Senaryo YAML dosyaları: `kumluca-2026` (M1 akışı, tek ağaç), `kumluca-100` (M4 simülasyonu), `kumluca-100-exchange` (kumluca-100 + borsa, M7.6.4); `bots/` borsa botu config'leri (`dev.yaml` filo, `sandbox.yaml` kum havuzu, `stress/` stres seti) | — |
-| `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ · M7.5 borsa arayüzü ✅ · M8.2 fiyat grafiği ✅ · M8.3 göstergeler ✅ · M8.4 terminal düzeni ve kısayol ✅ · M8.5 portföy sekmesi ✅ · M8.6 bot, tahmin ve risk panelleri ✅ (M8 ✅) |
+| `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ · M7.5 borsa arayüzü ✅ · M8.2 fiyat grafiği ✅ · M8.3 göstergeler ✅ · M8.4 terminal düzeni ve kısayol ✅ · M8.5 portföy sekmesi ✅ · M8.6 bot, tahmin ve risk panelleri ✅ (M8 ✅) · M11.3 üretici sözleşmesi formu ve ücret ödeme ✅ |
 | `engine/` | Rust eşleştirme motoru (M7, ayrı süreç; [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md)) | M7.3 ✅ |
 | `scripts/` | Geliştirme ortamı script'leri | — |
 | `data/` | Gerçek veri önbelleği (`raw/`), üretilen veri setleri (`datasets/`), model kartları ve geriye dönük tahminler (`ml/`), risk raporları (`risk/`), hasat planı raporları ve koşu sonuçları (`plan/`), borsa ölçüm raporları (`metrics/`); **git'e girmez** (ADR-0003) | — |
@@ -261,7 +261,7 @@ npm run typecheck && npm run lint && npm run format:check && npm test
 npm run e2e                # Playwright: kendi Anvil (8550), citrus_e2e DB, API (8001), motor (8101), `citrus settle` ve Vite (5174) yığınını kurar
 ```
 
-TypeScript 5.9'da sabit: typescript-eslint `<6.1`, openapi-typescript `^5` istiyor. `@playwright/test` 1.64.1'de sabit (1.65.0'ın `playwright-core` paketi npm'de yok); ilk kurulumda `npx playwright install chromium`. E2E Docker'daki Postgres'i, Foundry'yi (`~/.foundry/bin`) ve Rust'ı (`~/.cargo/bin`; motoru `cargo build` ile derler) kullanır; geliştirme yığınına (8545/8000/8100/5173) dokunmaz. Projeler sıralıdır: `exchange` testi `lifecycle`'ın oluşturduğu partiyi kullanır, `terminal` (M8.6) aynı partide gerçek piyasa yapıcı botunu (`citrus bots mm`, hesap 19) bir tur çalıştırır.
+TypeScript 5.9'da sabit: typescript-eslint `<6.1`, openapi-typescript `^5` istiyor. `@playwright/test` 1.64.1'de sabit (1.65.0'ın `playwright-core` paketi npm'de yok); ilk kurulumda `npx playwright install chromium`. E2E Docker'daki Postgres'i, Foundry'yi (`~/.foundry/bin`) ve Rust'ı (`~/.cargo/bin`; motoru `cargo build` ile derler) kullanır; geliştirme yığınına (8545/8000/8100/5173) dokunmaz. Projeler sıralıdır: `exchange` testi `lifecycle`'ın oluşturduğu partiyi kullanır, `terminal` (M8.6) aynı partide gerçek piyasa yapıcı botunu (`citrus bots mm`, hesap 19) bir tur çalıştırır, `agreements` (M11.3) aynı zincirde hibrit bir sezonda ücret ödemesini ve el koymayı dener.
 
 ### Kurallar
 
@@ -273,6 +273,10 @@ TypeScript 5.9'da sabit: typescript-eslint `<6.1`, openapi-typescript `^5` istiy
 - Okuma sorgularının anahtarı `["api", …]` ile başlar; işlem sonrası hepsi yenilenir.
 - Geliştirici hesap seçici (`lib/connectors.ts`) yalnızca chain 31337'de görünür; hesap listesi `/config`'teki senaryo aktörlerinden gelir ve Anvil'in kilidi açık hesaplarını RPC üzerinden kullanır; tarayıcıda özel anahtar yoktur.
 - Rol menüleri yalnızca kolaylıktır (`lib/roles.ts` zincirden okur); yetkiyi kontrat ve API uygular.
+- Üretici sözleşmeleri (M11.3, [ADR-0013](docs/adr/0013-m11-uretici-sozlesmeleri.md)):
+  - **Doğrulama:** `lib/agreement.ts`'teki `validateAgreement`, kontratın `_validateAgreement`'ı ile birebir aynıdır; biri değişirse öteki ve iki taraftaki testler (`agreement.test.ts`, `ProducerAgreements.t.sol`) de değişir.
+  - **Ödeme:** `components/fees.tsx`'teki `PayServiceFees` tek yoldur: SIM onayı (yetiyorsa atlanır) + 50 ağaçlık her parça için bir `payServiceFees`; kesintide `txChecks.feesPaid` ile kaldığı yerden devam eder.
+  - **Durum:** ağacın ücret durumu (`feeStatus`: ödendi / bekliyor / ödenmedi / el kondu) API'deki alanlardan ve sezonun son gününden türetilir; ek sorgu yapılmaz.
 - Borsa (M7.5):
   - **Sorgular:** `["api","exchange",…]` altında. Motor verisi blok taşımadığı için zincir durumu tazelemesine girmez; `lib/engineFeed.ts`'in WebSocket'i (Vite `/engine-ws` → motorun `/ws`, hedef `CITRUS_ENGINE_WS_TARGET`) event'te tazeler, akış yoksa 3 sn'de bir yoklanır.
   - **Emir:** emir imzası bir işlem değildir; `signTypedData` + `POST /exchange/orders`. Onaylar `TxButton` ile verilir.

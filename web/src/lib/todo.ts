@@ -6,13 +6,14 @@
 import type { S } from "./api";
 import { splitClaimables } from "./claims";
 import type { RoleName } from "./roles";
-import { formatKg } from "./units";
+import { formatKg, formatSim } from "./units";
 
 /** "Soon" for products and listings: this many days before the last day, the expiry day included. */
 export const EXPIRY_WARNING_DAYS = 7;
 
 export type TodoKind =
   | "plan-beneficiary"
+  | "pay-fee"
   | "plan-producer"
   | "reports-auditor"
   | "reports-producer"
@@ -98,6 +99,33 @@ export function buildTodos(input: TodoInput): TodoItem[] {
           kind: "plan-beneficiary",
           title: `Hasat günü seçin · ${season.label}`,
           detail: `${count} ağacınızın günü yok`,
+          deadlineDay: season.plan_deadline_day,
+          href: `/seasons/${seasonId}`,
+        },
+        today,
+      ),
+    );
+  }
+
+  // 1b. Beneficiary (M11, ADR-0013): service fees still due while they can be paid (Locked, until the
+  // plan deadline). An unpaid tree's share goes to the producer when its report is approved.
+  const feesBySeason = new Map<number, { trees: number; wei: bigint }>();
+  for (const ts of portfolio.beneficiary_of) {
+    const season = seasonById.get(ts.season_id);
+    const due = BigInt(ts.fee_due_wei);
+    if (!season || due === 0n || season.state !== "Locked" || today > season.plan_deadline_day) continue;
+    const sum = feesBySeason.get(ts.season_id) ?? { trees: 0, wei: 0n };
+    feesBySeason.set(ts.season_id, { trees: sum.trees + 1, wei: sum.wei + due });
+  }
+  for (const [seasonId, { trees, wei }] of feesBySeason) {
+    const season = seasonById.get(seasonId)!;
+    items.push(
+      item(
+        {
+          id: `pay-fee:${seasonId}`,
+          kind: "pay-fee",
+          title: `Hizmet bedelini ödeyin · ${season.label}`,
+          detail: `${trees} ağaç · ${formatSim(wei)}`,
           deadlineDay: season.plan_deadline_day,
           href: `/seasons/${seasonId}`,
         },

@@ -4,12 +4,22 @@ import { useConnection } from "wagmi";
 
 import { BuyListing, ListForSale } from "../components/actions";
 import { Legend, seriesColor } from "../components/charts";
+import { FeeStatusLabel } from "../components/fees";
 import { HistoryCard } from "../components/history";
 import { Address, Badge, Card, Empty, QueryView, Row, Sim, TableScroll } from "../components/ui";
 import { TreeValuation, TreeValueCell } from "../components/valuation";
 import type { S } from "../lib/api";
 import { devAccountByKey } from "../lib/connectors";
-import { ALIVE, useFarmOperations, useListings, useTree, useTreeValues, useTrees } from "../lib/queries";
+import {
+  ALIVE,
+  useFarmOperations,
+  useListings,
+  useSeasons,
+  useTree,
+  useTreeValues,
+  useTrees,
+} from "../lib/queries";
+import { feeStatus } from "../lib/agreement";
 import { formatSim } from "../lib/units";
 import { useSimCalendar } from "../lib/time";
 
@@ -147,7 +157,9 @@ export function TreeDetail() {
   const ops = useFarmOperations(treeId);
   const listings = useListings({ status: ALIVE, asset_type: "Tree", token: treeId });
   const { address } = useConnection();
-  const { formatDay } = useSimCalendar();
+  const { formatDay, today } = useSimCalendar();
+  const seasons = useSeasons();
+  const seasonById = new Map((seasons.data ?? []).map((s) => [s.season_id, s]));
 
   return (
     <QueryView query={tree}>
@@ -194,6 +206,17 @@ export function TreeDetail() {
                             ? formatDay(s.harvest_day)
                             : "Hasat günü seçilmedi"}
                         </div>
+                        {BigInt(s.fee_wei) > 0n && seasonById.get(s.season_id) && (
+                          <div className="mt-1 text-xs">
+                            Hizmet bedeli <Sim wei={s.fee_wei} />:{" "}
+                            <FeeStatusLabel
+                              status={feeStatus(s, seasonById.get(s.season_id)!, today)}
+                              payer={s.fee_payer}
+                              beneficiary={s.beneficiary}
+                              forfeitedGrams={s.forfeited_grams}
+                            />
+                          </div>
+                        )}
                       </li>
                     ))}
                   </ul>

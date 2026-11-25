@@ -2,6 +2,7 @@ import { Link } from "react-router";
 import { useConnection } from "wagmi";
 
 import { TodoPanel } from "../components/Todo";
+import { PayServiceFees } from "../components/fees";
 import { ClaimAll, ClaimButton, ListForSale, SellerControls, SellToHal } from "../components/actions";
 import {
   Badge,
@@ -17,8 +18,9 @@ import {
 } from "../components/ui";
 import { devAccountFor } from "../lib/connectors";
 import { splitClaimables } from "../lib/claims";
-import { useLots, usePortfolio } from "../lib/queries";
-import { formatKg, formatSimPerKg } from "../lib/units";
+import { useLots, usePortfolio, useServiceFees } from "../lib/queries";
+import { daysLeftText } from "../lib/todo";
+import { formatKg, formatSim, formatSimPerKg } from "../lib/units";
 import { useSimCalendar } from "../lib/time";
 
 export function Dashboard() {
@@ -155,6 +157,8 @@ export function Dashboard() {
                   )}
                 </Card>
 
+                <ServiceFeesCard address={address} />
+
                 <Card title="Ağaçlarım ve sezon haklarım">
                   {p.trees.length === 0 && p.beneficiary_of.length === 0 ? (
                     <Empty>
@@ -247,5 +251,67 @@ export function Dashboard() {
         }}
       </QueryView>
     </>
+  );
+}
+
+/**
+ * M11 (K11): service fees of fixed-fee and hybrid seasons, apart from the positions' P/L (a fee is a
+ * season cost, not the cost of a lot). Shown only when the account has fee-bearing trees.
+ */
+function ServiceFeesCard({ address }: { address: string | undefined }) {
+  const fees = useServiceFees(address);
+  const { formatDay } = useSimCalendar();
+  const seasons = fees.data ?? [];
+  if (seasons.length === 0) return null;
+  const paid = seasons.reduce((sum, s) => sum + BigInt(s.paid_wei), 0n);
+  return (
+    <Card title="Hizmet bedellerim">
+      <ul className="space-y-3 text-sm">
+        {seasons.map((s) => {
+          const forfeited = s.trees.filter((t) => t.forfeited_grams != null);
+          const unpaid = s.trees.filter((t) => BigInt(t.fee_due_wei) > 0n);
+          return (
+            <li key={s.season_id} className="space-y-1">
+              <div>
+                <Link className="font-medium text-brand-700" to={`/seasons/${s.season_id}`}>
+                  Sezon #{s.season_id} · {s.label}
+                </Link>{" "}
+                <span className="text-stone-500">· ağaç başına {formatSim(s.fee_wei)}</span>
+              </div>
+              <div className="text-stone-600">
+                Ödenen {formatSim(s.paid_wei)}
+                {unpaid.length > 0 && ` · ödenecek ${unpaid.length} ağaç, ${formatSim(s.due_wei)}`}
+                {forfeited.length > 0 && (
+                  <span className="text-red-700">
+                    {" "}
+                    · {forfeited.length} ağacın payı üreticiye geçti (
+                    {formatKg(forfeited.reduce((sum, t) => sum + (t.forfeited_grams ?? 0), 0))})
+                  </span>
+                )}
+              </div>
+              {s.payable && unpaid.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-xs text-stone-500">
+                    Son gün {formatDay(s.plan_deadline_day)} · {daysLeftText(s.days_left)}
+                  </div>
+                  <PayServiceFees
+                    seasonId={s.season_id}
+                    trees={s.trees.map((t) => ({
+                      tree_id: t.tree_id,
+                      fee_wei: s.fee_wei,
+                      fee_due_wei: t.fee_due_wei,
+                      fee_paid: t.fee_payer != null,
+                    }))}
+                  />
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="mt-3 border-t border-stone-100 pt-3 text-sm">
+        Sözleşme ücretleri · toplam ödenen <strong>{formatSim(paid)}</strong>
+      </p>
+    </Card>
   );
 }

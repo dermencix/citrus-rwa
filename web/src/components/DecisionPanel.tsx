@@ -5,6 +5,7 @@ import { TxButton } from "./TxButton";
 import { LineChart } from "./charts";
 import { FAMILY_LABEL, FORECAST_REASON, ForecastNote, forecastBand, milliSimPerKg } from "./forecast";
 import { Badge, Card, Empty, Row, TableScroll, treeLabel } from "./ui";
+import { chargesFee, feeTotals } from "../lib/agreement";
 import type { S } from "../lib/api";
 import { useContracts } from "../lib/config";
 import {
@@ -454,6 +455,7 @@ export function DecisionPanel({
           {plan?.as_of_day != null && ")"} itibarıyla bilinen fiyat ve hava geçmişiyle hesaplandı. Fiyat ve
           verim simülasyonun içinde gerçek bir yılın tekrarı; kayıp kuralları doğrulanmamış.
         </p>
+        <FeeLine season={season} mine={mine} formatDay={formatDay} />
 
         <Section title="Hasat önerisi" hint="Beklenen değer − λ · CVaR, hasat günlere bölünerek">
           {!plan || !plan.enabled ? (
@@ -487,5 +489,30 @@ export function DecisionPanel({
         </Section>
       </div>
     </Card>
+  );
+}
+
+/** K14 (ADR-0013): the service fee is a sunk cost by the time days are chosen; shown, not optimized. */
+function FeeLine({
+  season,
+  mine,
+  formatDay,
+}: {
+  season: S["SeasonOut"];
+  mine: S["TreeSeasonOut"][];
+  formatDay: (day: number) => string;
+}) {
+  if (!season.agreement || !chargesFee(season.agreement.kind)) return null;
+  const owing = mine.filter((t) => BigInt(t.fee_wei) > 0n);
+  if (owing.length === 0) return null;
+  const { unpaid } = feeTotals(owing);
+  return (
+    <p className="text-sm text-stone-600">
+      Hizmet bedeli:{" "}
+      {unpaid.length === 0
+        ? "ödendi"
+        : `${unpaid.length} ağaç ödenmedi · son gün ${formatDay(season.plan_deadline_day)}`}
+      . Ücret batık maliyettir; önerilen günleri değiştirmez.
+    </p>
   );
 }

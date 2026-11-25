@@ -22,15 +22,15 @@ const season = (
   ...extra,
 });
 
-const treeSeason = (seasonId: number, treeId: number, planned: boolean) => ({
+const treeSeason = (seasonId: number, treeId: number, planned: boolean, feeDueWei = "0") => ({
   season_id: seasonId,
   tree_id: treeId,
   beneficiary: ME,
   planned,
   harvest_day: planned ? 70 : null,
   latest_report_id: null,
-  fee_wei: "0",
-  fee_due_wei: "0",
+  fee_wei: feeDueWei,
+  fee_due_wei: feeDueWei,
   fee_paid: false,
   fee_payer: null,
   forfeited_grams: null,
@@ -65,6 +65,40 @@ function input(extra: Partial<TodoInput> = {}, roles: RoleName[] = []): TodoInpu
 }
 
 const kinds = (i: TodoInput) => buildTodos(i).map((t) => t.kind);
+
+describe("beneficiary: service fees (M11)", () => {
+  const FEE = (50n * 10n ** 18n).toString();
+  const data = (s: TodoInput["seasons"][number], fees: string[]) =>
+    input({
+      seasons: [s],
+      portfolio: {
+        lots: [],
+        claimables: [],
+        listings: [],
+        beneficiary_of: fees.map((fee, i) => treeSeason(1, i + 1, true, fee)),
+      },
+    });
+
+  it("asks to pay what is still due, with the plan deadline", () => {
+    const [todo] = buildTodos(data(season(1), [FEE, FEE, "0"]));
+    expect(todo).toMatchObject({
+      kind: "pay-fee",
+      title: "Hizmet bedelini ödeyin · 2026/27",
+      detail: "2 ağaç · 100 SIM",
+      deadlineDay: 55,
+      daysLeft: 5,
+      href: "/seasons/1",
+      action: true,
+    });
+  });
+
+  it("is gone after the deadline, once paid, or outside Locked", () => {
+    expect(kinds({ ...data(season(1), [FEE]), today: 55 })).toEqual(["pay-fee"]);
+    expect(kinds({ ...data(season(1), [FEE]), today: 56 })).toEqual([]);
+    expect(kinds(data(season(1), ["0", "0"]))).toEqual([]);
+    expect(kinds(data(season(1, { state: "Harvesting" }), [FEE]))).toEqual([]);
+  });
+});
 
 describe("beneficiary: unplanned trees", () => {
   const data = (s: TodoInput["seasons"][number], planned = false) =>

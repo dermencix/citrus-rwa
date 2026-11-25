@@ -3,9 +3,12 @@ import { Link, useParams } from "react-router";
 import { useConnection } from "wagmi";
 
 import { DecisionPanel } from "../components/DecisionPanel";
+import { FeeStatusLabel, PayServiceFees } from "../components/fees";
 import { TxButton } from "../components/TxButton";
 import { Address, Card, Empty, QueryView, Row, StatusBadge, treeLabel, TableScroll } from "../components/ui";
+import { agreementText, chargesFee, feePayable, feeStatus, feeTotals } from "../lib/agreement";
 import type { S } from "../lib/api";
+import { daysLeftText } from "../lib/todo";
 import { useContracts } from "../lib/config";
 import {
   useCrops,
@@ -18,7 +21,7 @@ import {
   useSeasons,
 } from "../lib/queries";
 import { useSimCalendar } from "../lib/time";
-import { formatKg } from "../lib/units";
+import { formatKg, formatSim } from "../lib/units";
 import { txStep } from "../lib/useTx";
 
 export const SEASON_STEPS = ["Open", "Snapshotting", "Locked", "Harvesting", "Finalized"] as const;
@@ -211,6 +214,7 @@ export function SeasonDetail() {
           mine.flatMap((t) => (t.planned && t.harvest_day != null ? [t.harvest_day] : [])),
         );
         const reportByTree = new Map((reports.data ?? []).map((r) => [r.tree_id, r]));
+        const feeSeason = Boolean(s.agreement && chargesFee(s.agreement.kind));
         return (
           <>
             <div className="flex flex-wrap items-center gap-3">
@@ -233,11 +237,9 @@ export function SeasonDetail() {
                   <Row label="Üretici">
                     <Address value={s.producer} you={address} />
                   </Row>
-                  {s.agreement && (
-                    <Row label="Sözleşme">
-                      Hasat paylaşımı · hak sahibi %{s.agreement.beneficiary_share_bps / 100}, üretici %
-                      {100 - s.agreement.beneficiary_share_bps / 100}
-                    </Row>
+                  {s.agreement && <Row label="Sözleşme">{agreementText(s.agreement)}</Row>}
+                  {s.agreement && chargesFee(s.agreement.kind) && (
+                    <Row label="Hizmet bedeli son günü">{formatDay(s.plan_deadline_day)}</Row>
                   )}
                 </dl>
               </Card>
@@ -319,6 +321,10 @@ export function SeasonDetail() {
               </div>
             </div>
 
+            {s.agreement && chargesFee(s.agreement.kind) && address && (
+              <ServiceFeeCard season={s} mine={mine} today={today} formatDay={formatDay} />
+            )}
+
             <DecisionPanel
               season={s}
               plan={plan.data}
@@ -343,6 +349,7 @@ export function SeasonDetail() {
                             <th>Ağaç</th>
                             <th>Hak sahibi</th>
                             <th>Hasat günü</th>
+                            {feeSeason && <th>Hizmet bedeli</th>}
                             <th>Rapor</th>
                           </tr>
                         </thead>
@@ -360,6 +367,16 @@ export function SeasonDetail() {
                                   <Address value={t.beneficiary} you={address} />
                                 </td>
                                 <td>{t.planned && t.harvest_day != null ? formatDay(t.harvest_day) : "—"}</td>
+                                {feeSeason && (
+                                  <td>
+                                    <FeeStatusLabel
+                                      status={feeStatus(t, s, today)}
+                                      payer={t.fee_payer}
+                                      beneficiary={t.beneficiary}
+                                      forfeitedGrams={t.forfeited_grams}
+                                    />
+                                  </td>
+                                )}
                                 <td>
                                   {report ? (
                                     <span className="flex items-center gap-2">
@@ -383,5 +400,64 @@ export function SeasonDetail() {
         );
       }}
     </QueryView>
+  );
+}
+
+/** The account's own service fees in a fixed-fee or hybrid season (M11, ADR-0013). */
+function ServiceFeeCard({
+  season,
+  mine,
+  today,
+  formatDay,
+}: {
+  season: S["SeasonOut"];
+  mine: S["TreeSeasonOut"][];
+  today: number;
+  formatDay: (day: number) => string;
+}) {
+  const owing = mine.filter((t) => BigInt(t.fee_wei) > 0n);
+  if (season.state === "Open" || season.state === "Snapshotting") {
+    return (
+      <Card title="Hizmet bedeli">
+        <p className="text-sm text-stone-500">
+          Hizmet bedeli snapshot'tan sonra, plan son gününe ({formatDay(season.plan_deadline_day)}) kadar
+          ödenir.
+        </p>
+      </Card>
+    );
+  }
+  if (owing.length === 0) return null;
+  const { unpaid, due, paid } = feeTotals(owing);
+  const payable = feePayable(season, today);
+  const forfeited = owing.filter((t) => t.forfeited_grams != null).length;
+  return (
+    <Card title="Hizmet bedeli">
+      <div className="space-y-3 text-sm">
+        <dl className="space-y-2">
+          <Row label="Ağaç başına">{formatSim(season.agreement!.fixed_fee_wei)}</Row>
+          <Row label="Ödenen">{formatSim(paid)}</Row>
+          {unpaid.length > 0 && (
+            <Row label="Ödenecek">
+              {unpaid.length} ağaç · {formatSim(due)}
+            </Row>
+          )}
+        </dl>
+        {payable && unpaid.length > 0 && (
+          <>
+            <p className="text-stone-600">
+              Son gün {formatDay(season.plan_deadline_day)} · {daysLeftText(season.plan_deadline_day - today)}
+              . Son güne kadar ödenmeyen ağacın payı, rapor onayında üreticiye geçer.
+            </p>
+            <PayServiceFees seasonId={season.season_id} trees={owing} />
+          </>
+        )}
+        {!payable && unpaid.length > 0 && forfeited < unpaid.length && (
+          <p className="rounded-md bg-amber-50 p-2 text-amber-800">
+            Ödeme süresi doldu: {unpaid.length - forfeited} ağacın payı, rapor onayında üreticiye geçecek.
+          </p>
+        )}
+        {unpaid.length === 0 && <p className="text-leaf-700">Bu sezonun hizmet bedellerinin hepsi ödendi.</p>}
+      </div>
+    </Card>
   );
 }
