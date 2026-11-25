@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {CitrusTestBase} from "./utils/CitrusTestBase.sol";
 import {SimClock} from "../src/SimClock.sol";
 import {MockSIM} from "../src/MockSIM.sol";
@@ -33,9 +34,11 @@ contract HardeningTest is CitrusTestBase {
         vm.expectRevert(CitrusHarvestToken.ZeroAddress.selector);
         new CitrusHarvestToken(admin, ISimClock(address(0)), "");
         vm.expectRevert(CitrusSeasonManager.ZeroAddress.selector);
-        new CitrusSeasonManager(admin, clock, ICitrusTreeNFT(address(0)), harvest);
+        new CitrusSeasonManager(admin, clock, ICitrusTreeNFT(address(0)), harvest, sim);
         vm.expectRevert(CitrusSeasonManager.ZeroAddress.selector);
-        new CitrusSeasonManager(admin, clock, trees, ICitrusHarvestToken(address(0)));
+        new CitrusSeasonManager(admin, clock, trees, ICitrusHarvestToken(address(0)), sim);
+        vm.expectRevert(CitrusSeasonManager.ZeroAddress.selector);
+        new CitrusSeasonManager(admin, clock, trees, harvest, IERC20(address(0)));
         vm.expectRevert(CitrusMarketplace.ZeroAddress.selector);
         new CitrusMarketplace(address(0), clock, sim, trees, harvest, treasury, 100);
         vm.expectRevert(CitrusMarketplace.ZeroAddress.selector);

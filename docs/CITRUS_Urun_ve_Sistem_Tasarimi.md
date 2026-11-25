@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.32 (M11 üretici sözleşmeleri planı)  
+**Sürüm:** 0.33 (M11.1 sabit ücretli ve hibrit sözleşme kontratı)  
 **Tarih:** 25 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -139,15 +139,21 @@ Hasat günü **snapshot'tan sonra**, yalnızca o sezonun hak sahibi tarafından 
 
 Ürünün üretici ile hak sahibi arasında nasıl paylaşılacağı **sabit kodlanmaz**; her bahçe-sezon için bir **üretici sözleşmesi** tanımlanır.
 
-| Sözleşme türü | Üreticinin kazancı | v0.1 |
+| Sözleşme türü | Üreticinin kazancı | Durum |
 |---|---|---|
-| **Hasat paylaşımı** (ortakçılık) | Ürünün belirli yüzdesi | ✅ Uygulanır |
-| **Sabit hizmet ücreti** | Sezonluk SIM bakım bedeli | ⏳ Sonraki sürüm |
-| **Hibrit** | Daha düşük sabit ücret + ürün payı | ⏳ Sonraki sürüm |
+| **Hasat paylaşımı** (ortakçılık) | Ürünün belirli yüzdesi | ✅ v0.1 |
+| **Sabit hizmet ücreti** | Ağaç başına sezonluk SIM bakım bedeli; ürünün tamamı hak sahibine | Kontrat ✅ M11.1; arayüz ve simülasyon M11.2–M11.4 |
+| **Hibrit** | Daha düşük sabit ücret + ürün payı | Kontrat ✅ M11.1; arayüz ve simülasyon M11.2–M11.4 |
 
 - v0.1 varsayılanı: hak sahibine %70, üreticiye %30 (`beneficiaryShareBps = 7000`). Değer sezon açılırken parametre olarak verilir.
-- Yuvarlama: `hakSahibi = floor(gram × bps / 10000)`, `üretici = gram − hakSahibi`. Toplam her zaman onaylanan grama eşittir.
+- Yuvarlama: `hakSahibi = floor(gram × bps / 10000)`, `üretici = gram − hakSahibi`. Toplam her zaman onaylanan grama eşittir. Bu bölme üç türde de aynıdır.
 - Sözleşme snapshot başladıktan sonra değiştirilemez.
+- Ücret kuralları (M11, [ADR-0013](adr/0013-m11-uretici-sozlesmeleri.md)):
+  - **Tür sınırları:** sabit ücrette pay tam %100; hibritte pay %0 ile %100 arasında (uçlar hariç); ikisinde de ücret > 0. Hasat paylaşımında ücret 0.
+  - **Ödeme:** ağaç başına, sezon `Locked` iken plan son günü dahil (`payServiceFees`, yalnızca toplu). Herkes ödeyebilir; SIM doğrudan üreticiye gider, kontrat SIM tutmaz.
+  - **Üreticinin kendi ağacı:** ücret yok.
+  - **Ödenmezse:** ağacın raporu onaylanınca hak sahibinin payı da üreticiye yazılır (`ShareForfeited`).
+  - **İade yok:** hasat 0 g olsa ya da parti süresi dolsa da ücret geri ödenmez.
 
 Ekonominin sağlıklı olup olmadığı tek bir orana değil şu sorulara bağlıdır:
 
@@ -554,9 +560,16 @@ Borsa (M7, [ADR-0009](adr/0009-m7-spot-borsa-tasarimi.md); M7.2'de `CitrusSpotSe
 29. (M7.2) Aynı trader'ın iki emri birbiriyle uzlaşmaz (`SelfTrade`).
 30. (M7.2) postOnly emir hiçbir dolumda taker olamaz; böylece ona hiçbir zaman komisyon yazılmaz (`PostOnlyTaker`).
 
+Üretici sözleşmeleri (M11, [ADR-0013](adr/0013-m11-uretici-sozlesmeleri.md); M11.1'de `ProducerAgreements.t.sol` birim ve fuzz, `PlanningInvariants.t.sol` hibrit sezonda invariant testleriyle denendi):
+
+31. Bir ağaç-sezonun hizmet ücreti en çok bir kez ödenir. Ödenen tutar o sezonun `fixedFeeWei`'sine eşittir ve sezonun üreticisine gider.
+32. Ücret yalnızca ücretli bir sezonda (sabit ücret ya da hibrit), `Locked` iken ve `planDeadlineDay`'e kadar (dahil) ödenebilir. Üreticinin kendi ağacı için ödenmez.
+33. Ödemede `ödeyenin kaybı = üreticinin kazancı`. Sezon yöneticisi SIM tutmaz (bakiyesi daima 0); yeni SIM yaratılmaz.
+34. Ücretli sezonda ücreti ödenmemiş (`feeDue > 0`: hak sahibi üretici değil) bir ağacın raporu onaylanınca hak sahibine 0 g, üreticiye bütün gram yazılır ve tam bir `ShareForfeited` yayılır. Toplam yine onaylanan grama eşittir (#5).
+
 **Test stratejisi:** Normal akış testleri, yetkisiz işlem testleri, uç durumlar (0 g hasat, hiç gün seçmeyen hak sahibi, ERC-1155 kabul etmeyen alıcı, bayat ilan), Foundry fuzz ve invariant testleri, Playwright E2E.
 
-Planlama dizileri için ayrı bir invariant paketi (`PlanningInvariants.t.sol`: tekil ve toplu planlama, takas, üretici atamaları, rapor, onay, tekil ve toplu claim karışık; kapasite, sayaç tutarlılığı, hak sahipleri, gram korunumu) ve tekil ile toplu yolların eşdeğerlik fuzz testleri (`BatchEquivalence.t.sol`) vardır. Tekil ve toplu işlemlerin gas'ı `snapshots/BatchGas.json`'da takip edilir ([gas ölçümleri](research/gaz-olcumleri.md)).
+Planlama dizileri için ayrı bir invariant paketi (`PlanningInvariants.t.sol`: tekil ve toplu planlama, takas, üretici atamaları, hizmet ücreti ödemeleri, rapor, onay, tekil ve toplu claim karışık; kapasite, sayaç tutarlılığı, hak sahipleri, gram korunumu, ücret ve el koyma; hasat paylaşımlı ve hibrit sezonda) ve tekil ile toplu yolların eşdeğerlik fuzz testleri (`BatchEquivalence.t.sol`) vardır. Tekil ve toplu işlemlerin gas'ı `snapshots/BatchGas.json`'da takip edilir ([gas ölçümleri](research/gaz-olcumleri.md)).
 
 ---
 
@@ -1060,7 +1073,7 @@ Eski kayıtta M9 bütün v0.5'i (forward, futures, teminat, hedge, üretici söz
 
 | Adım | Kapsam | Test |
 |---|---|---|
-| M11.1 | Kontrat: `FixedFee` ve `Hybrid` doğrulaması; sezon yöneticisine SIM; ağaç başına ücret, `payServiceFees` (yalnızca toplu, `Locked` iken plan son gününe kadar, doğrudan üreticiye); ödenmeyen ağacın payı onayda üreticiye (`ShareForfeited`); yeni invariant'lar, gas | Ücret doğru alınıyor, ödenmezse ürün doğru gidiyor, toplamlar korunuyor mu? |
+| M11.1 ✅ | Kontrat ([ADR-0013](adr/0013-m11-uretici-sozlesmeleri.md)): `FixedFee` ve `Hybrid` doğrulaması; sezon yöneticisine SIM; ağaç başına ücret, `payServiceFees` (yalnızca toplu, `Locked` iken plan son gününe kadar, doğrudan üreticiye); ödenmeyen ağacın payı onayda üreticiye (`ShareForfeited`); yeni invariant'lar, gas | Ücret doğru alınıyor, ödenmezse ürün doğru gidiyor, toplamlar korunuyor mu? |
 | M11.2 | Indexer, `verify`, API: iki olayın handler'ı, `spend_allowance`, ağaç-sezon ücret durumu, hesabın ödenecek ücretleri, para arzında ücret satırı | Zincirdeki ücret ve el koyma birebir projekte ediliyor mu? |
 | M11.3 | Web: sezon formunda tür seçici, ücret ödeme (onay + toplu ödeme), el koyma etiketi, yapılacaklar uyarısı; E2E | Kullanıcı ücreti görüp zamanında ödeyebiliyor mu? |
 | M11.4 | Simulate ve değerleme: senaryoda üç tür, deterministik ödeme, değerlemede ücret; ücretli sezon yoksa hash'ler aynı | Senaryo yeni türleri oynuyor, eski hash'ler aynı mı? |
@@ -1307,3 +1320,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.30 | 24 Kasım 2026 | M8.6 bot, tahmin ve risk panelleri; M8 tamam: aktör türü (`actors.kind`), defterde piyasa yapıcı seviyeleri (`mm_grams`), bantta bot rozeti, piyasa yapıcı uyumu ("yalnız ölçülür"), "botlar ne görüyor" (`/exchange/signals`, `expectation`), M6.2 risk şeridi (`today_week`), dürüstlük etiketleri sözlüğü, E2E terminal senaryosu; ADR-0012 |
 | 0.31 | 25 Kasım 2026 | M8 sonrası yol haritası (§13, §13.1.4): eski M9 (bütün v0.5) bölündü; M9 ürün piyasası ve forward, M10 futures ve risk motoru, M11 üretici sözleşme türleri, M12 otonom ajanlar ve backtest, M13 çoklu bahçe; cila hattı (landing, tasarım, bakım, M8.7+, testnet). Sıra M11 → M9 → M10 → M12 → M13. Kullanıcının devrettiği kararlar (§19): nakit uzlaşma imzalı Hal referansına göre, M9 forward'ı kullanıcılar arası tam teminatlı (merkezi karşı taraf M10'da), standart ürün = ürün × kalite × aylık vade, M11 M9'dan önce |
 | 0.32 | 25 Kasım 2026 | M11 planı (§13.1.4): M11.1 kontrat, M11.2 indexer ve API, M11.3 web, M11.4 simulate ve değerleme, M11.5 karşılaştırma; sabit ücretli ve hibrit sözleşme kuralları kullanıcının devrettiği kararla (§19); araştırma notu `m11-uretici-sozlesmeleri.md` |
+| 0.33 | 25 Kasım 2026 | M11.1 kontrat ([ADR-0013](adr/0013-m11-uretici-sozlesmeleri.md)): `CitrusSeasonManager` sabit ücretli ve hibrit sözleşmeleri kabul eder; kurucuya SIM, ağaç başına `payServiceFees` (yalnızca toplu, `Locked` iken plan son gününe kadar, doğrudan üreticiye), `feeDue`, ödenmeyen ağacın payının onayda üreticiye geçmesi (`ShareForfeited`). §4.6 tablo ve ücret kuralları, §8.5 #31–#34, §13.1.4 M11.1 ✅. |

@@ -1,6 +1,8 @@
 # M11: üretici sözleşme türleri
 
-**Durum:** araştırma ve plan; kod yok. Kararlar kullanıcının devrettiği yetkiyle bu notta verildi (§6). Uygulama M11.1 ile başlar, ADR-0013 orada bu nottaki kararlarla yazılır.
+**Durum:** M11.1 (kontrat) ✅, [ADR-0013](../adr/0013-m11-uretici-sozlesmeleri.md) yazıldı; M11.2–M11.5 sırada. Kararlar kullanıcının devrettiği yetkiyle bu notta verildi (§6). M11.1 uygulamasında iki küçük karar eklendi:
+- `feeDue` saatten bağımsızdır; onayda el koymanın tek koşulu `feeDue > 0`.
+- El koyma olayı 0 g raporda da yayılır (gram 0).
 **Tarih:** 25 Kasım 2026.
 **Kapsam:** tasarım dokümanı §4.6'nın iki ertelenen türü: sabit hizmet ücreti ve hibrit. Mevcut hasat paylaşımının (`harvest_share`, %70 hak sahibine) yanına gelir (§13.1.4, sıra M11 → M9 → M10 → M12 → M13).
 

@@ -55,7 +55,7 @@ contract DeployLocal is Script {
         CitrusTreeNFT trees = new CitrusTreeNFT(admin, "http://localhost:8000/metadata/v1/trees/");
         CitrusHarvestToken harvest =
             new CitrusHarvestToken(admin, clock, "http://localhost:8000/metadata/v1/lots/{id}.json");
-        CitrusSeasonManager seasons = new CitrusSeasonManager(admin, clock, trees, harvest);
+        CitrusSeasonManager seasons = new CitrusSeasonManager(admin, clock, trees, harvest, sim);
         CitrusMarketplace market = new CitrusMarketplace(admin, clock, sim, trees, harvest, treasury, FEE_BPS);
         // Deployed last so the six addresses above stay the same as before the Hal existed.
         // It needs no roles on the harvest token: sellers approve it as an operator to burn.

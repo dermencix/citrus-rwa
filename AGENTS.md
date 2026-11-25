@@ -12,7 +12,7 @@ Citrus, eğitim amaçlı bir tarımsal dijital ikiz + blockchain + emtia piyasas
 
 | Klasör | İçerik | Durum |
 |---|---|---|
-| `contracts/` | Foundry projesi (Solidity) | M1 ✅ · `HalBuyer` M4 ✅ · `CitrusPriceFeed` M5 ✅ · `CitrusSpotSettlement` M7.2 ✅ |
+| `contracts/` | Foundry projesi (Solidity) | M1 ✅ · `HalBuyer` M4 ✅ · `CitrusPriceFeed` M5 ✅ · `CitrusSpotSettlement` M7.2 ✅ · üretici sözleşmeleri M11.1 ✅ |
 | `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı + ağaç değerlemesi (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ · ağaç değerlemesi ✅ · M7.2 borsa indexing ✅ · M7.4 borsa entegrasyonu ✅ · M7.6.1 piyasa yapıcı ✅ · M7.6.2 trader botları ✅ · M7.6.3 piyasa ölçümleri ✅ · M7.6.4 entegrasyon ve stres ✅ · M8.1 terminal piyasa verisi ✅ · M8.5 portföy ✅ · M8.6 bot sinyalleri ✅ |
 | `scenarios/` | Senaryo YAML dosyaları: `kumluca-2026` (M1 akışı, tek ağaç), `kumluca-100` (M4 simülasyonu), `kumluca-100-exchange` (kumluca-100 + borsa, M7.6.4); `bots/` borsa botu config'leri (`dev.yaml` filo, `sandbox.yaml` kum havuzu, `stress/` stres seti) | — |
 | `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ · M7.5 borsa arayüzü ✅ · M8.2 fiyat grafiği ✅ · M8.3 göstergeler ✅ · M8.4 terminal düzeni ve kısayol ✅ · M8.5 portföy sekmesi ✅ · M8.6 bot, tahmin ve risk panelleri ✅ (M8 ✅) |
@@ -92,6 +92,7 @@ Bağımlılıklar `contracts/lib/` altında git submodule olarak sabit sürümde
 - Yeni bir invariant eklenirse tasarım dokümanı §8.5'e de yazılır.
 - Tekil bir fonksiyonun toplu karşılığı varsa (`chooseHarvestDay(s)`, `producerSetHarvestDay(s)`, `claim`/`claimBatch`) birinde yapılan davranış değişikliği ötekine de uygulanır; `BatchEquivalence.t.sol` ve `PlanningInvariants.t.sol` bunu yakalar. Gas'ı etkileyen değişiklikte `BatchGas` yeniden koşulup `snapshots/BatchGas.json` commit edilir.
 - Borsa emri (EIP-712 `Order`) değişirse ortak vektör `contracts/test/vectors/spot_order.json` yeniden üretilir; Solidity (`SpotOrderVector.t.sol`), Python (`tests/unit/test_spot_order.py`), TS (`web/src/lib/spotOrder.test.ts`) ve Rust (`engine/tests/vector.rs`) testleri aynı değerleri bekler. `CitrusSpotSettlement`'ta gas'ı etkileyen değişiklikte `SpotGas` yeniden koşulup `snapshots/SpotGas.json` commit edilir.
+- Üretici sözleşmeleri ([ADR-0013](docs/adr/0013-m11-uretici-sozlesmeleri.md)): hizmet ücreti yalnızca toplu `payServiceFees` ile ödenir (tekil eşi yoktur). Onayda el koymanın tek koşulu `feeDue > 0`'dır; ödeme ya da el koyma kuralı değişirse `ProducerAgreements.t.sol` ve `PlanningInvariants.t.sol`'deki ücret ghost'ları da değişir, `BatchGas` yeniden koşulur.
 
 ### Bitti tanımı
 
@@ -155,7 +156,7 @@ Ayarlar `CITRUS_` önekli ortam değişkenleriyle veya `backend/.env` ile deği�
 
 - Mimari: [ADR-0001](docs/adr/0001-indexer-projeksiyon-modeli.md). Projeksiyon tablolarını (`PROJECTION_TABLES`) yalnızca projector yazar; API asla yazmaz.
 - Handler'lar yalnızca event'i ve projeksiyon tablolarını okur, zinciri asla okumaz (rebuild deterministik kalmalı).
-- Kontrata yeni bir event eklenirse handler'ı ve `verify` kapsamı da eklenir; ardından `citrus sync-abis` çalıştırılır. Bilerek izlenmeyen event'ler gerekçesiyle `handlers.IGNORED_EVENTS`'e yazılır. Ne handler'ı ne de bu listede kaydı olan bir event'te projector durur (`UnhandledEvent`), ABI'nin çözemediği bir log'da ingest durur (`UnknownEvent`); veri sessizce atlanmaz.
+- Kontrata yeni bir event eklenirse handler'ı ve `verify` kapsamı da eklenir; ardından `citrus sync-abis` çalıştırılır. Bilerek izlenmeyen event'ler gerekçesiyle `handlers.IGNORED_EVENTS`'e yazılır. Ne handler'ı ne de bu listede kaydı olan bir event'te projector durur (`UnhandledEvent`), ABI'nin çözemediği bir log'da ingest durur (`UnknownEvent`); veri sessizce atlanmaz. Geçici istisna: `ServiceFeePaid` ve `ShareForfeited` (M11.1) handler'ları M11.2'de yazılana kadar listededir; M11.2 onları listeden çıkarır.
 - Başlangıç kontrolü (`citrus/indexer/checks.py`): deploy dosyası (varlığı, chain id'si, adreslerde kod), node'un chain id'si, ABI'lerin `contracts/out` ile ve handler'larla uyumu. `citrus index`, `index-rebuild` ve `verify` ölümcül bir sorunda exit 1 ile durur; API sorunları açılışta loglar ve `/health`'te (`degraded`) gösterir, okumaya devam eder. API deploy dosyasını değişiklik zamanına göre yeniden okur.
 - Şema değişikliği = yeni Alembic migration (`uv run alembic revision --autogenerate -m "..."`).
 - Backend özel anahtar tutmaz ve API işlem göndermez; yetki zincirdeki rollerden (`role_assignments`) okunur.

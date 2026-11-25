@@ -28,6 +28,7 @@ abstract contract CitrusTestBase is Test {
     uint32 internal constant SHELF_LIFE = 30;
 
     uint256 internal constant SIM = 1e18;
+    uint256 internal constant FEE = 100 * SIM; // per-tree service fee of the fee-season helpers
 
     // Role ids as constants: reading them via external getters right after vm.prank would consume the prank.
     bytes32 internal constant MINTER_ROLE = keccak256("MINTER_ROLE");
@@ -59,7 +60,7 @@ abstract contract CitrusTestBase is Test {
         sim = new MockSIM(admin);
         trees = new CitrusTreeNFT(admin, "http://localhost:8000/metadata/v1/trees/");
         harvest = new CitrusHarvestToken(admin, clock, "http://localhost:8000/metadata/v1/lots/{id}.json");
-        seasons = new CitrusSeasonManager(admin, clock, trees, harvest);
+        seasons = new CitrusSeasonManager(admin, clock, trees, harvest, sim);
         market = new CitrusMarketplace(admin, clock, sim, trees, harvest, treasury, FEE_BPS);
 
         trees.grantRole(SEASON_MANAGER_ROLE, address(seasons));
@@ -118,6 +119,23 @@ abstract contract CitrusTestBase is Test {
                 fixedFeeWei: 0
             })
         });
+    }
+
+    /// @dev `_seasonConfig` with another producer agreement (ADR-0013).
+    function _feeConfig(uint16 cropId, CitrusSeasonManager.AgreementKind kind, uint16 bps, uint256 fee)
+        internal
+        view
+        returns (CitrusSeasonManager.SeasonConfig memory cfg)
+    {
+        cfg = _seasonConfig(cropId);
+        cfg.agreement =
+            CitrusSeasonManager.ProducerAgreement({kind: kind, beneficiaryShareBps: bps, fixedFeeWei: fee});
+    }
+
+    /// @dev Lets the season manager pull `account`'s SIM for service fees.
+    function _approveSimForFees(address account) internal {
+        vm.prank(account);
+        sim.approve(address(seasons), type(uint256).max);
     }
 
     function _openSeason(uint16 cropId) internal returns (uint256 seasonId) {

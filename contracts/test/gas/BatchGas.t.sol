@@ -59,6 +59,13 @@ contract BatchGas is CitrusTestBase {
         );
     }
 
+    /// @dev Batch-only operations (no single-call variant, ADR-0013).
+    function _recordBatch(string memory op, uint256 n, uint256 batch) internal {
+        string memory size = vm.toString(n);
+        vm.snapshotValue(GROUP, string.concat(op, "_batch_", size, "_total"), batch);
+        vm.snapshotValue(GROUP, string.concat(op, "_batch_", size, "_per_item"), batch / n);
+    }
+
     /// @dev 50 Washington trees for Ayse in one Locked season (window 90..120, 2 trees a day).
     function _season() internal returns (uint256 seasonId) {
         uint256[] memory ids = new uint256[](MAX);
@@ -165,6 +172,69 @@ contract BatchGas is CitrusTestBase {
             uint256 batch = _tx(ayse, abi.encodeCall(seasons.claimBatch, (chosen, ayse)));
             vm.revertToState(state);
             _record("claim", n, single, batch);
+        }
+    }
+
+    /// Service fees (M11): one SIM transfer per call, a flag and an event per tree.
+    function test_Gas_PayServiceFees() public {
+        uint256[] memory ids = new uint256[](MAX);
+        for (uint256 i = 0; i < MAX; ++i) {
+            ids[i] = i + 1;
+            _mintTree(ayse, i + 1, WASHINGTON);
+        }
+        vm.prank(admin);
+        uint256 seasonId = seasons.openSeason(
+            _feeConfig(WASHINGTON, CitrusSeasonManager.AgreementKind.FixedFee, 10_000, FEE)
+        );
+        _snapshot(seasonId, ids);
+        _approveSimForFees(ayse);
+
+        for (uint256 k = 0; k < sizes.length; ++k) {
+            uint256 n = sizes[k];
+            uint256[] memory chosen = new uint256[](n);
+            for (uint256 i = 0; i < n; ++i) {
+                chosen[i] = ids[i];
+            }
+            uint256 state = vm.snapshotState();
+            uint256 batch = _tx(ayse, abi.encodeCall(seasons.payServiceFees, (seasonId, chosen)));
+            vm.revertToState(state);
+            _recordBatch("pay_fees", n, batch);
+        }
+    }
+
+    /// One approval each (every one creates its lot): harvest share, hybrid with the fee paid, hybrid
+    /// with the share forfeited.
+    function test_Gas_ApproveReport() public {
+        _mintTree(ayse, 1, WASHINGTON);
+        _mintTree(ayse, 2, WASHINGTON);
+        _mintTree(ayse, 3, VALENCIA);
+        vm.prank(admin);
+        uint256 feeSeason =
+            seasons.openSeason(_feeConfig(WASHINGTON, CitrusSeasonManager.AgreementKind.Hybrid, 7_000, FEE));
+        uint256 shareSeason = _openSeason(VALENCIA);
+        _snapshot(feeSeason, _ids(1, 2));
+        _snapshot(shareSeason, _ids(3));
+        _approveSimForFees(ayse);
+        vm.startPrank(ayse);
+        seasons.payServiceFees(feeSeason, _ids(1));
+        seasons.chooseHarvestDay(feeSeason, 1, 100);
+        seasons.chooseHarvestDay(feeSeason, 2, 100);
+        seasons.chooseHarvestDay(shareSeason, 3, 100);
+        vm.stopPrank();
+        _startHarvest(feeSeason);
+        _startHarvest(shareSeason);
+        _advanceTo(100);
+        uint256 paid = _submit(feeSeason, 1, 50_000);
+        uint256 forfeit = _submit(feeSeason, 2, 50_000);
+        uint256 share = _submit(shareSeason, 3, 50_000);
+
+        string[3] memory names = ["approve_share", "approve_fee_paid", "approve_fee_forfeit"];
+        uint256[3] memory reports = [share, paid, forfeit];
+        for (uint256 i = 0; i < 3; ++i) {
+            uint256 state = vm.snapshotState();
+            uint256 gas = _tx(auditor, abi.encodeCall(seasons.approveReport, (reports[i])));
+            vm.revertToState(state);
+            vm.snapshotValue(GROUP, names[i], gas);
         }
     }
 }

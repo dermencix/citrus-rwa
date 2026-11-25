@@ -2,14 +2,17 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {CitrusTestBase} from "../utils/CitrusTestBase.sol";
 import {SimClock} from "../../src/SimClock.sol";
 import {CitrusHarvestToken} from "../../src/CitrusHarvestToken.sol";
 import {CitrusSeasonManager} from "../../src/CitrusSeasonManager.sol";
 
 /// @notice Random sequences over one season: plan, re-plan, batch swaps and rotations, producer
-///         defaults, clock moves, start of harvest, reports, approvals and rejections, single and batch
-///         claims. Inputs are biased toward valid calls; reverts are allowed (fail_on_revert = false).
+///         defaults, clock moves, start of harvest, service fee payments (M11), reports, approvals and
+///         rejections, single and batch claims. Inputs are biased toward valid calls; reverts are allowed
+///         (fail_on_revert = false), so the handler never asserts: it counts what it sees in ghost
+///         variables and the invariants check them.
 contract PlanningHandler is Test {
     SimClock internal clock;
     CitrusHarvestToken internal harvest;
@@ -27,6 +30,20 @@ contract PlanningHandler is Test {
     uint256 public swaps;
     uint256 public approvals;
     uint256 public claims;
+    uint256 public payments;
+    uint256 public forfeits;
+
+    // Ghosts of the service fees and the split (M11, §8.5 #31-#34).
+    uint16 internal shareBps;
+    uint256 internal fee;
+    uint32 internal deadline;
+    mapping(uint256 treeId => uint256 events) public paidEvents;
+    uint256 public paidAmountBad; // a ServiceFeePaid with another amount or producer
+    uint256 public windowViolations; // a payment outside Locked / after the deadline / for the producer's tree
+    mapping(address payer => uint256 wei_) public spent;
+    uint256 public received; // by the producer
+    uint256 public forfeitMismatch; // ShareForfeited without a fee due, or the other way round
+    mapping(address account => uint256 grams) public credited; // independent split of every approval
 
     constructor(
         SimClock clock_,
@@ -47,6 +64,9 @@ contract PlanningHandler is Test {
         for (uint256 t = 0; t < treeOwner.length; ++t) {
             treesOf[owners_[treeOwner[t]]].push(t + 1);
         }
+        CitrusSeasonManager.SeasonConfig memory cfg = seasons_.getSeason(seasonId_).config;
+        (shareBps, fee, deadline) =
+        (cfg.agreement.beneficiaryShareBps, cfg.agreement.fixedFeeWei, cfg.planDeadlineDay);
     }
 
     function _owner(uint256 seed) internal view returns (address) {
@@ -171,6 +191,51 @@ contract PlanningHandler is Test {
         seasons.startHarvest(seasonId);
     }
 
+    // ---------------------------------------------------------------- service fees
+
+    /// @dev Some of an owner's trees (mostly the unpaid ones), paid by the owner or sometimes by another.
+    function payFees(uint256 payerSeed, uint256 ownerSeed, uint256 mask) external {
+        address owner = _owner(ownerSeed);
+        uint256[] memory ids = _subset(owner, mask);
+        if (payerSeed % 3 != 0) {
+            uint256 n;
+            for (uint256 i = 0; i < ids.length; ++i) {
+                if (!seasons.feePaid(seasonId, ids[i])) ids[n++] = ids[i];
+            }
+            if (n == 0) return;
+            assembly ("memory-safe") {
+                mstore(ids, n)
+            }
+        }
+        address payer = payerSeed % 4 == 1 ? owners[(ownerSeed + 1) % owners.length] : owner;
+        bool locked = seasons.getSeason(seasonId).state == CitrusSeasonManager.SeasonState.Locked;
+        bool beforeDeadline = clock.today() <= deadline;
+
+        vm.recordLogs();
+        vm.prank(payer);
+        try seasons.payServiceFees(seasonId, ids) {}
+        catch {
+            vm.getRecordedLogs();
+            return;
+        }
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        payments++;
+        for (uint256 i = 0; i < logs.length; ++i) {
+            if (
+                logs[i].emitter != address(seasons)
+                    || logs[i].topics[0] != CitrusSeasonManager.ServiceFeePaid.selector
+            ) continue;
+            uint256 treeId = uint256(logs[i].topics[2]);
+            (address to, uint256 amount) = abi.decode(logs[i].data, (address, uint256));
+            paidEvents[treeId]++;
+            if (amount != fee || to != producer) paidAmountBad++;
+            bool producersTree = seasons.getTreeSeason(seasonId, treeId).beneficiary == producer;
+            if (!locked || !beforeDeadline || producersTree) windowViolations++;
+            spent[payer] += amount;
+            received += amount;
+        }
+    }
+
     // ---------------------------------------------------------------- reports and claims
 
     /// @dev Reports a tree whose day has come and that has no open report (any tree if none fits).
@@ -211,12 +276,44 @@ contract PlanningHandler is Test {
                 break;
             }
         }
-        vm.prank(auditor);
-        if (approve) {
-            seasons.approveReport(reportId);
-            approvals++;
-        } else {
+        if (!approve) {
+            vm.prank(auditor);
             seasons.rejectReport(reportId, bytes32("reason"));
+            return;
+        }
+        CitrusSeasonManager.HarvestReport memory rep = seasons.getReport(reportId);
+        address beneficiary = seasons.getTreeSeason(seasonId, rep.treeId).beneficiary;
+        bool wasDue = seasons.feeDue(seasonId, rep.treeId) > 0;
+
+        vm.recordLogs();
+        vm.prank(auditor);
+        try seasons.approveReport(reportId) {}
+        catch {
+            vm.getRecordedLogs();
+            return;
+        }
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        approvals++;
+
+        // The split computed here, independently of splitHarvest.
+        uint256 share = uint256(rep.grams) * shareBps / 10_000;
+        uint256 seen;
+        for (uint256 i = 0; i < logs.length; ++i) {
+            if (
+                logs[i].emitter != address(seasons)
+                    || logs[i].topics[0] != CitrusSeasonManager.ShareForfeited.selector
+            ) continue;
+            seen++;
+            (address who, uint256 grams) = abi.decode(logs[i].data, (address, uint256));
+            if (who != beneficiary || grams != share) forfeitMismatch++;
+        }
+        if (seen != (wasDue ? 1 : 0)) forfeitMismatch++;
+        if (wasDue) {
+            forfeits++;
+            credited[producer] += rep.grams;
+        } else {
+            credited[beneficiary] += share;
+            credited[producer] += rep.grams - share;
         }
     }
 
@@ -257,25 +354,41 @@ contract PlanningInvariantTest is CitrusTestBase {
     uint32 internal constant LAST = 100;
     uint256 internal constant TREES = 12;
     address[] internal owners;
-    address[] internal accounts; // owners + producer: everyone who can hold a share
+    address[] internal accounts; // everyone who can hold a share or pay a fee
+    mapping(address account => uint256 sim) internal initialSim;
+
+    /// @dev The season's agreement; the fee variant below overrides it.
+    function _agreement() internal view virtual returns (CitrusSeasonManager.ProducerAgreement memory) {
+        return _seasonConfig(WASHINGTON).agreement;
+    }
+
+    function _owners() internal view virtual returns (address[] memory list) {
+        list = new address[](3);
+        (list[0], list[1], list[2]) = (ayse, mehmet, buyer);
+    }
 
     function setUp() public override {
         super.setUp();
-        owners = [ayse, mehmet, buyer];
+        owners = _owners();
         uint256[] memory treeOwner = new uint256[](TREES);
         uint256[] memory ids = new uint256[](TREES);
         for (uint256 t = 0; t < TREES; ++t) {
-            treeOwner[t] = t % 3;
+            treeOwner[t] = t % owners.length;
             ids[t] = t + 1;
-            _mintTree(owners[t % 3], t + 1, WASHINGTON);
+            _mintTree(owners[t % owners.length], t + 1, WASHINGTON);
         }
         CitrusSeasonManager.SeasonConfig memory cfg = _seasonConfig(WASHINGTON);
         (cfg.windowStartDay, cfg.windowEndDay, cfg.dailyCapacity, cfg.shelfLifeDays) =
         (FIRST, LAST, CAPACITY, 1_000);
+        cfg.agreement = _agreement();
         vm.prank(admin);
         seasonId = seasons.openSeason(cfg);
         _snapshot(seasonId, ids);
         accounts = [ayse, mehmet, buyer, producer];
+        for (uint256 a = 0; a < accounts.length; ++a) {
+            _approveSimForFees(accounts[a]);
+            initialSim[accounts[a]] = sim.balanceOf(accounts[a]);
+        }
 
         handler = new PlanningHandler(
             clock, harvest, seasons, seasonId, [admin, producer, auditor], owners, treeOwner
@@ -311,7 +424,7 @@ contract PlanningInvariantTest is CitrusTestBase {
     /// §8.5 #2: the snapshot beneficiaries never change, whatever is planned or claimed.
     function invariant_RightsStayWithTheSnapshot() public view {
         for (uint256 t = 1; t <= TREES; ++t) {
-            assertEq(seasons.getTreeSeason(seasonId, t).beneficiary, owners[(t - 1) % 3]);
+            assertEq(seasons.getTreeSeason(seasonId, t).beneficiary, owners[(t - 1) % owners.length]);
         }
     }
 
@@ -342,5 +455,59 @@ contract PlanningInvariantTest is CitrusTestBase {
             lotGrams += seasons.lotApprovedGrams(lot);
         }
         assertEq(lotGrams, approvedGrams);
+    }
+
+    /// §8.5 #31: a tree-season's fee is paid at most once, always the season's fee to its producer.
+    function invariant_FeePaidOnceAtTheSeasonFee() public view {
+        for (uint256 t = 1; t <= TREES; ++t) {
+            assertEq(handler.paidEvents(t), seasons.feePaid(seasonId, t) ? 1 : 0);
+        }
+        assertEq(handler.paidAmountBad(), 0);
+    }
+
+    /// §8.5 #32: fees are paid only while Locked, until the plan deadline, never for the producer's tree.
+    function invariant_FeesOnlyInTheWindow() public view {
+        assertEq(handler.windowViolations(), 0);
+    }
+
+    /// §8.5 #33: what payers lose the producer gains; the season manager holds no SIM.
+    function invariant_FeesConserveSim() public view {
+        assertEq(sim.balanceOf(address(seasons)), 0);
+        uint256 totalSpent;
+        for (uint256 a = 0; a < accounts.length; ++a) {
+            address account = accounts[a];
+            uint256 gained = account == producer ? handler.received() : 0;
+            assertEq(sim.balanceOf(account), initialSim[account] + gained - handler.spent(account));
+            totalSpent += handler.spent(account);
+        }
+        assertEq(totalSpent, handler.received());
+    }
+
+    /// §8.5 #34 (and #5): every account holds (claimable + claimed) exactly the split computed
+    /// independently for each approval: an unpaid tree's whole harvest goes to the producer.
+    function invariant_SplitAndForfeitsMatch() public view {
+        assertEq(handler.forfeitMismatch(), 0);
+        for (uint256 a = 0; a < accounts.length; ++a) {
+            uint256 held;
+            for (uint256 lot = 1; lot <= harvest.lotCount(); ++lot) {
+                held += seasons.claimable(lot, accounts[a]) + harvest.balanceOf(accounts[a], lot);
+            }
+            assertEq(held, handler.credited(accounts[a]));
+        }
+    }
+}
+
+/// @notice The same sequences in a hybrid season (fee + 70% share, M11). The producer owns some
+///         trees too, so the "no fee for the producer's own tree" branch runs.
+contract FeePlanningInvariantTest is PlanningInvariantTest {
+    function _agreement() internal pure override returns (CitrusSeasonManager.ProducerAgreement memory) {
+        return CitrusSeasonManager.ProducerAgreement({
+            kind: CitrusSeasonManager.AgreementKind.Hybrid, beneficiaryShareBps: 7_000, fixedFeeWei: FEE
+        });
+    }
+
+    function _owners() internal view override returns (address[] memory list) {
+        list = new address[](4);
+        (list[0], list[1], list[2], list[3]) = (ayse, mehmet, buyer, producer);
     }
 }

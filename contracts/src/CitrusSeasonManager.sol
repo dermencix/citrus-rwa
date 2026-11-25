@@ -2,6 +2,8 @@
 pragma solidity ^0.8.24;
 
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {ISimClock} from "./interfaces/ISimClock.sol";
@@ -11,15 +13,22 @@ import {ICitrusHarvestToken, LotSpec} from "./interfaces/ICitrusHarvestToken.sol
 /// @title CitrusSeasonManager
 /// @notice Per-crop seasons: snapshot of beneficiaries, harvest day planning, producer reports,
 ///         auditor approval, producer agreement split and pull-based claims of harvest lot tokens.
+///         Fixed-fee and hybrid agreements (M11, ADR-0013) charge a per-tree service fee in SIM, paid
+///         straight to the producer while the season is Locked; an unpaid tree's share goes to the
+///         producer when its report is approved.
 ///
 /// State machine: Open -> Snapshotting -> Locked -> Harvesting -> Finalized
 contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
+    using SafeERC20 for IERC20;
+
     bytes32 public constant PRODUCER_ROLE = keccak256("PRODUCER_ROLE");
     bytes32 public constant AUDITOR_ROLE = keccak256("AUDITOR_ROLE");
 
     uint16 public constant BPS_DENOMINATOR = 10_000;
     /// @notice Upper bound of the batch functions (ADR-0011): bounded loops, measured up to 50.
     uint256 public constant MAX_BATCH = 50;
+    /// @notice Upper bound of a per-tree service fee: `fee * MAX_BATCH` cannot overflow.
+    uint256 public constant MAX_FEE_WEI = type(uint128).max;
 
     enum SeasonState {
         None,
@@ -32,9 +41,9 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
 
     enum AgreementKind {
         None,
-        HarvestShare,
-        FixedFee, // not implemented in v0.1
-        Hybrid // not implemented in v0.1
+        HarvestShare, // beneficiary share of the harvest, no fee
+        FixedFee, // per-tree service fee, the whole harvest to the beneficiary
+        Hybrid // per-tree service fee plus a beneficiary share below 100%
     }
 
     enum ReportStatus {
@@ -95,6 +104,7 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
     ISimClock public immutable clock;
     ICitrusTreeNFT public immutable trees;
     ICitrusHarvestToken public immutable harvestToken;
+    IERC20 public immutable sim;
 
     uint256 public seasonCount;
     uint256 public reportCount;
@@ -109,6 +119,8 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
     mapping(uint256 lotId => mapping(address account => uint256 grams)) public claimable;
     mapping(uint256 lotId => uint256 grams) public lotApprovedGrams;
     mapping(uint256 lotId => uint256 grams) public lotClaimedGrams;
+    /// @notice Service fee of a tree-season paid (fixed-fee and hybrid seasons only).
+    mapping(uint256 seasonId => mapping(uint256 treeId => bool)) public feePaid;
 
     event SeasonOpened(
         uint256 indexed seasonId, uint16 indexed cropId, uint16 marketingYear, SeasonConfig config
@@ -138,6 +150,22 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
     );
     event ReportRejected(uint256 indexed reportId, address indexed auditor, bytes32 reasonHash);
     event Claimed(uint256 indexed lotId, address indexed account, address indexed recipient, uint256 grams);
+    event ServiceFeePaid(
+        uint256 indexed seasonId,
+        uint256 indexed treeId,
+        address indexed payer,
+        address producer,
+        uint256 amount
+    );
+    /// @notice The beneficiary's share of an approved report went to the producer because the tree's
+    ///         service fee was not paid; `grams` is the share the beneficiary would have received.
+    event ShareForfeited(
+        uint256 indexed reportId,
+        uint256 indexed seasonId,
+        uint256 indexed treeId,
+        address beneficiary,
+        uint256 grams
+    );
 
     error InvalidSeasonConfig();
     error InsufficientCapacity(uint256 capacity, uint32 treeCount);
@@ -175,16 +203,26 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
     error BatchTooLarge(uint256 length, uint256 max);
     error LengthMismatch(uint256 ids, uint256 values);
     error IdsNotAscending(uint256 index);
+    error FeeNotDue(uint256 seasonId, uint256 treeId);
+    error FeeAlreadyPaid(uint256 treeId);
+    error FeeDeadlinePassed(uint32 deadline, uint32 today);
 
-    constructor(address admin, ISimClock clock_, ICitrusTreeNFT trees_, ICitrusHarvestToken harvestToken_) {
+    constructor(
+        address admin,
+        ISimClock clock_,
+        ICitrusTreeNFT trees_,
+        ICitrusHarvestToken harvestToken_,
+        IERC20 sim_
+    ) {
         if (
             admin == address(0) || address(clock_) == address(0) || address(trees_) == address(0)
-                || address(harvestToken_) == address(0)
+                || address(harvestToken_) == address(0) || address(sim_) == address(0)
         ) revert ZeroAddress();
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         clock = clock_;
         trees = trees_;
         harvestToken = harvestToken_;
+        sim = sim_;
     }
 
     // ---------------------------------------------------------------------
@@ -394,6 +432,39 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
     }
 
     // ---------------------------------------------------------------------
+    // Service fees (fixed-fee and hybrid agreements, ADR-0013)
+    // ---------------------------------------------------------------------
+
+    /// @notice Pays the service fee of several trees straight to the season's producer, all or nothing.
+    ///         Anyone may pay (usually the beneficiary). Only while the season is Locked, until the plan
+    ///         deadline (inclusive): the fee is paid before the harvest is known. Not due for the
+    ///         producer's own trees. An unpaid tree's beneficiary share goes to the producer on approval.
+    /// @param treeIds Strictly ascending (no duplicates), at most MAX_BATCH. There is no single-tree
+    ///        variant: one tree is a batch of one.
+    function payServiceFees(uint256 seasonId, uint256[] calldata treeIds) external nonReentrant {
+        Season storage s = _season(seasonId);
+        _requireState(s, SeasonState.Locked);
+        uint32 today = clock.today();
+        if (today > s.config.planDeadlineDay) revert FeeDeadlinePassed(s.config.planDeadlineDay, today);
+        _requireBatch(treeIds, treeIds.length);
+
+        address producer = s.config.producer;
+        uint256 fee = s.config.agreement.fixedFeeWei;
+        bool charges = _chargesFee(s.config.agreement.kind);
+        for (uint256 i = 0; i < treeIds.length; ++i) {
+            uint256 treeId = treeIds[i];
+            address beneficiary = _treeSeasons[seasonId][treeId].beneficiary;
+            if (beneficiary == address(0)) revert TreeNotInSeason(treeId);
+            if (!charges || beneficiary == producer) revert FeeNotDue(seasonId, treeId);
+            if (feePaid[seasonId][treeId]) revert FeeAlreadyPaid(treeId);
+            feePaid[seasonId][treeId] = true;
+            emit ServiceFeePaid(seasonId, treeId, msg.sender, producer, fee);
+        }
+        // fee <= MAX_FEE_WEI and length <= MAX_BATCH: no overflow.
+        sim.safeTransferFrom(msg.sender, producer, fee * treeIds.length);
+    }
+
+    // ---------------------------------------------------------------------
     // Reports and approval
     // ---------------------------------------------------------------------
 
@@ -430,35 +501,50 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
     }
 
     /// @notice Approves a report, assigns it to its standard lot and credits claimable grams
-    ///         according to the producer agreement. No tokens are minted here.
+    ///         according to the producer agreement. No tokens are minted here. In a fixed-fee or hybrid
+    ///         season a tree whose fee is still due (`feeDue > 0`) forfeits its beneficiary share to the
+    ///         producer (`ShareForfeited`, emitted after `ReportApproved`, also for a zero harvest).
     function approveReport(uint256 reportId) external onlyRole(AUDITOR_ROLE) {
         HarvestReport storage r = _pendingReport(reportId);
         if (msg.sender == r.submitter) revert SelfApproval(msg.sender);
-        Season storage s = _seasons[r.seasonId];
+        uint256 seasonId = r.seasonId;
+        Season storage s = _seasons[seasonId];
         _requireState(s, SeasonState.Harvesting);
 
         r.status = ReportStatus.Approved;
         r.auditor = msg.sender;
         s.approved += 1;
 
+        uint256 treeId = r.treeId;
+        TreeSeason storage ts = _treeSeasons[seasonId][treeId];
+        address beneficiary = ts.beneficiary;
+        bool forfeit = _feeDue(s, seasonId, treeId, beneficiary) > 0;
+
         // A zero harvest is approved without a lot or claimable balance.
         if (r.grams == 0) {
             emit ReportApproved(reportId, msg.sender, 0, 0, 0);
+            if (forfeit) emit ShareForfeited(reportId, seasonId, treeId, beneficiary, 0);
             return;
         }
 
-        TreeSeason storage ts = _treeSeasons[r.seasonId][r.treeId];
         uint256 lotId = harvestToken.getOrCreateLot(_lotSpecFor(s.config, ts.harvestDay, r.grade));
         r.lotId = lotId;
 
         (uint256 beneficiaryGrams, uint256 producerGrams) =
             splitHarvest(r.grams, s.config.agreement.beneficiaryShareBps);
-        claimable[lotId][ts.beneficiary] += beneficiaryGrams;
+        uint256 forfeited = forfeit ? beneficiaryGrams : 0;
+        if (forfeit) {
+            beneficiaryGrams = 0;
+            producerGrams = r.grams;
+        }
+        claimable[lotId][beneficiary] += beneficiaryGrams;
         claimable[lotId][s.config.producer] += producerGrams;
         lotApprovedGrams[lotId] += r.grams;
         // The only external call above is to our own harvest token, which has no callbacks.
         // forge-lint: disable-next-line(reentrancy-events)
         emit ReportApproved(reportId, msg.sender, lotId, beneficiaryGrams, producerGrams);
+        // forge-lint: disable-next-line(reentrancy-events)
+        if (forfeit) emit ShareForfeited(reportId, seasonId, treeId, beneficiary, forfeited);
     }
 
     function rejectReport(uint256 reportId, bytes32 reasonHash) external onlyRole(AUDITOR_ROLE) {
@@ -525,6 +611,14 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
         producerGrams = grams - beneficiaryGrams;
     }
 
+    /// @notice The service fee still owed for a tree-season: the season's `fixedFeeWei` in a fixed-fee or
+    ///         hybrid season for a snapshotted tree not owned by the producer and not yet paid, else 0.
+    ///         Independent of the clock: after the plan deadline an unpaid fee stays due but can no
+    ///         longer be paid, and the tree's share is forfeited on approval exactly when this is > 0.
+    function feeDue(uint256 seasonId, uint256 treeId) external view returns (uint256) {
+        return _feeDue(_seasons[seasonId], seasonId, treeId, _treeSeasons[seasonId][treeId].beneficiary);
+    }
+
     function getSeason(uint256 seasonId) external view returns (Season memory) {
         return _season(seasonId);
     }
@@ -557,6 +651,22 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
         if (plannedOnDay[seasonId][day] >= cfg.dailyCapacity) revert DayAtCapacity(day, cfg.dailyCapacity);
         plannedOnDay[seasonId][day] += 1;
         ts.harvestDay = day;
+    }
+
+    function _chargesFee(AgreementKind kind) private pure returns (bool) {
+        return kind == AgreementKind.FixedFee || kind == AgreementKind.Hybrid;
+    }
+
+    /// @dev Unknown seasons have kind None and trees outside a season no beneficiary: both give 0.
+    function _feeDue(Season storage s, uint256 seasonId, uint256 treeId, address beneficiary)
+        private
+        view
+        returns (uint256)
+    {
+        if (!_chargesFee(s.config.agreement.kind)) return 0;
+        if (beneficiary == address(0) || beneficiary == s.config.producer) return 0;
+        if (feePaid[seasonId][treeId]) return 0;
+        return s.config.agreement.fixedFeeWei;
     }
 
     function _lotSpecFor(SeasonConfig storage cfg, uint32 harvestDay, uint8 grade)
@@ -614,15 +724,30 @@ contract CitrusSeasonManager is AccessControl, ReentrancyGuardTransient {
             cfg.cropId == 0 || cfg.producer == address(0) || cfg.dailyCapacity == 0
                 || cfg.windowStartDay > cfg.windowEndDay || cfg.planDeadlineDay >= cfg.windowStartDay
         ) revert InvalidSeasonConfig();
-        if (cfg.agreement.kind != AgreementKind.HarvestShare) {
-            revert AgreementNotSupported(cfg.agreement.kind);
-        }
-        if (cfg.agreement.beneficiaryShareBps > BPS_DENOMINATOR) revert InvalidSeasonConfig();
-        // The harvest-share agreement has no fixed fee; a non-zero one would be silently ignored.
-        if (cfg.agreement.fixedFeeWei != 0) revert InvalidSeasonConfig();
+        _validateAgreement(cfg.agreement);
         // A lot's last day (harvest week end + shelf life) must fit in uint32, or approvals would overflow.
         if (uint256(cfg.windowEndDay) + 6 + cfg.shelfLifeDays > type(uint32).max) {
             revert InvalidSeasonConfig();
+        }
+    }
+
+    /// @dev Per kind (ADR-0013): harvest share has no fee (a non-zero one would be silently ignored);
+    ///      fixed fee gives the whole harvest to the beneficiary; hybrid splits it strictly. A fee is
+    ///      positive and at most MAX_FEE_WEI.
+    function _validateAgreement(ProducerAgreement calldata a) private pure {
+        AgreementKind kind = a.kind;
+        uint16 bps = a.beneficiaryShareBps;
+        uint256 fee = a.fixedFeeWei;
+        if (kind == AgreementKind.HarvestShare) {
+            if (bps > BPS_DENOMINATOR || fee != 0) revert InvalidSeasonConfig();
+        } else if (kind == AgreementKind.FixedFee) {
+            if (bps != BPS_DENOMINATOR || fee == 0 || fee > MAX_FEE_WEI) revert InvalidSeasonConfig();
+        } else if (kind == AgreementKind.Hybrid) {
+            if (bps == 0 || bps >= BPS_DENOMINATOR || fee == 0 || fee > MAX_FEE_WEI) {
+                revert InvalidSeasonConfig();
+            }
+        } else {
+            revert AgreementNotSupported(kind);
         }
     }
 

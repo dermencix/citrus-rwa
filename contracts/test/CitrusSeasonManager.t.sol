@@ -52,11 +52,12 @@ contract CitrusSeasonManagerTest is CitrusTestBase {
 
     function test_OpenSeason_RevertsForUnsupportedAgreement() public {
         CitrusSeasonManager.SeasonConfig memory cfg = _seasonConfig(WASHINGTON);
-        cfg.agreement.kind = CitrusSeasonManager.AgreementKind.FixedFee;
+        // Fixed-fee and hybrid agreements are supported since M11 (ProducerAgreements.t.sol).
+        cfg.agreement.kind = CitrusSeasonManager.AgreementKind.None;
         vm.prank(admin);
         vm.expectRevert(
             abi.encodeWithSelector(
-                CitrusSeasonManager.AgreementNotSupported.selector, CitrusSeasonManager.AgreementKind.FixedFee
+                CitrusSeasonManager.AgreementNotSupported.selector, CitrusSeasonManager.AgreementKind.None
             )
         );
         seasons.openSeason(cfg);

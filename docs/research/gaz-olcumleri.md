@@ -17,6 +17,8 @@ Yerel Anvil'de gas bedavadır. Bu sayılar toplu işlem sınırı ve olası opti
 
 ## Sonuçlar (toplam gas, öğe başına gas, kazanç)
 
+Tablo 10 Kasım ölçümüdür. M11.1'de sezon yöneticisine yeni fonksiyonlar eklenince fonksiyon seçicisi dağıtımı uzadı: aynı işlemler 22–110 gas (%0,1'den az) pahalılaştı. Güncel değerler `snapshots/BatchGas.json`'dadır.
+
 | İşlem | n | Tekil toplam | Toplu toplam | Tekil / öğe | Toplu / öğe | Kazanç |
 |---|---|---|---|---|---|---|
 | `chooseHarvestDay(s)` | 1 | 89.463 | 92.532 | 89.463 | 92.532 | −%3,4 |
@@ -82,3 +84,26 @@ Yöntem yukarıdakiyle aynı (yürütme + taban ücret + calldata). Her dolum 1 
 - **Self-call'un bedeli küçük:** Başarısız bir dolum 77 bin gas'a mal oluyor, bunun 21 bini taban ücret. `try this.settleOne` her dolumda calldata'yı yeniden kopyalar ama dolum başına maliyetin küçük bir parçası.
 - **`MAX_FILLS = 50` yeterli:** 50 dolum ~5,5 milyon gas, blok sınırının (30 milyon) çok altında.
 - **Doğruluk:** `SpotInvariants.t.sol` için mutasyon denemesi yapıldı: `PostOnlyTaker`, `SelfTrade`, `StaleEpoch`, iptal ve taker kalan miktarı kontrollerinden biri çıkarılınca invariant'lardan en az biri düştü. İlk sürümde postOnly kontrolünün çıkarılması yakalanmamıştı (rastgele çiftlerde geçerli bir postOnly taker çok nadirdi); handler'ın kesişen çiftlerinin dörtte biri artık postOnly taker taşıyor.
+
+## Hizmet ücreti ve onay (M11.1)
+
+**Tarih:** 25 Kasım 2026 · **Kaynak:** `BatchGas.t.sol` (`test_Gas_PayServiceFees`, `test_Gas_ApproveReport`) · **İlgili karar:** [ADR-0013](../adr/0013-m11-uretici-sozlesmeleri.md)
+
+Yöntem yukarıdakiyle aynı. `payServiceFees` yalnızca topludur (tekil eşi yok). Ölçüm sabit ücretli bir sezonda, Ayşe'nin ağaçlarıyla yapıldı; üreticinin SIM bakiyesi ilk kez yazılıyor.
+
+| İşlem | n | Toplam | Öğe başına |
+|---|---|---|---|
+| `payServiceFees` | 1 | 123.686 | 123.686 |
+| | 5 | 235.574 | 47.114 |
+| | 10 | 375.434 | 37.543 |
+| | 50 | 1.494.314 | 29.886 |
+
+| `approveReport` (her biri partisini yaratır, 50 kg) | Toplam |
+|---|---|
+| Hasat paylaşımı | 247.013 |
+| Hibrit, ücret ödenmiş | 249.459 |
+| Hibrit, pay el konmuş | 234.165 |
+
+**Okuma:**
+- **Ödemede ağaç başına ~28 bin gas:** bir `feePaid` yazması (~22 bin) ve bir olay. SIM transferi çağrı başına bir kez yapılır; tek ağaçta toplamın büyük kısmı odur.
+- **Onayda ücret kontrolü ucuz:** paylaşımlı sezonda tür, pay oranıyla aynı yuvadan okunur; ek bedel yalnızca ücretli sezonda `feePaid` okumasıdır (~2,4 bin). El koymada hak sahibine sıfır yazıldığı için onay daha ucuzdur.
