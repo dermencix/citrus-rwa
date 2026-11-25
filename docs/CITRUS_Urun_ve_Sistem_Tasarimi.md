@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.31 (M8 sonrası yol haritası: M9–M13 ve cila hattı)  
+**Sürüm:** 0.32 (M11 üretici sözleşmeleri planı)  
 **Tarih:** 25 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -1052,9 +1052,19 @@ Eski kayıtta M9 bütün v0.5'i (forward, futures, teminat, hedge, üretici söz
 |---|---|---|---|---|
 | **M9** | Ürün piyasası ve forward | Standart ürün tanımı (ürün × kalite × aylık vade). Tam teminatlı, kullanıcılar arası forward: üretici hasattan önce fiyat sabitler, vadede imzalı Hal referansına göre nakit uzlaşma; M8.1'in ürün endeksi yanında gösterilir. Terminale forward ekranı. | Futures'ın en basit hali: teminat çağrısı ve likidasyon yok, hedge fikri tam çalışır. | M8 (sırada M11'den sonra) |
 | **M10** | Futures ve risk motoru | Standart vadeli sözleşme, günlük mark-to-market, başlangıç ve sürdürme teminatı, likidasyon, sigorta fonu; ürün sınıfı defteri (motorda yeni enstrüman). | En zor kısım; M9'un ürün tanımı ve referansı üstüne kurulur. | M9 |
-| **M11** | Üretici sözleşme türleri | §4.6'nın sabit ücretli ve hibrit sözleşmeleri. | Futures'a bağlı değil, küçük; M9'dan önce ısınma turu olabilir. | M1 sözleşme modeli |
+| **M11** | Üretici sözleşme türleri | §4.6'nın sabit ücretli ve hibrit sözleşmeleri. Plan: [m11-uretici-sozlesmeleri.md](research/m11-uretici-sozlesmeleri.md). | Futures'a bağlı değil, küçük; M9'dan önce ısınma turu olabilir. | M1 sözleşme modeli |
 | **M12** | Otonom ajanlar ve backtest | Önce backtest çerçevesi (M8.7+'daki gösterge ve bot köprüsü dahil), sonra AI/RL trader, hasat agent'ı, strateji karşılaştırmaları. Dürüstlük etiketleri (`lib/honesty.ts`) aynen geçerli. | Futures'tan sonra ajanların oynayacağı enstrüman artar; backtest olmadan ajan değerlendirilemez. | M10 (tercihen), M8 |
 | **M13** | Çoklu bahçe ekosistemi | Birden çok üretici, bahçe ve ürün (narenciye dışı); lojistik, sigorta, finansman simülasyonları. | En geniş kapsam; tek bahçe varsayımlarını açar. | M12 |
+
+**M11 adımları** (plan, 25 Kasım 2026; kararlar [araştırma notunda](research/m11-uretici-sozlesmeleri.md) §6, ADR-0013 M11.1'de yazılır):
+
+| Adım | Kapsam | Test |
+|---|---|---|
+| M11.1 | Kontrat: `FixedFee` ve `Hybrid` doğrulaması; sezon yöneticisine SIM; ağaç başına ücret, `payServiceFees` (yalnızca toplu, `Locked` iken plan son gününe kadar, doğrudan üreticiye); ödenmeyen ağacın payı onayda üreticiye (`ShareForfeited`); yeni invariant'lar, gas | Ücret doğru alınıyor, ödenmezse ürün doğru gidiyor, toplamlar korunuyor mu? |
+| M11.2 | Indexer, `verify`, API: iki olayın handler'ı, `spend_allowance`, ağaç-sezon ücret durumu, hesabın ödenecek ücretleri, para arzında ücret satırı | Zincirdeki ücret ve el koyma birebir projekte ediliyor mu? |
+| M11.3 | Web: sezon formunda tür seçici, ücret ödeme (onay + toplu ödeme), el koyma etiketi, yapılacaklar uyarısı; E2E | Kullanıcı ücreti görüp zamanında ödeyebiliyor mu? |
+| M11.4 | Simulate ve değerleme: senaryoda üç tür, deterministik ödeme, değerlemede ücret; ücretli sezon yoksa hash'ler aynı | Senaryo yeni türleri oynuyor, eski hash'ler aynı mı? |
+| M11.5 | Karşılaştırma ve kapanış: aynı seed'le üç sözleşme; risk dağılımı, el koyma, ağaç değeri, denk ücret; dokümanlar | Sözleşme türü riski kime, ne kadar taşıyor? |
 
 **Cila hattı** (milestone değil; aralara serpiştirilir, istenen zaman yapılır):
 - landing page bağlantısı, tasarım sistemi ve site genelinde görsel iyileştirme;
@@ -1246,6 +1256,7 @@ Bunlar ilgili milestone'a gelindiğinde küçük ADR'lerle kapatılır.
 | Forward karşı tarafı (M9) | ✅ Kullanıcının devrettiği karar (25 Kasım 2026) | Kullanıcılar arası; her iki taraf azami kaybı kadar tam teminat yatırır, borsa merkezi karşı taraf olmaz. Merkezi karşı taraf, teminat çağrısı ve sigorta fonu M10'da |
 | Standart ürün tanımı (M9) | ✅ Kullanıcının devrettiği karar (25 Kasım 2026) | Ürün × kalite × aylık vade; vade günü ayın son sim günü. Pazarlama yılı vadeden türetilir. Ayrıntılar M9 ADR'sinde |
 | M11'in sırası | ✅ Kullanıcının devrettiği karar (25 Kasım 2026) | M9'dan önce: küçük ve bağımsız, ısınma turu |
+| Sabit ücretli ve hibrit sözleşme kuralları (M11) | ✅ Kullanıcının devrettiği karar (25 Kasım 2026; ADR-0013 M11.1'de) | Ücret ağaç başına ve sezonluk, SIM. Ödeyen doğrudan üreticiye öder, emanet yok. Ödeme `Locked` iken plan son gününe kadar yapılır. Ödenmeyen ağacın payı rapor onayında üreticiye geçer. Ücret iade edilmez (verim ve fiyat riski ağaç sahibinde), üreticinin kendi ağacına ücret yok. Hibrit = ücret + pay. Asgari garanti sonraya kaldı. Portföyün claim maliyeti değişmez. Değerlemede net = pay değeri − ücret. Ücretli sezon yokken simulate hash'leri aynı kalır ([m11-uretici-sozlesmeleri.md](research/m11-uretici-sozlesmeleri.md) §6) |
 | Testnet'e deploy | Açık | v0.1 sonrası, isteğe bağlı |
 
 Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
@@ -1295,3 +1306,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.29 | 24 Kasım 2026 | M8.5 portföy: `GET /accounts/{address}/positions` (ham zincir olaylarından ortalama maliyet; claim Hal değeriyle; gerçekleşen K/Z; Hal ve defter değeri), /borsa "Portföyüm" sekmesi; ADR-0012 |
 | 0.30 | 24 Kasım 2026 | M8.6 bot, tahmin ve risk panelleri; M8 tamam: aktör türü (`actors.kind`), defterde piyasa yapıcı seviyeleri (`mm_grams`), bantta bot rozeti, piyasa yapıcı uyumu ("yalnız ölçülür"), "botlar ne görüyor" (`/exchange/signals`, `expectation`), M6.2 risk şeridi (`today_week`), dürüstlük etiketleri sözlüğü, E2E terminal senaryosu; ADR-0012 |
 | 0.31 | 25 Kasım 2026 | M8 sonrası yol haritası (§13, §13.1.4): eski M9 (bütün v0.5) bölündü; M9 ürün piyasası ve forward, M10 futures ve risk motoru, M11 üretici sözleşme türleri, M12 otonom ajanlar ve backtest, M13 çoklu bahçe; cila hattı (landing, tasarım, bakım, M8.7+, testnet). Sıra M11 → M9 → M10 → M12 → M13. Kullanıcının devrettiği kararlar (§19): nakit uzlaşma imzalı Hal referansına göre, M9 forward'ı kullanıcılar arası tam teminatlı (merkezi karşı taraf M10'da), standart ürün = ürün × kalite × aylık vade, M11 M9'dan önce |
+| 0.32 | 25 Kasım 2026 | M11 planı (§13.1.4): M11.1 kontrat, M11.2 indexer ve API, M11.3 web, M11.4 simulate ve değerleme, M11.5 karşılaştırma; sabit ücretli ve hibrit sözleşme kuralları kullanıcının devrettiği kararla (§19); araştırma notu `m11-uretici-sozlesmeleri.md` |
