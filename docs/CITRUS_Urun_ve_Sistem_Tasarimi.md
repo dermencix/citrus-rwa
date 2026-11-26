@@ -1085,6 +1085,9 @@ Eski kayıtta M9 bütün v0.5'i (forward, futures, teminat, hedge, üretici söz
 - M8.7+ küçükleri: Hal bülteni bandı, çizim araçları, izleme listesi;
 - testnet'e deploy (§19'da açık).
 
+**Uzak fikirler** (plansız; milestone değil, karar kapatmaz):
+- Merkeziyetsiz finans ve kripto piyasaları: simüle BTC/ETH, perpetual kaldıraç, RWA teminatlı borç verme, AMM. Gerçek para ve gerçek kripto yok. Not: [fikir-merkeziyetsiz-finans.md](research/fikir-merkeziyetsiz-finans.md).
+
 ### 13.2. Ek araştırma (isteğe bağlı)
 
 - Rust ile sıfırdan mini blockchain (blok, hash, Merkle tree, PoW/PoS kavramları); Citrus'tan ayrı bir eğitim projesi olarak.
