@@ -274,8 +274,9 @@ class EngineLog(Base):
 
 class SpotSettleBatch(Base):
     """One `settle` transaction of the operator (`citrus settle`, M7.4). Written before the
-    transaction is sent (with the nonce it will use), so a crash between sending and recording
-    the hash is recovered from the nonce and never sends a fill twice."""
+    transaction is sent (with the nonce it will use), then signed and recorded with its hash
+    before it goes out, so neither a crash nor an answer lost on the way back sends a fill twice:
+    recovery looks the transaction up by its hash (or, for a batch not signed yet, by the nonce)."""
 
     __tablename__ = "spot_settle_batches"
 
@@ -283,7 +284,10 @@ class SpotSettleBatch(Base):
     nonce: Mapped[int] = mapped_column(BigInteger)
     from_block: Mapped[int] = mapped_column(BigInteger)
     tx_hash: Mapped[str | None] = mapped_column(String(66))
-    # sending (recorded, maybe sent) -> sent (hash known) -> done | failed (whole tx reverted)
+    # The signed transaction (0x-hex): a resend after an unknown outcome sends these same bytes.
+    raw_tx: Mapped[str | None] = mapped_column(Text)
+    # sending (recorded; once signed, maybe sent) -> sent (the node has it) -> done
+    # | failed (the node refused it, or the whole tx reverted)
     status: Mapped[str] = mapped_column(String(10))
 
 

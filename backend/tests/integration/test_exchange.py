@@ -28,7 +28,14 @@ from citrus.db.session import session_scope
 from citrus.devtools.anvil import LocalChain, free_port
 from citrus.exchange.engine_client import EngineClient
 from citrus.exchange.order import BUY, SELL, Order, order_hash, sign_order
-from citrus.exchange.settler import GAS_BASE, GAS_PER_FILL, SETTLER_ANVIL_INDEX, RoundReport, Settler
+from citrus.exchange.settler import (
+    GAS_BASE,
+    GAS_PER_FILL,
+    SETTLER_ANVIL_INDEX,
+    RoundReport,
+    SettleError,
+    Settler,
+)
 from citrus.indexer.service import index_once
 from citrus.indexer.verify import verify
 from tests.conftest import truncate_all
@@ -268,4 +275,83 @@ def test_end_to_end(stack: Stack, engine: Engine) -> None:
     assert eng.order(h(registry, ask4))["status"] == "cancelled"  # type: ignore[index]
     assert eng.order(h(registry, bid4))["status"] == "expired"  # type: ignore[index]
     with session_scope(engine) as s:
+        assert verify(s, registry) == []
+
+
+def test_a_lost_answer_never_settles_a_fill_twice(
+    stack: Stack, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The node's answer to a settle is lost (M7 review P1). The batch was signed and recorded with
+    its hash before it went out, so whether the node took it or never saw it, the next round settles
+    every fill exactly once: no second transaction, no false `BustFill`. Only a refusal from a node
+    that does not know the transaction puts the fills back. Runs after `test_end_to_end` (Mehmet's
+    epoch is 1 there)."""
+    from citrus.chain.registry import RpcError
+    from citrus.db.models import SpotSettleBatch, SpotSettlement
+    from citrus.exchange import settler as settler_module
+
+    registry = stack.lc.registry
+    api = client_for(stack, engine)
+    eng = EngineClient(stack.engine_url)
+    real_rpc = settler_module.rpc
+
+    def lose_answer(*, sent: bool, refuse: bool = False) -> None:
+        def patched(w3: Web3, method: str, params: list[Any]) -> Any:
+            if method != "eth_sendRawTransaction":
+                return real_rpc(w3, method, params)
+            if sent:
+                real_rpc(w3, method, params)
+            if refuse:
+                raise RpcError(f"{method}: {{'code': -32003, 'message': 'refused'}}")
+            raise requests.ConnectionError("the answer was lost")
+
+        monkeypatch.setattr(settler_module, "rpc", patched)
+
+    def match(salt: int) -> tuple[str, str]:
+        ask = new_order(AYSE, SELL, 1_000, P26, salt)
+        bid = new_order(MEHMET, BUY, 1_000, P26, salt + 1, epoch=1)
+        place(api, registry, ask)
+        place(api, registry, bid)
+        return h(registry, ask), h(registry, bid)
+
+    for salt, sent in ((100, True), (110, False)):
+        ask, bid = match(salt)
+        lose_answer(sent=sent)
+        with pytest.raises(requests.ConnectionError):
+            round_and_index(stack, engine)
+        with session_scope(engine) as s:
+            batch = s.scalars(select(SpotSettleBatch).order_by(SpotSettleBatch.batch_id.desc())).first()
+            assert batch is not None and (batch.status, batch.raw_tx is not None) == ("sending", True)
+            fill = s.scalars(select(SpotFill).where(SpotFill.maker_hash == ask)).one()
+            assert fill.status == "sending"
+        monkeypatch.setattr(settler_module, "rpc", real_rpc)
+        # The node had it (or now gets the same bytes): one settlement, one done batch, no bust.
+        report = round_and_index(stack, engine)
+        assert (report.settled, report.busted) == (1, 0), (sent, report)
+        assert round_and_index(stack, engine).batches == 0  # nothing is left to send
+        with session_scope(engine) as s:
+            fill = s.scalars(select(SpotFill).where(SpotFill.maker_hash == ask)).one()
+            assert (fill.status, fill.tx_hash) == ("settled", batch.tx_hash)
+            assert len(s.scalars(select(SpotSettlement).where(SpotSettlement.maker_hash == ask)).all()) == 1
+            assert s.get(SpotSettleBatch, batch.batch_id).status == "done"  # type: ignore[union-attr]
+            assert s.get(SpotOrderState, bid).filled == 1_000  # type: ignore[union-attr]
+            assert verify(s, registry) == []
+        assert eng.order(bid)["status"] == "filled"  # type: ignore[index]
+
+    # A refusal from a node that does not have the transaction: nothing was sent, the fill goes back
+    # to `matched` and the next batch settles it.
+    ask, bid = match(120)
+    lose_answer(sent=False, refuse=True)
+    with pytest.raises(SettleError, match="refused by the node"):
+        round_and_index(stack, engine)
+    monkeypatch.setattr(settler_module, "rpc", real_rpc)
+    with session_scope(engine) as s:
+        fill = s.scalars(select(SpotFill).where(SpotFill.maker_hash == ask)).one()
+        assert (fill.status, fill.batch_id) == ("matched", None)
+        last = s.scalars(select(SpotSettleBatch).order_by(SpotSettleBatch.batch_id.desc())).first()
+        assert last is not None and last.status == "failed"
+    report = round_and_index(stack, engine)
+    assert (report.settled, report.busted) == (1, 0)
+    with session_scope(engine) as s:
+        assert len(s.scalars(select(SpotSettlement).where(SpotSettlement.maker_hash == ask)).all()) == 1
         assert verify(s, registry) == []

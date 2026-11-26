@@ -10,10 +10,13 @@ A local actor tool like `citrus feed` and `citrus simulate`: Anvil (31337) only,
    cursor as `CancelOnChain`. The engine refuses repeats, so the commands are idempotent.
 2. Engine -> `spot_fills`. New fills are recorded as `matched`.
 3. Settlement. Matched fills go out in batches of up to 50. A batch is recorded with the nonce it
-   will use before it is sent: if the process dies after sending, the next start finds the
-   transaction by that nonce instead of sending the fills again (a second `settle` would fail
-   with `Overfill` and wrongly bust them). Each fill emits exactly one `Settled` or `FillFailed`,
-   in order, so the receipt's logs map to the batch by position. A failed fill is reported to the
+   will use, then its transaction is signed by the node and recorded with its hash, and only then
+   sent. If the process dies, or the node's answer is lost, the next round finds the transaction by
+   its hash (or sends the same bytes again) instead of sending the fills in a new transaction (a
+   second `settle` would fail with `Overfill` and wrongly bust them). Only an answer from the node
+   that refuses the transaction, and a node that then does not know it, puts the fills back. Each
+   fill emits exactly one `Settled` or `FillFailed`, in order, so the receipt's logs map to the
+   batch by position. A failed fill is reported to the
    engine as `BustFill` with the order at fault, decoded from the revert reason.
 """
 
@@ -32,7 +35,7 @@ from sqlalchemy import Engine, func, select, text, tuple_
 from sqlalchemy.exc import OperationalError
 from web3 import Web3
 
-from citrus.chain.registry import CONTRACT_NAMES, Registry, encode_call, load_abi, raw_int, rpc
+from citrus.chain.registry import CONTRACT_NAMES, Registry, RpcError, encode_call, load_abi, raw_int, rpc
 from citrus.db.models import (
     ChainEvent,
     EngineLog,
@@ -55,6 +58,7 @@ MAX_FILLS = 50  # CitrusSpotSettlement.MAX_FILLS
 # of accounts writes cold storage); 50 fills stay far below the 30 M block limit.
 GAS_BASE = 150_000
 GAS_PER_FILL = 300_000
+PRIORITY_FEE_WEI = 10**9  # 1 gwei tip; the fee cap is twice the base fee at signing plus this
 FILL_PAGE = 1_000
 # Engine refusals that only mean "already done": the bridge may send a command twice.
 IDEMPOTENT = {
@@ -336,25 +340,71 @@ class Settler:
         return encode_call(self.spot.functions.settle(tuples))
 
     def _send(self, batch_id: int) -> None:
+        """Signs the batch's transaction (recorded with its hash first), then sends it."""
+        self._sign(batch_id)
+        self._broadcast(batch_id)
+
+    def _sign(self, batch_id: int) -> None:
+        """The node signs the transaction with the unlocked account (no key here); the signed bytes
+        and their hash are committed before anything goes out. Nothing is broadcast yet, so a node
+        that refuses to sign leaves no transaction behind."""
         data = self._calldata(batch_id)
         with session_scope(self.db) as s:
             batch = s.get(SpotSettleBatch, batch_id)
             assert batch is not None
+            if batch.raw_tx is not None:
+                return
             # Explicit gas: a node's estimate finds the least gas at which the outer call succeeds, and
             # with try/catch that is a gas at which the fills themselves run out and are caught.
             gas = GAS_BASE + GAS_PER_FILL * self._batch_size(s, batch_id)
+            # Explicit fees with room: a resend must still be minable after the base fee has moved.
+            base_fee = raw_int(rpc(self.w3, "eth_getBlockByNumber", ["latest", False])["baseFeePerGas"])
             tx = {
                 "from": self.settler,
                 "to": self.spot.address,
                 "data": data,
                 "nonce": hex(batch.nonce),
                 "gas": hex(gas),
+                "maxFeePerGas": hex(2 * base_fee + PRIORITY_FEE_WEI),
+                "maxPriorityFeePerGas": hex(PRIORITY_FEE_WEI),
             }
             try:
-                tx_hash = rpc(self.w3, "eth_sendTransaction", [tx])
-            except Exception as exc:
-                self._fail(s, batch, f"settle refused by the node: {exc}")
-            batch.tx_hash, batch.status = str(tx_hash).lower(), "sent"
+                raw = str(rpc(self.w3, "eth_signTransaction", [tx]))
+            except RpcError as exc:
+                self._fail(s, batch, f"the node refused to sign the settle: {exc}")
+            batch.raw_tx = raw
+            batch.tx_hash = "0x" + Web3.keccak(hexstr=raw).hex().removeprefix("0x")
+
+    def _broadcast(self, batch_id: int) -> None:
+        """Sends the recorded bytes. Only an answer from the node can refuse them: if it refused and
+        does not know the transaction, nothing was sent and the fills go back. A lost answer (a
+        connection error, a timeout) leaves the outcome unknown: the batch stays `sending`, the
+        error goes up (`follow` retries) and recovery finds the transaction by its hash or sends
+        the same bytes again."""
+        with session_scope(self.db) as s:
+            batch = s.get(SpotSettleBatch, batch_id)
+            assert batch is not None and batch.raw_tx is not None and batch.tx_hash is not None
+            raw, tx_hash = batch.raw_tx, batch.tx_hash
+        try:
+            rpc(self.w3, "eth_sendRawTransaction", [raw])
+        except RpcError as exc:
+            # "already known", "nonce too low" after our own earlier send: the node has it.
+            if not self._known(tx_hash):
+                with session_scope(self.db) as s:
+                    batch = s.get(SpotSettleBatch, batch_id)
+                    assert batch is not None
+                    self._fail(s, batch, f"settle refused by the node: {exc}")
+        self._mark_sent(batch_id)
+
+    def _known(self, tx_hash: str) -> bool:
+        """Whether the node has the transaction, pending or mined."""
+        return rpc(self.w3, "eth_getTransactionByHash", [tx_hash]) is not None
+
+    def _mark_sent(self, batch_id: int) -> None:
+        with session_scope(self.db) as s:
+            batch = s.get(SpotSettleBatch, batch_id)
+            assert batch is not None
+            batch.status = "sent"
             sent = _now()
             for f in s.scalars(select(SpotFill).where(SpotFill.batch_id == batch_id)):
                 f.sent_at = f.sent_at or sent
@@ -430,19 +480,33 @@ class Settler:
     # ------------------------------------------------------------------ recovery
 
     def recover(self, report: RoundReport) -> None:
-        """Finishes batches a previous run left: `sent` ones are reconciled; a `sending` one was
-        either sent (the account's nonce moved past it: find the transaction) or not (send it)."""
+        """Finishes batches a previous run left: `sent` ones are reconciled. A `sending` one that was
+        signed is looked up by its hash: the node has it (sent, the answer was lost), or it does not
+        and the same bytes go out again. One not signed yet was either sent before signing was
+        recorded (an older operator: the account's nonce moved past it, find the transaction) or
+        not (sign and send it)."""
         with session_scope(self.db) as s:
             open_batches = [
-                (b.batch_id, b.status, b.nonce, b.from_block)
+                (b.batch_id, b.status, b.nonce, b.from_block, b.tx_hash if b.raw_tx else None)
                 for b in s.scalars(
                     select(SpotSettleBatch)
                     .where(SpotSettleBatch.status.in_(("sending", "sent")))
                     .order_by(SpotSettleBatch.batch_id)
                 )
             ]
-        for batch_id, status, nonce, from_block in open_batches:
-            if status == "sending":
+        for batch_id, status, nonce, from_block, signed in open_batches:
+            if status == "sending" and signed is not None:
+                if self._known(signed):
+                    log.info("batch %s: the node has its transaction %s (answer lost)", batch_id, signed)
+                    self._mark_sent(batch_id)
+                elif raw_int(rpc(self.w3, "eth_getTransactionCount", [self.settler, "latest"])) > nonce:
+                    raise SettleError(
+                        f"batch {batch_id}: nonce {nonce} was used by another transaction than {signed}"
+                    )
+                else:
+                    log.info("batch %s: the node does not have %s; sending it again", batch_id, signed)
+                    self._broadcast(batch_id)
+            elif status == "sending":
                 chain_nonce = raw_int(rpc(self.w3, "eth_getTransactionCount", [self.settler, "latest"]))
                 if chain_nonce > nonce:
                     tx_hash = self._find_tx(nonce, from_block)
