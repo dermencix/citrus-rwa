@@ -155,7 +155,6 @@ class Fleet:
         config: FleetConfig,
         *,
         api_url: str,
-        fee_bps: int,
         http: Callable[[], Any] | None = None,
         salts: Callable[[int], Callable[[], int]] | None = None,
     ) -> None:
@@ -168,7 +167,7 @@ class Fleet:
         def client() -> ApiClient:
             return ApiClient(api_url, http=http() if http else None)
 
-        self.market = MarketReader(client(), registry, fee_bps)
+        self.market = MarketReader(client(), registry)
         self.bots: list[FleetBot] = []
         for spec in config.bots:
             if spec.account >= len(accounts):

@@ -21,10 +21,9 @@ import {
   runShortcut,
   type ShortcutResult,
 } from "../../lib/marketable";
-import { EXCHANGE_KEY, useLot, useMySpotOrders, useSpotFills } from "../../lib/queries";
+import { EXCHANGE_KEY, useExchangeFee, useLot, useMySpotOrders, useSpotFills } from "../../lib/queries";
 import {
   BUY,
-  FEE_BPS,
   MIN_ORDER_GRAMS,
   ORDER_TYPES,
   SELL,
@@ -94,6 +93,8 @@ export function OrderForm({ lotId, book }: { lotId: number; book: S["SpotBookOut
   const { today } = useSimCalendar();
   const openOrders = useMySpotOrders(address?.toLowerCase());
   const myFills = useSpotFills({ trader: address?.toLowerCase() });
+  const fee = useExchangeFee();
+  const feeBps = fee.data ? BigInt(fee.data.fee_bps) : undefined;
 
   const [side, setSide] = useState<Side>(BUY);
   const [price, setPrice] = useState("");
@@ -148,9 +149,9 @@ export function OrderForm({ lotId, book }: { lotId: number; book: S["SpotBookOut
   const opens = openOrders.data ?? [];
   const fills = myFills.data ?? [];
   const need =
-    address && amount && pricePerGram
+    address && amount && pricePerGram && feeBps !== undefined
       ? side === BUY
-        ? buyNeed(address, opens, fills, amount, pricePerGram)
+        ? buyNeed(address, opens, fills, amount, pricePerGram, feeBps)
         : sellNeed(address, BigInt(lotId), opens, fills, amount)
       : undefined;
   const held = BigInt(lot.data?.holders.find((h) => h.account === address?.toLowerCase())?.balance ?? 0);
@@ -158,7 +159,14 @@ export function OrderForm({ lotId, book }: { lotId: number; book: S["SpotBookOut
   const needsApproval =
     need !== undefined && (side === BUY ? (allowance ?? 0n) < need : lotApproved !== true);
   const invalid =
-    !address || !amount || !pricePerGram || tooSmall || badUntil || epoch === undefined || shortOfLots;
+    !address ||
+    !amount ||
+    !pricePerGram ||
+    feeBps === undefined ||
+    tooSmall ||
+    badUntil ||
+    epoch === undefined ||
+    shortOfLots;
 
   const total = amount && pricePerGram ? amount * pricePerGram : undefined;
 
@@ -375,12 +383,12 @@ export function OrderForm({ lotId, book }: { lotId: number; book: S["SpotBookOut
         </>
       )}
 
-      {total !== undefined && (
-        <p className="text-xs text-stone-500">
+      {total !== undefined && feeBps !== undefined && (
+        <p className="text-xs text-stone-500" data-testid="order-fee">
           Tutar: {formatSim(total)}
           {side === BUY
-            ? ` · alıcı taker olursa en çok %${Number(FEE_BPS) / 100} komisyon: ${formatSim(buyCost(total) - total)}`
-            : ` · satıcı taker olursa gelirden %${Number(FEE_BPS) / 100} komisyon kesilir`}
+            ? ` · alıcı taker olursa en çok %${Number(feeBps) / 100} komisyon: ${formatSim(buyCost(total, feeBps) - total)}`
+            : ` · satıcı taker olursa gelirden %${Number(feeBps) / 100} komisyon kesilir`}
         </p>
       )}
       {shortOfLots && (

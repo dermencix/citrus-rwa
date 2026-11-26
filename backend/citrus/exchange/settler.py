@@ -5,7 +5,8 @@ A local actor tool like `citrus feed` and `citrus simulate`: Anvil (31337) only,
 `SETTLER_ROLE` and sends from its unlocked account; no key is held. One round:
 
 1. Chain -> engine. The engine learns the chain only from logged commands. The indexed state is
-   compared with the engine's (`GET /state`) and the difference is sent: `AdvanceDay`,
+   compared with the engine's (`GET /state`) and the difference is sent: `SetFee` (the projected
+   `FeeSet`, so the engine previews fills at the rate the chain charges), `AdvanceDay`,
    `RegisterLot` (lots still valid today), `EpochChanged`, and every `OrderCancelled` after a
    cursor as `CancelOnChain`. The engine refuses repeats, so the commands are idempotent.
 2. Engine -> `spot_fills`. New fills are recorded as `matched`.
@@ -44,6 +45,7 @@ from citrus.db.models import (
     Lot,
     SimClockState,
     SpotEpoch,
+    SpotFee,
     SpotFill,
     SpotSettleBatch,
 )
@@ -68,6 +70,7 @@ IDEMPOTENT = {
     "epoch_not_increasing",
     "already_cancelled_on_chain",
     "fill_already_busted",
+    "fee_unchanged",
 }
 SETTLE_LOCK_NAMESPACE = 0x43_53_54_4C  # "CSTL"
 
@@ -233,6 +236,10 @@ class Settler:
             indexed = s.get(IndexerState, self.chain_id)
             cursor = (indexed.projected_block, indexed.projected_log_index) if indexed else (-1, -1)
             commands: list[dict[str, Any]] = []
+            fee = s.get(SpotFee, 1)
+            if fee is not None and fee.fee_bps != int(state["fee_bps"]):
+                # First, so every fill the engine makes from now on is previewed at the chain's rate.
+                commands.append({"type": "set_fee", "fee_bps": fee.fee_bps})
             if today > int(state["day"]):
                 commands.append({"type": "advance_day", "day": today})
             for lot_id, expiry_day in s.execute(

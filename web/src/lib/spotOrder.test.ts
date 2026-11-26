@@ -173,9 +173,11 @@ describe("spotOrder helpers", () => {
   it("buy need matches the API's commitment rule", () => {
     const p25 = 25n * 10n ** 15n;
     const sim = 10n ** 18n;
-    expect(buyNeed(trader, [], [], 39_600n, p25)).toBeLessThanOrEqual(1_000n * sim);
-    expect(buyNeed(trader, [], [], 39_604n, p25)).toBeGreaterThan(1_000n * sim);
-    expect(buyCost(1n)).toBe(2n); // rounded up
+    expect(buyNeed(trader, [], [], 39_600n, p25, 100n)).toBeLessThanOrEqual(1_000n * sim);
+    expect(buyNeed(trader, [], [], 39_604n, p25, 100n)).toBeGreaterThan(1_000n * sim);
+    expect(buyCost(1n, 100n)).toBe(2n); // rounded up
+    // The fee in force, not a fixed 1%: at 2% the same 4 kg at 25 SIM/kg reserves 102 SIM.
+    expect(buyNeed(trader, [], [], 4_000n, p25, 200n)).toBe(102n * sim);
     const open = [{ side: BUY, lot_id: 2, remaining: 1_000, price_per_gram: p25.toString() }];
     const fills = [
       {
@@ -199,8 +201,8 @@ describe("spotOrder helpers", () => {
         fee_preview: "0",
       },
     ] as Parameters<typeof buyNeed>[2];
-    expect(buyNeed(trader, open as Parameters<typeof buyNeed>[1], fills, 1_000n, p25)).toBe(
-      buyCost(2_000n * p25) + 1_000n * p25 + p25 * 10n,
+    expect(buyNeed(trader, open as Parameters<typeof buyNeed>[1], fills, 1_000n, p25, 100n)).toBe(
+      buyCost(2_000n * p25, 100n) + 1_000n * p25 + p25 * 10n,
     );
   });
 

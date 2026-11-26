@@ -572,6 +572,13 @@ contract CitrusSpotSettlementTest is SpotTestBase {
         assertEq(sim.balanceOf(ayse), 10_000 * SIM, "zero fee: nothing to the treasury");
     }
 
+    function test_Constructor_EmitsTheStartingFee() public {
+        vm.expectEmit();
+        emit CitrusSpotSettlement.FeeSet(250);
+        CitrusSpotSettlement other = new CitrusSpotSettlement(admin, clock, sim, harvest, treasury, 250);
+        assertEq(other.feeBps(), 250);
+    }
+
     function test_Constructor_RejectsZeroAddressesAndHighFee() public {
         vm.expectRevert(CitrusSpotSettlement.ZeroAddress.selector);
         new CitrusSpotSettlement(admin, clock, sim, harvest, address(0), FEE_BPS);

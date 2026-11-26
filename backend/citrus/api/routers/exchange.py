@@ -19,7 +19,7 @@ from citrus.config import Settings, get_settings
 from citrus.db.models import SpotFill, SpotOrderState
 from citrus.domain.calendar import day_to_date
 from citrus.exchange import marketdata
-from citrus.exchange.checks import Context, check_order, committed_fill
+from citrus.exchange.checks import Context, check_order, committed_fill, fee_bps
 from citrus.exchange.engine_client import EngineClient, EngineError
 from citrus.exchange.metrics.live import live_quality, market_maker_address
 from citrus.exchange.order import BUY, SELL, Order
@@ -115,7 +115,9 @@ def place_order(
     ):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, {"code": "out_of_range", "message": ""})
     signature = bytes.fromhex(body.signature[2:])
-    ctx = Context(deployment.chain_id, _settlement(deployment), today(db), settings.exchange_fee_bps)
+    # The fee the chain charges (projected FeeSet), as settlement will (M7 review).
+    fee, _ = fee_bps(db, settings.exchange_fee_bps)
+    ctx = Context(deployment.chain_id, _settlement(deployment), today(db), fee)
     try:
         open_orders = engine.orders(order.trader.lower())
         order_hash, rejection = check_order(db, ctx, order, signature, open_orders, _unpulled(db, engine))
@@ -223,6 +225,14 @@ def book(
         bids=levels(b["bids"], BUY),
         asks=levels(b["asks"], SELL),
     )
+
+
+@router.get("/fee")
+def fee(db: Db, settings: SettingsDep) -> schemas.ExchangeFeeOut:
+    """The taker fee in force: what settlement charges, what the order checks reserve, what the
+    engine previews. The web and the bots read it here (M7 review)."""
+    bps, source = fee_bps(db, settings.exchange_fee_bps)
+    return schemas.ExchangeFeeOut(fee_bps=bps, source=source)
 
 
 @router.get("/fills")

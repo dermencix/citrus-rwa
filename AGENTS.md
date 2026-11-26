@@ -175,6 +175,7 @@ Ayarlar `CITRUS_` önekli ortam değişkenleriyle veya `backend/.env` ile deği�
 - Borsa entegrasyonu (ADR-0009 M7.4):
   - **API:** `/exchange` emirleri motora iletir (`citrus/exchange/engine_client.py`, `CITRUS_ENGINE_URL`). Emri kabul etmeden önce `citrus/exchange/checks.py` ile indexlenmiş durumdan kontrol eder: bakiye ve onay, aynı taraftaki açık emirleri ve uzlaşmamış dolumları da karşılamalı. Uzlaşmamış dolumlar `spot_fills`'tekiler ve motorun operatörce henüz çekilmemiş olanlarıdır (M7.6.4; operatör kesintisi). `settled` bir dolum da `Settled` olayı projekte edilene kadar sayılır (`checks.committed_fill`): bakiyeler ancak o projeksiyonla düşer (M7 incelemesi P2). Aynı kural `SpotFillOut.committed`'la web'e gider; `lib/spotOrder.ts` başka bir kural yazmaz. API yine işlem göndermez ve tablo yazmaz; emir durumunun tek kaynağı motordur (`spot_orders` yok).
   - **Operatör:** `spot_fills`, `spot_settle_batches` ve `exchange_bridge_state`'i yalnızca `citrus settle` yazar. Batch, nonce'uyla kaydedilir; işlemi düğüme imzalatılır ve ham hali hash'iyle birlikte gönderilmeden önce yazılır. Sonucu bilinmeyen gönderim (bağlantı kopması, zaman aşımı) dolumları geri koymaz: kurtarma işlemi hash'iyle arar ya da aynı baytları yeniden gönderir. Dolumları yalnızca düğümün açık reddi, düğüm işlemi de tanımıyorsa geri koyar. Operatör gazı ve ücreti açıkça verir (düğüm tahmini try/catch yüzünden yetersiz kalır).
+  - **Komisyon:** geçerli oran `FeeSet`'ten projekte edilir (`spot_fee`; constructor da yayar) ve tek kaynaktır: emir kontrolleri (`checks.fee_bps`), `GET /exchange/fee` (botlar ve web), motor (köprünün gönderdiği kayıtlı `SetFee`). `exchange_fee_bps` yalnızca indexer bir `FeeSet` görmeden önceki yedektir. Oranı okuyan yeni bir yer de bu uca ya da `checks.fee_bps`'e bağlanır, sabit yazılmaz (M7 incelemesi).
   - **Allowance:** `sim_allowances` projeksiyonu harcamayı `Purchased`, `Settled` ve `ServiceFeePaid` event'lerinden düşer. Yeni bir kontrat SIM'i `transferFrom` ile çekerse onun event'i de `spend_allowance`'a bağlanır.
 - Borsa botları ([m7-6-piyasa-yapici.md](docs/research/m7-6-piyasa-yapici.md), ADR-0009 M7.6):
   - **Strateji:** `citrus/bots/market_maker.py` saftır (`Snapshot → Plan`; G/Ç, saat, rastgelelik yok); M7.6.4'te `simulate` içine olduğu gibi girer. Parametreler `params.py`'de aralıklarıyla; yeni parametrenin gerekçesi araştırma notuna yazılır. Yeni bir kural eklenirse `tests/bots/test_market_maker.py`'deki `check_invariants` genişletilir.
@@ -245,13 +246,13 @@ cargo run --release --example bench          # hız ölçümü (docs/research/m7
 cargo run --release                          # 127.0.0.1:8100; deploy dosyasından CitrusSpotSettlement, engine_log'tan yeniden kurulum
 ```
 
-Ayarlar: `CITRUS_ENGINE_BIND` (yalnızca loopback), `CITRUS_ENGINE_DATABASE_URL` (yoksa `CITRUS_DATABASE_URL`), `CITRUS_CHAIN_ID`, `CITRUS_DEPLOYMENTS_FILE`, `CITRUS_ENGINE_FEE_BPS`.
+Ayarlar: `CITRUS_ENGINE_BIND` (yalnızca loopback), `CITRUS_ENGINE_DATABASE_URL` (yoksa `CITRUS_DATABASE_URL`), `CITRUS_CHAIN_ID`, `CITRUS_DEPLOYMENTS_FILE`, `CITRUS_ENGINE_FEE_BPS` (yalnızca yeni bir kaydın başlangıç oranı; sonrası `SetFee` ile gelir).
 
 ### Kurallar
 
 - Kararlar [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md) "M7.3 uygulama ayrıntıları"nda. `engine.rs` saf bir durum makinesidir: G/Ç, duvar saati ve rastgelelik yok; yalnızca sıralı koleksiyonlar (`BTreeMap`), çıktıya `HashMap` iterasyonu girmez. Aynı komutlar her zaman aynı event'leri verir.
 - Reddedilen bir komut durumu değiştirmez (bütün kontroller ilk değişiklikten önce) ve kayda girmez. Uygulanan her komut yanıttan ve WS yayınından önce `engine_log`'a yazılır; yazma başarısız olursa motor durur.
-- Motor zinciri okumaz: zincir durumu kayıtlı komutlarla gelir (`AdvanceDay`, `RegisterLot`, `EpochChanged`, `CancelOnChain`, `BustFill`). Yeni bir dış bilgi gerekirse o da bir komut olur.
+- Motor zinciri okumaz: zincir durumu kayıtlı komutlarla gelir (`AdvanceDay`, `RegisterLot`, `EpochChanged`, `CancelOnChain`, `BustFill`, `SetFee`). Yeni bir dış bilgi gerekirse o da bir komut olur.
 - Miktar ve fiyatlar `U256` (alloy), JSON'da decimal string; adres ve hash küçük harfli hex. Ondalık yok.
 - Kabul kuralları kontratla aynı sıradadır (`CitrusSpotSettlement.settleOne`); biri değişirse öteki de değişir. Yeni bir kural eklenirse `check_invariants` ve `tests/prop.rs` genişletilir.
 - Motor yalnızca loopback'e bağlanır ve kimlik doğrulaması yoktur; tek istemcisi API'dir (M7.4).

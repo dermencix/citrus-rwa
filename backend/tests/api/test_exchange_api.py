@@ -21,6 +21,7 @@ from citrus.db.models import (
     SimAllowance,
     SimBalance,
     SimClockState,
+    SpotFee,
     SpotFill,
     SpotOrderState,
     SpotSettlement,
@@ -390,6 +391,24 @@ def test_buys_reserve_the_taker_fee(client: TestClient, engine_fake: FakeEngine,
     assert (
         _code(client.post("/exchange/orders", json=_body(_order(BUYER, BUY, 1_000, salt=3), BUYER)))
         == "sim_not_approved"
+    )
+
+
+@pytest.mark.usefixtures("market")
+def test_the_fee_in_force_is_the_projected_one(
+    client: TestClient, engine_fake: FakeEngine, db: Session
+) -> None:
+    """M7 review: the API checks buys with the rate the chain charges (`FeeSet`), not its setting."""
+    assert client.get("/exchange/fee").json() == {"fee_bps": 100, "source": "config"}
+    db.add(SpotFee(id=1, fee_bps=200))
+    db.commit()
+    assert client.get("/exchange/fee").json() == {"fee_bps": 200, "source": "chain"}
+    # 1,000 SIM buys 1,000 / (25 x 1.02) = 39.215 kg at most: 39.6 kg fitted at 1%, no longer.
+    r = client.post("/exchange/orders", json=_body(_order(BUYER, BUY, 39_600), BUYER))
+    assert _code(r) == "insufficient_sim"
+    assert (
+        client.post("/exchange/orders", json=_body(_order(BUYER, BUY, 39_215, salt=2), BUYER)).status_code
+        == 201
     )
 
 

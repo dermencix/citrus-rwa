@@ -20,7 +20,7 @@ snapshot).
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from eth_account import Account
 from sqlalchemy import ColumnElement, and_, exists, func, or_, select
@@ -33,6 +33,7 @@ from citrus.db.models import (
     SimAllowance,
     SimBalance,
     SpotEpoch,
+    SpotFee,
     SpotFill,
     SpotOrderState,
     SpotSettlement,
@@ -56,6 +57,13 @@ class Context:
     settlement: str  # CitrusSpotSettlement address, lowercase
     today: int
     fee_bps: int
+
+
+def fee_bps(db: Session, fallback: int) -> tuple[int, Literal["chain", "config"]]:
+    """(the taker fee in force, where it comes from). The projected `FeeSet` (the chain's rate, the
+    one settlement charges); `fallback` (the setting) only on a deployment that never emitted one."""
+    row = db.get(SpotFee, 1)
+    return (row.fee_bps, "chain") if row is not None else (fallback, "config")
 
 
 def committed_fill() -> ColumnElement[bool]:

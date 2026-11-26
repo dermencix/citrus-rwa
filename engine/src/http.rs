@@ -204,6 +204,8 @@ struct StateOut {
     lots: BTreeMap<String, LotOut>,
     /// Trader (lowercase hex) -> the epoch the engine knows (decimal).
     epochs: BTreeMap<String, String>,
+    /// The taker fee new fills are previewed at.
+    fee_bps: u16,
 }
 
 /// `GET /state`: what the engine knows of the chain, for the bridge's diff (M7.4).
@@ -232,6 +234,7 @@ async fn state<L: EventLog>(State(service): State<Arc<Service<L>>>) -> Response 
                     .iter()
                     .map(|(t, ep)| (format!("{t:#x}"), ep.to_string()))
                     .collect(),
+                fee_bps: s.fee_bps,
             }
         })
         .await;

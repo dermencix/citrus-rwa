@@ -105,7 +105,6 @@ IGNORED_EVENTS: dict[tuple[str, str], str] = {
     ("CitrusMarketplace", "FeeSet"): "the fee is part of each Trade event",
     ("CitrusMarketplace", "TreasurySet"): "the treasury is part of each SIM transfer",
     ("CitrusPriceFeed", "EIP712DomainChanged"): "the signing domain is read from the chain by the feeder",
-    ("CitrusSpotSettlement", "FeeSet"): "the fee is part of each Settled event",
     ("CitrusSpotSettlement", "TreasurySet"): "the treasury is part of each SIM transfer",
     ("CitrusSpotSettlement", "EIP712DomainChanged"): "the order domain is fixed at deploy",
 }

@@ -573,6 +573,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/exchange/fee": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Fee
+     * @description The taker fee in force: what settlement charges, what the order checks reserve, what the
+     *     engine previews. The web and the bots read it here (M7 review).
+     */
+    get: operations["fee_exchange_fee_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/exchange/fills": {
     parameters: {
       query?: never;
@@ -1372,6 +1393,16 @@ export interface components {
     EvidenceOut: {
       /** Report Hash */
       report_hash: string;
+    };
+    /** ExchangeFeeOut */
+    ExchangeFeeOut: {
+      /** Fee Bps */
+      fee_bps: number;
+      /**
+       * Source
+       * @enum {string}
+       */
+      source: "chain" | "config";
     };
     /** ExchangeIndexOut */
     ExchangeIndexOut: {
@@ -4003,6 +4034,26 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  fee_exchange_fee_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ExchangeFeeOut"];
         };
       };
     };

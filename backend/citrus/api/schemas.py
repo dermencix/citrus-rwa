@@ -811,6 +811,12 @@ class SpotBookOut(BaseModel):
     asks: list[SpotLevelOut]
 
 
+class ExchangeFeeOut(BaseModel):
+    fee_bps: int  # the taker fee in basis points; the maker pays none
+    # chain: the projected FeeSet; config: the setting, on a deployment that never emitted one
+    source: Literal["chain", "config"]
+
+
 class SpotFillOut(BaseModel):
     fill_id: int
     lot_id: int

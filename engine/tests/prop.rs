@@ -45,6 +45,10 @@ enum Op {
         pick: usize,
         culprit: u8,
     },
+    /// The chain's fee changes (M7 review): fills after it are previewed at the new rate.
+    Fee {
+        fee_bps: u16,
+    },
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -56,6 +60,7 @@ fn op() -> impl Strategy<Value = Op> {
         1 => (1u32..4).prop_map(|days| Op::Advance { days }),
         1 => (0..TRADERS).prop_map(|trader| Op::Epoch { trader }),
         2 => (any::<usize>(), 0u8..3).prop_map(|(pick, culprit)| Op::Bust { pick, culprit }),
+        1 => prop_oneof![Just(0u16), Just(100), Just(250), Just(1_000), Just(1_001)].prop_map(|fee_bps| Op::Fee { fee_bps }),
     ]
 }
 
@@ -128,6 +133,7 @@ fn command(e: &Engine, op: &Op, salt: usize) -> Command {
                 culprit: [Culprit::Maker, Culprit::Taker, Culprit::None][usize::from(culprit)],
             }
         }
+        Op::Fee { fee_bps } => Command::SetFee { fee_bps },
     }
 }
 

@@ -52,6 +52,7 @@ from citrus.db.models import (
     SimBalance,
     SimClockState,
     SpotEpoch,
+    SpotFee,
     SpotOrderState,
     TreeOwnership,
     TreeSeason,
@@ -1018,6 +1019,16 @@ def _verify_report(s: Session, registry: Registry) -> VerifyReport:
             Record("spot_epochs", {"trader": trader}),
             lambda t=trader: and_(_event("CitrusSpotSettlement", "EpochIncremented"), _has(trader=t)),
         )
+
+    fee = s.get(SpotFee, 1)
+    (chain_fee,) = at_all([spot.functions.feeBps()])
+    check(
+        "spot",
+        "spot fee",
+        {"fee_bps": (fee.fee_bps if fee else None, chain_fee)},
+        Record("spot_fee", {"id": 1}),
+        lambda: _event("CitrusSpotSettlement", "FeeSet"),
+    )
 
     if report.differences:
         report.status = "differences"

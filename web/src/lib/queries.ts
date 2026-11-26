@@ -282,6 +282,15 @@ export const useExchangeMetrics = (days: number) =>
     queryFn: () => unwrap(api.GET("/exchange/metrics", { params: { query: { days } } })),
   });
 
+/** The exchange's taker fee in force (M7 review): projected from the contract's `FeeSet`, the
+ *  same rate the API's order checks, the engine and the bots use. Changes only by an admin. */
+export const useExchangeFee = () =>
+  useQuery({
+    queryKey: [...EXCHANGE_KEY, "fee"],
+    refetchInterval: 30_000,
+    queryFn: () => unwrap(api.GET("/exchange/fee")),
+  });
+
 /** What the exchange's bots see of a lot (M8.6): the trader presets' expectation before their noise
  *  and the market maker's centre. Moves with the book, so it refreshes on the engine's feed too. */
 export const useBotSignals = (lotId: number, live = false) =>

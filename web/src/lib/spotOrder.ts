@@ -17,8 +17,6 @@ export type Side = typeof BUY | typeof SELL;
 export const PRICE_TICK = 10n ** 13n;
 export const MIN_ORDER_GRAMS = 1000n;
 export const BPS = 10_000n;
-/** The taker fee the API assumes (`exchange_fee_bps`; 1% in DeployLocal). */
-export const FEE_BPS = 100n;
 
 export const ORDER_TYPES = {
   Order: [
@@ -115,8 +113,9 @@ function ceilDiv(a: bigint, b: bigint): bigint {
   return (a + b - 1n) / b;
 }
 
-/** SIM a buy of this notional may need: the value plus the taker fee, rounded up. */
-export function buyCost(notional: bigint, feeBps: bigint = FEE_BPS): bigint {
+/** SIM a buy of this notional may need: the value plus the taker fee, rounded up. The fee is the
+ *  one in force (`GET /exchange/fee`, projected from the contract's `FeeSet`). */
+export function buyCost(notional: bigint, feeBps: bigint): bigint {
   return ceilDiv(notional * (BPS + feeBps), BPS);
 }
 
@@ -133,7 +132,7 @@ export function buyNeed(
   fills: Fill[],
   amount: bigint,
   pricePerGram: bigint,
-  feeBps: bigint = FEE_BPS,
+  feeBps: bigint,
 ): bigint {
   const me = trader.toLowerCase();
   let notional = amount * pricePerGram;

@@ -184,12 +184,11 @@ class SimExchange:
         self.api = LocalApi(self.sim.engine, self.settings, registry.deployment)
         self.api.start()
         url = self.api.url
-        fee = self.settings.exchange_fee_bps
-        self.reader = MarketReader(ApiClient(url), registry, fee)
+        self.reader = MarketReader(ApiClient(url), registry)
         operator = list(self.sim.w3.eth.accounts)[SETTLER_ANVIL_INDEX]
         self.settler = Settler(registry, self.sim.engine, self.engine_client, operator)
         if self.config is not None:
-            self.fleet = Fleet(registry, self.config, api_url=url, fee_bps=fee, salts=self.salts)
+            self.fleet = Fleet(registry, self.config, api_url=url, salts=self.salts)
             self.fleet.check()
         if self.spec.holders is not None:
             index = {a.key: a.index for a in self.sim.sc.actors}

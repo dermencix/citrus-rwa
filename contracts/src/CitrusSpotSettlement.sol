@@ -141,6 +141,9 @@ contract CitrusSpotSettlement is AccessControl, EIP712, ReentrancyGuardTransient
         harvestToken = harvestToken_;
         treasury = treasury_;
         feeBps = feeBps_;
+        // The starting fee is an event too, so an indexer that only reads events knows the rate
+        // from the first block (M7 review: the API, the engine and the web read it from there).
+        emit FeeSet(feeBps_);
     }
 
     // ---------------------------------------------------------------------

@@ -50,12 +50,11 @@ class MarketMakerRunner:
         account: str,
         params: MarketMakerParams,
         *,
-        fee_bps: int,
         salt: Callable[[], int] = lambda: secrets.randbits(256),
     ) -> None:
         self.registry = registry
         self.w3 = registry.w3
-        self.market = MarketReader(api, registry, fee_bps)
+        self.market = MarketReader(api, registry)
         statement = "Citrus market maker (local simulation bot)"
         bot = BotAccount(registry, api, account, statement=statement, salt=salt)
         self.bot = FleetBot("mm", MarketMakerStrategy(params), bot, AccountReader(api, registry, account))

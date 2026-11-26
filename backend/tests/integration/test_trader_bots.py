@@ -88,7 +88,6 @@ def test_the_fleet_trades_on_the_real_exchange(stack: Stack, engine: Engine) -> 
         registry,
         parse_config(CONFIG),
         api_url="",
-        fee_bps=stack.lc.settings.exchange_fee_bps,
         http=lambda: ApiOverTestClient(client_for(stack, engine)),
     )
     fleet.check()

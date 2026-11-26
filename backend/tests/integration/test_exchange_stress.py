@@ -206,7 +206,7 @@ def test_an_operator_outage_holds_commitments_and_recovers_mid_batch(
     balance = int(call(w3, registry.contract("MockSIM").functions.balanceOf(buyer)))
     orders = api.get("/exchange/orders", params={"trader": buyer.lower(), "state": "open"}).json()
     open_notional = sum(int(o["price_per_gram"]) * int(o["remaining"]) for o in orders if o["side"] == BUY)
-    fee = stack.lc.settings.exchange_fee_bps
+    fee = int(api.get("/exchange/fee").json()["fee_bps"])
     pending = n * (KG * REF + KG * REF * fee // 10_000)
     price = REF - PRICE_TICK
     kg = 0
@@ -289,7 +289,6 @@ def test_a_price_shock_moves_the_market_maker_and_nothing_breaks(
         registry,
         parse_config({"seed": 7, "bots": bots}),
         api_url="",
-        fee_bps=stack.lc.settings.exchange_fee_bps,
         http=lambda: ApiOverTestClient(client_for(stack, engine)),
     )
     fleet.setup(admin)

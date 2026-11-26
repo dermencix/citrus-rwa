@@ -105,7 +105,6 @@ def test_market_maker_end_to_end(stack: Stack, engine: Engine) -> None:
         ApiClient("", http=ApiOverTestClient(api)),
         mm,
         params,
-        fee_bps=stack.lc.settings.exchange_fee_bps,
     )
     bot.check()
 

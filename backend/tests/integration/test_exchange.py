@@ -355,3 +355,62 @@ def test_a_lost_answer_never_settles_a_fill_twice(
     with session_scope(engine) as s:
         assert len(s.scalars(select(SpotSettlement).where(SpotSettlement.maker_hash == ask)).all()) == 1
         assert verify(s, registry) == []
+
+
+def test_a_fee_change_reaches_the_engine_as_a_logged_command(stack: Stack, engine: Engine) -> None:
+    """M7 review: the admin changes the taker fee on chain. The indexer projects `FeeSet`, the API
+    checks with it, the bridge hands it to the engine as a `SetFee` command, so the fills that follow
+    preview the new fee and the chain charges the same. Replaying the log after a restart reproduces
+    every old fill's preview at its own day's rate. Runs after the tests above (Mehmet's epoch is 1)."""
+    from citrus.db.models import SpotFee, SpotSettlement
+
+    registry = stack.lc.registry
+    spot = registry.contract("CitrusSpotSettlement")
+    admin = registry.w3.eth.accounts[0]
+    api = client_for(stack, engine)
+    eng = EngineClient(stack.engine_url)
+    assert api.get("/exchange/fee").json() == {"fee_bps": 100, "source": "chain"}  # constructor's FeeSet
+
+    def trade(salt: int) -> str:
+        ask = new_order(AYSE, SELL, 1_000, P26, salt)
+        place(api, registry, ask)
+        place(api, registry, new_order(MEHMET, BUY, 1_000, P26, salt + 1, epoch=1))
+        return h(registry, ask)
+
+    send(registry, spot.functions.setFeeBps(250), admin)
+    report = round_and_index(stack, engine)  # indexes FeeSet, then the bridge hands it over
+    assert report.batches == 0
+    assert int(eng.state()["fee_bps"]) == 250
+    assert api.get("/exchange/fee").json() == {"fee_bps": 250, "source": "chain"}
+    with session_scope(engine) as s:
+        assert s.get(SpotFee, 1).fee_bps == 250  # type: ignore[union-attr]
+        assert verify(s, registry) == []
+    assert round_and_index(stack, engine).batches == 0  # the engine has it: no second SetFee
+    fee_log = [r for r in eng_log(engine) if r == "set_fee"]
+    assert fee_log == ["set_fee"]
+
+    ask = trade(200)
+    assert round_and_index(stack, engine).settled == 1
+    expected = 1_000 * P26 * 250 // 10_000
+    with session_scope(engine) as s:
+        fill = s.scalars(select(SpotFill).where(SpotFill.maker_hash == ask)).one()
+        assert int(fill.fee_preview) == expected
+        settled = s.scalars(select(SpotSettlement).where(SpotSettlement.maker_hash == ask)).one()
+        assert int(settled.fee) == expected  # what the chain charged
+        assert verify(s, registry) == []
+
+    # Back to 1% for what follows; a restart replays the log: the old fills keep their previews.
+    send(registry, spot.functions.setFeeBps(100), admin)
+    round_and_index(stack, engine)
+    before = {f["fill_id"]: f["fee_preview"] for f in eng.fills()}
+    stack.stop_engine()
+    stack.start_engine()
+    assert {f["fill_id"]: f["fee_preview"] for f in eng.fills()} == before
+    assert int(eng.state()["fee_bps"]) == 100
+    assert any(int(p) == expected for p in before.values())
+
+
+def eng_log(engine: Engine) -> list[str]:
+    """The kinds of the commands in the engine's log, in order."""
+    with session_scope(engine) as s:
+        return [str(r.command["type"]) for r in s.scalars(select(EngineLog).order_by(EngineLog.seq))]

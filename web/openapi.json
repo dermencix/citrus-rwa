@@ -1919,6 +1919,28 @@
         }
       }
     },
+    "/exchange/fee": {
+      "get": {
+        "tags": [
+          "exchange"
+        ],
+        "summary": "Fee",
+        "description": "The taker fee in force: what settlement charges, what the order checks reserve, what the\nengine previews. The web and the bots read it here (M7 review).",
+        "operationId": "fee_exchange_fee_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExchangeFeeOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/exchange/fills": {
       "get": {
         "tags": [
@@ -4185,6 +4207,28 @@
           "report_hash"
         ],
         "title": "EvidenceOut"
+      },
+      "ExchangeFeeOut": {
+        "properties": {
+          "fee_bps": {
+            "type": "integer",
+            "title": "Fee Bps"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "chain",
+              "config"
+            ],
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fee_bps",
+          "source"
+        ],
+        "title": "ExchangeFeeOut"
       },
       "ExchangeIndexOut": {
         "properties": {

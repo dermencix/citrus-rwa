@@ -365,6 +365,16 @@ class SpotOrderState(Base):
     cancelled: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class SpotFee(Base):
+    """CitrusSpotSettlement.feeBps: the taker fee in force, from `FeeSet` (the constructor emits it
+    too). The order checks, the engine (through the bridge), the bots and the web read it here."""
+
+    __tablename__ = "spot_fee"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    fee_bps: Mapped[int] = mapped_column(Integer)
+
+
 class SpotEpoch(Base):
     """CitrusSpotSettlement.epoch: orders signed under an older epoch no longer settle."""
 
@@ -404,4 +414,5 @@ PROJECTION_TABLES = [
     SpotFailedFill,
     SpotOrderState,
     SpotEpoch,
+    SpotFee,
 ]

@@ -782,7 +782,6 @@ def _mm_runner(params_file: Path | None = None) -> Any:
             ApiClient(settings.bot_api_url),
             accounts[MM_ANVIL_INDEX],
             params,
-            fee_bps=settings.exchange_fee_bps,
         )
         runner.check()
     except (BotError, ValueError) as exc:
@@ -882,7 +881,6 @@ def _fleet(config: Path, names: list[str]) -> Any:
             registry,
             only(load_config(config), names),
             api_url=settings.bot_api_url,
-            fee_bps=settings.exchange_fee_bps,
         )
         fleet.check()
     except (BotError, ValueError, OSError) as exc:

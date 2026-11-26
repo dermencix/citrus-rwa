@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from web3 import Web3
 
 from citrus.chain.registry import ABI_DIR, CONTRACT_NAMES
-from citrus.db.models import ChainEvent, SpotEpoch, SpotFailedFill, SpotOrderState, SpotSettlement
+from citrus.db.models import ChainEvent, SpotEpoch, SpotFailedFill, SpotFee, SpotOrderState, SpotSettlement
 from citrus.indexer.handlers import get_or_create, on
 from citrus.indexer.handlers.sim import spend_allowance
 
@@ -98,3 +98,9 @@ def order_cancelled(s: Session, e: ChainEvent) -> None:
 @on(C, "EpochIncremented")
 def epoch_incremented(s: Session, e: ChainEvent) -> None:
     get_or_create(s, SpotEpoch, {"epoch": 0}, trader=e.args["trader"]).epoch = int(e.args["epoch"])
+
+
+@on(C, "FeeSet")
+def fee_set(s: Session, e: ChainEvent) -> None:
+    """The taker fee in force (the constructor emits the starting one)."""
+    get_or_create(s, SpotFee, {"fee_bps": 0}, id=1).fee_bps = int(e.args["feeBps"])

@@ -96,6 +96,41 @@ fn fee_preview_is_the_taker_fee() {
 }
 
 #[test]
+fn a_fee_change_reaches_the_fills_that_follow() {
+    // M7 review: the chain's `FeeSet` arrives as a logged `SetFee`; fills after it are previewed at
+    // the new rate, fills before keep theirs (a replay reproduces both).
+    let t = traders();
+    let mut e = engine();
+    assert_eq!(e.state().fee_bps, 100);
+    assert_eq!(
+        e.apply(&Command::SetFee { fee_bps: 100 }),
+        Err(Reject::FeeUnchanged { fee_bps: 100 })
+    );
+    assert_eq!(
+        e.apply(&Command::SetFee { fee_bps: 1_001 }),
+        Err(Reject::InvalidFee { fee_bps: 1_001 })
+    );
+    let before = e.state().clone();
+    assert!(e.apply(&Command::SetFee { fee_bps: 1_001 }).is_err());
+    assert_eq!(e.state(), &before); // a rejected command changes nothing
+
+    place(&mut e, &ask(t.a.address(), 20_000, P25, 1), &t.keys());
+    let first = place(&mut e, &bid(t.b.address(), 10_000, P25, 2), &t.keys());
+    let applied = e.apply(&Command::SetFee { fee_bps: 200 }).unwrap();
+    assert_eq!(applied.events, vec![Event::FeeSet { fee_bps: 200 }]);
+    let second = place(&mut e, &bid(t.b.address(), 10_000, P25, 3), &t.keys());
+    let preview = |events: &[Event]| {
+        events.iter().find_map(|ev| match ev {
+            Event::Filled { fee_preview, .. } => Some(*fee_preview),
+            _ => None,
+        })
+    };
+    assert_eq!(preview(&first), Some(u(P25 * 10_000 / 100)));
+    assert_eq!(preview(&second), Some(u(P25 * 10_000 * 2 / 100)));
+    e.check_invariants().unwrap();
+}
+
+#[test]
 fn post_only_that_would_cross_is_rejected_whole() {
     let t = traders();
     let mut e = engine();

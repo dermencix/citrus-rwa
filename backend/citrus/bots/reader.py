@@ -100,12 +100,9 @@ class FillCursor:
 
 
 class MarketReader:
-    def __init__(
-        self, api: ApiClient, registry: Registry, fee_bps: int, *, forecast_horizon_weeks: int = 2
-    ) -> None:
+    def __init__(self, api: ApiClient, registry: Registry, *, forecast_horizon_weeks: int = 2) -> None:
         self.api = api
         self.w3 = registry.w3
-        self.fee_bps = fee_bps
         self.horizon = forecast_horizon_weeks
         self.hal = registry.contract("HalBuyer")
         self.feed = registry.contract("CitrusPriceFeed")
@@ -144,7 +141,8 @@ class MarketReader:
                 feed[(crop, grade)] = int(call(self.w3, self.feed.functions.latest(crop, grade))[0])
         return MarketView(
             day=day,
-            fee_bps=self.fee_bps,
+            # The fee in force (the projected FeeSet), as the order checks and settlement use it.
+            fee_bps=int(self.api.get("/exchange/fee")["fee_bps"]),
             hal_budget=int(call(self.w3, self.hal.functions.budget())),
             hal=hal,
             lots=tuple(lots),

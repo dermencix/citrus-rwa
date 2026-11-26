@@ -3,7 +3,8 @@
 //! No I/O, no clock, no randomness, and only ordered collections: the same commands in the same
 //! order always give the same events and the same state, which is what lets the service rebuild
 //! the books from the event log (ADR-0009, "Determinizm"). Chain state reaches the engine only as
-//! logged commands (`AdvanceDay`, `RegisterLot`, `EpochChanged`, `CancelOnChain`, `BustFill`).
+//! logged commands (`AdvanceDay`, `RegisterLot`, `EpochChanged`, `CancelOnChain`, `BustFill`,
+//! `SetFee`).
 //!
 //! A rejected command changes nothing: every check runs before the first mutation.
 
@@ -18,6 +19,8 @@ use crate::num;
 use crate::order::{self, BUY, MIN_ORDER_GRAMS, Order, PRICE_TICK, SELL};
 
 pub const BPS_DENOMINATOR: u64 = 10_000;
+/// `CitrusSpotSettlement.MAX_FEE_BPS`.
+pub const MAX_FEE_BPS: u16 = 1_000;
 
 // ---------------------------------------------------------------------------------------------
 // Commands, events, rejections
@@ -73,6 +76,10 @@ pub enum Command {
         fill_id: u64,
         culprit: Culprit,
     },
+    /// `CitrusSpotSettlement.FeeSet` seen on chain: the taker fee of the fills that follow (their
+    /// `fee_preview`; the chain charges its own rate at settlement). Logged like every chain fact,
+    /// so a replay previews every fill at the rate it had (M7 review).
+    SetFee { fee_bps: u16 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,6 +217,9 @@ pub enum Event {
         #[serde(with = "num::dec_u64")]
         epoch: u64,
     },
+    FeeSet {
+        fee_bps: u16,
+    },
 }
 
 impl Event {
@@ -228,7 +238,8 @@ impl Event {
             Event::CancelNoted { .. }
             | Event::FillBusted { .. }
             | Event::DayAdvanced { .. }
-            | Event::EpochSet { .. } => None,
+            | Event::EpochSet { .. }
+            | Event::FeeSet { .. } => None,
         }
     }
 }
@@ -278,6 +289,10 @@ pub enum Reject {
     UnknownFill,
     #[error("the fill was already busted")]
     FillAlreadyBusted,
+    #[error("the fee is already {fee_bps} bps")]
+    FeeUnchanged { fee_bps: u16 },
+    #[error("fee {fee_bps} bps is over the contract's maximum")]
+    InvalidFee { fee_bps: u16 },
 }
 
 impl Reject {
@@ -305,6 +320,8 @@ impl Reject {
             Reject::EpochNotIncreasing { .. } => "epoch_not_increasing",
             Reject::UnknownFill => "unknown_fill",
             Reject::FillAlreadyBusted => "fill_already_busted",
+            Reject::FeeUnchanged { .. } => "fee_unchanged",
+            Reject::InvalidFee { .. } => "invalid_fee",
         }
     }
 }
@@ -316,6 +333,9 @@ impl Reject {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
     pub domain: Eip712Domain,
+    /// The taker fee a new log starts with (the contract's constructor value). Later changes come
+    /// as logged `SetFee` commands; this must not change for an existing log, or its replay would
+    /// preview the fills before the first `SetFee` at another rate (and stop on the mismatch).
     pub fee_bps: u16,
     /// Off only in tests that generate orders without keys; the service always verifies.
     pub verify_signatures: bool,
@@ -380,6 +400,8 @@ pub struct State {
     pub chain_cancelled: BTreeSet<B256>,
     pub epochs: BTreeMap<Address, u64>,
     pub fills: BTreeMap<u64, Fill>,
+    /// The taker fee new fills are previewed at: `Config::fee_bps`, then every `SetFee`.
+    pub fee_bps: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -406,10 +428,11 @@ pub struct Level {
 
 impl Engine {
     pub fn new(config: Config) -> Self {
-        Engine {
-            config,
-            state: State::default(),
-        }
+        let state = State {
+            fee_bps: config.fee_bps,
+            ..State::default()
+        };
+        Engine { config, state }
     }
 
     pub fn config(&self) -> &Config {
@@ -437,6 +460,7 @@ impl Engine {
             }
             Command::AdvanceDay { day } => self.advance_day(*day, &mut events)?,
             Command::BustFill { fill_id, culprit } => self.bust_fill(*fill_id, *culprit, &mut events)?,
+            Command::SetFee { fee_bps } => self.set_fee(*fee_bps, &mut events)?,
         }
         Ok(Applied {
             seq: self.state.last_seq,
@@ -629,6 +653,19 @@ impl Engine {
         Ok(())
     }
 
+    fn set_fee(&mut self, fee_bps: u16, events: &mut Vec<Event>) -> Result<(), Reject> {
+        if fee_bps > MAX_FEE_BPS {
+            return Err(Reject::InvalidFee { fee_bps });
+        }
+        if fee_bps == self.state.fee_bps {
+            return Err(Reject::FeeUnchanged { fee_bps });
+        }
+        self.begin();
+        self.state.fee_bps = fee_bps;
+        events.push(Event::FeeSet { fee_bps });
+        Ok(())
+    }
+
     fn advance_day(&mut self, day: u32, events: &mut Vec<Event>) -> Result<(), Reject> {
         if day <= self.state.day {
             return Err(Reject::DayNotInFuture {
@@ -744,7 +781,7 @@ impl Engine {
         };
         let lot_id = m.order.lot_id;
         // Checked at intake: price x amount x 10^4 fits, and amount <= the order's amount.
-        let fee_preview = price * amount * U256::from(self.config.fee_bps) / U256::from(BPS_DENOMINATOR);
+        let fee_preview = price * amount * U256::from(self.state.fee_bps) / U256::from(BPS_DENOMINATOR);
         let fill_id = self.state.next_fill_id;
         self.state.next_fill_id += 1;
         for hash in [maker.hash, taker] {
