@@ -68,6 +68,7 @@ from citrus.simulation.scenario import (
     STREAM_WEATHER,
     STREAM_YIELD,
     WEI_PER_SIM,
+    AgreementSpec,
     CropSpecV2,
     ScenarioV2,
     SeasonSchedule,
@@ -76,6 +77,7 @@ from citrus.simulation.scenario import (
     make_rng,
     marketing_year_of_day,
     marketing_year_start_day,
+    plan_deadline_day,
     scenario_hash,
     season_schedule,
 )
@@ -86,7 +88,6 @@ if TYPE_CHECKING:
 ANVIL_CHAIN_ID = 31337
 ASSET_TREE, ASSET_HARVEST = 0, 1
 NO_EXPIRY = 2**32 - 1  # CitrusMarketplace.NO_EXPIRY: tree listings have no last day
-AGREEMENT_HARVEST_SHARE = 1
 INVESTOR_SPEND_CAP = 0.7  # investors keep part of their SIM for later trades
 TREE_BUY_PROBABILITY = 0.85
 SNAPSHOT_LEAD_DAYS = 7  # a season opens (and snapshots) this many days before its plan deadline
@@ -144,6 +145,7 @@ class SeasonRun:
     finalized: bool = False
     approved: int = 0
     forgot: set[int] = field(default_factory=set)  # trees left to the producer's default day
+    paid: set[int] = field(default_factory=set)  # trees whose service fee was paid (M11)
 
 
 @dataclass
@@ -553,10 +555,14 @@ class Simulator:
             trees, per_tree = [], []
             for tree in (t for t in self.trees if t.crop_id == crop.id):
                 last = tree.planting_year + spec.max_age
-                years = [
-                    (y, self.cash_day(crop, y), self.share_bps(crop.id, y))
-                    for y in range(run.spec.marketing_year, last + 1)
-                ]
+                years: list[valuation.Season] = []
+                for y in range(run.spec.marketing_year, last + 1):
+                    terms = self.agreement_for(crop.id, y)
+                    # K13 (ADR-0013): the fee is due on the plan deadline, the share at the cash day.
+                    fee_day = plan_deadline_day(self.sc, crop, y)
+                    years.append(
+                        (y, self.cash_day(crop, y), terms.beneficiary_share_bps, terms.fee_wei, fee_day)
+                    )
                 flows = valuation.flows(tree, years, value_per_kg=b.value_per_kg, max_age=spec.max_age)
                 per_tree.append(flows)
                 trees.append(
@@ -564,7 +570,7 @@ class Simulator:
                         "tree_id": tree.tree_id,
                         "as_of_day": as_of_day,
                         "crop_id": crop.id,
-                        "flows": [[f.marketing_year, f.day, f.grams, str(f.net_wei)] for f in flows],
+                        "flows": [f.row() for f in flows],
                     }
                 )
             out.append((row, trees))
@@ -580,12 +586,12 @@ class Simulator:
         lo, hi = crop.harvest_window
         return marketing_year_start_day(self.sc, marketing_year) + (lo + hi) // 2
 
-    def share_bps(self, crop_id: int, marketing_year: int) -> int:
-        """The beneficiary share of a scheduled season, else the scenario's default agreement."""
+    def agreement_for(self, crop_id: int, marketing_year: int) -> AgreementSpec:
+        """The agreement of a scheduled season, else the scenario's default agreement."""
         for s in self.sc.seasons:
             if s.crop == crop_id and s.marketing_year == marketing_year and s.agreement is not None:
-                return s.agreement.beneficiary_share_bps
-        return self.sc.default_agreement.beneficiary_share_bps
+                return s.agreement
+        return self.sc.default_agreement
 
     def plan_scenarios(self) -> None:
         """Each risk season's scenario set as of its opening date: the optimizer policy decides with it
@@ -722,6 +728,9 @@ class Simulator:
                 key,
             )
             self.send(sim.functions.approve(market, 2**256 - 1), key)
+        if self.fee_seasons:  # M11: beneficiaries pay service fees through the season manager
+            for key in self.investors:
+                self.send(sim.functions.approve(self.c["CitrusSeasonManager"].address, 2**256 - 1), key)
         if self.exchange is not None:
             self.exchange.setup()
         self.log(f"genesis: {len(self.trees)} ağaç, {len(self.sc.actors)} aktör")
@@ -798,7 +807,7 @@ class Simulator:
             spec.daily_capacity,
             spec.shelf_life_days,
             spec.storage_class,
-            (AGREEMENT_HARVEST_SHARE, spec.beneficiary_share_bps, 0),
+            (spec.agreement_kind, spec.beneficiary_share_bps, spec.fee_wei),
         )
         self.send(seasons.functions.openSeason(cfg), "admin")
         run.season_id = self.read(seasons.functions.seasonCount())
@@ -809,6 +818,8 @@ class Simulator:
             run.beneficiaries[tree_id] = self.actor_of(
                 self.read(seasons.functions.getTreeSeason(run.season_id, tree_id))[0]
             )
+        if spec.fee_wei:
+            self.pay_fees(run)
 
         crop = self.sc.crop(spec.crop_id)
         window = range(spec.window_start_day, spec.window_end_day + 1)
@@ -832,6 +843,34 @@ class Simulator:
             f"sezon #{run.season_id} {crop.code} {label}: "
             f"{len(run.trees)} ağaç, {len(run.harvest_day)} gün seçti"
         )
+
+    @property
+    def fee_seasons(self) -> bool:
+        """Any fixed-fee or hybrid season (M11). Without one, no fee transaction or record is made."""
+        return any(r.spec.fee_wei for r in self.seasons)
+
+    def pay_fees(self, run: SeasonRun) -> None:
+        """K12 (ADR-0013): right after the snapshot each beneficiary, in order of their first tree,
+        pays the service fee of their trees in ascending order as far as their SIM goes. No draw:
+        the balance alone decides. The producer's own trees owe nothing. An unpaid tree forfeits its
+        share to the producer when its report is approved."""
+        seasons, fee = self.c["CitrusSeasonManager"], run.spec.fee_wei
+        by_owner: dict[str, list[int]] = {}
+        for tree_id in run.trees:
+            owner = run.beneficiaries[tree_id]
+            if owner != "producer":
+                by_owner.setdefault(owner, []).append(tree_id)
+        for owner, owned in by_owner.items():
+            ids = sorted(owned)
+            paying = ids[: min(len(ids), self.sim_balance(owner) // fee)]
+            for i in range(0, len(paying), MAX_BATCH):
+                self.send(seasons.functions.payServiceFees(run.season_id, paying[i : i + MAX_BATCH]), owner)
+            run.paid.update(paying)
+            self.records["fee_payments"].append(
+                [run.season_id, owner, len(paying), len(ids) - len(paying), str(fee * len(paying))]
+            )
+        owed = sum(len(ids) for ids in by_owner.values())
+        self.log(f"sezon #{run.season_id}: {len(run.paid)}/{owed} ağacın hizmet bedeli ödendi")
 
     def choose(self, run: SeasonRun, tree_id: int, day: int) -> None:
         """Records a beneficiary's choice; `send_choices` writes them to the chain."""
@@ -941,6 +980,11 @@ class Simulator:
             report_id = self.submit(run, tree, grams, grade, run_id, reject=False)
             self.send(seasons.functions.approveReport(report_id), "auditor")
             run.approved += 1
+            beneficiary = run.beneficiaries[tree_id]
+            if spec.fee_wei and beneficiary != "producer" and tree_id not in run.paid:
+                # ShareForfeited: the beneficiary's share went to the producer (ADR-0013).
+                share = grams * spec.beneficiary_share_bps // BPS
+                self.records["forfeits"].append([run.season_id, tree_id, share])
             lot_id = self.read(seasons.functions.getReport(report_id))[8]
             if lot_id:
                 spec_onchain = self.read(self.c["CitrusHarvestToken"].functions.lotSpec(lot_id))
@@ -1155,6 +1199,9 @@ class Simulator:
             hal_by_account[account] += total
             hal_grams[account] += grams
         crop_of = {r.season_id: r.spec.crop_id for r in self.seasons}
+        fees_paid: dict[str, int] = defaultdict(int)
+        for _, owner, _, _, total in self.records.get("fee_payments", []):
+            fees_paid[owner] += int(total)
         by_crop: dict[str, dict[str, int]] = {}
         for season_id, _, _, grams, grade, _ in self.records["harvests"]:
             code = self.sc.crop(crop_of[season_id]).code
@@ -1177,6 +1224,11 @@ class Simulator:
             "harvested_grams": sum(r[3] for r in self.records["harvests"]),
             "wasted_grams": sum(r[3] for r in self.records["waste"]),
             "postponements": len(self.records["postponements"]),
+            # M11: service fees paid per investor and shares forfeited (`.get`: no record without fees).
+            "fees_paid_wei": {k: str(v) for k, v in sorted(fees_paid.items())},
+            "fees_paid_total_wei": str(sum(fees_paid.values())),
+            "forfeited_trees": len(self.records.get("forfeits", [])),
+            "forfeited_grams": sum(r[2] for r in self.records.get("forfeits", [])),
             "by_crop": by_crop,
             "operations": self.operations(),
         }

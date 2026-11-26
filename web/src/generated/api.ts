@@ -2973,6 +2973,10 @@ export interface components {
       grams: number;
       /** Net */
       net: string;
+      /** Fee */
+      fee: string;
+      /** Fee Day */
+      fee_day: number | null;
       /** Discount */
       discount: number;
       /** Present */

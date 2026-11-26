@@ -46,6 +46,8 @@ function Flows({ flows, today }: { flows: S["ValueFlowOut"][]; today: number }) 
   const { formatDay } = useSimCalendar();
   const [all, setAll] = useState(false);
   const shown = all ? flows : flows.slice(0, SHOWN_FLOWS);
+  // M11: fixed-fee and hybrid seasons charge a service fee, due on the plan deadline.
+  const fees = flows.some((f) => BigInt(f.fee) > 0n);
   return (
     <>
       <TableScroll>
@@ -56,6 +58,7 @@ function Flows({ flows, today }: { flows: S["ValueFlowOut"][]; today: number }) 
               <th>Nakit günü</th>
               <th>Beklenen hasat</th>
               <th>Sahibin payı</th>
+              {fees && <th>Hizmet bedeli</th>}
               <th>İskonto</th>
               <th>Bugünkü değer</th>
             </tr>
@@ -67,6 +70,13 @@ function Flows({ flows, today }: { flows: S["ValueFlowOut"][]; today: number }) 
                 <td>{formatDay(f.day)}</td>
                 <td>{formatKg(f.grams)}</td>
                 <td>{formatSim(f.net, 0)}</td>
+                {fees && (
+                  <td>
+                    {BigInt(f.fee) > 0n
+                      ? `−${formatSim(f.fee, 0)}${f.fee_day != null ? ` · ${formatDay(f.fee_day)}` : ""}`
+                      : "—"}
+                  </td>
+                )}
                 <td>{f.included ? f.discount.toFixed(3) : "—"}</td>
                 <td>
                   {f.included ? (
@@ -162,8 +172,9 @@ export function TreeValuation({ treeId }: { treeId: number }) {
                 yılı × fiyat yılı {years[0]}–{years[years.length - 1]}) riske kayıtsız hasat planından gelir
                 ve {formatDay(b.as_of_day)} itibarıyla bilinen veriyle hesaplanmıştır; gelecek sezonlar aynı
                 reel değerde varsayılır. Snapshot'ı alınmış sezonun ürünü önceki sahipte kalır, bu yüzden
-                değere girmez. Hasat riski kuralları doğrulanmamıştır ve fiyat senaryoları gerçekleşen fiyatın
-                ancak yaklaşık yarısını kapsar (M6.3).
+                değere girmez. Sabit ücretli ve hibrit sözleşmede hizmet bedeli plan son gününden indirgenip
+                düşülür; değer bu yüzden negatif olabilir. Hasat riski kuralları doğrulanmamıştır ve fiyat
+                senaryoları gerçekleşen fiyatın ancak yaklaşık yarısını kapsar (M6.3).
               </p>
             </div>
           );

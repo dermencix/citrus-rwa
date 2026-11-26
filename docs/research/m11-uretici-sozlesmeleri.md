@@ -1,6 +1,6 @@
 # M11: üretici sözleşme türleri
 
-**Durum:** M11.1 (kontrat) ✅, M11.2 (indexer, `verify`, API) ✅, M11.3 (web) ✅, [ADR-0013](../adr/0013-m11-uretici-sozlesmeleri.md) yazıldı; M11.4–M11.5 sırada. Kararlar kullanıcının devrettiği yetkiyle bu notta verildi (§6). M11.1 uygulamasında iki küçük karar eklendi:
+**Durum:** M11.1 (kontrat) ✅, M11.2 (indexer, `verify`, API) ✅, M11.3 (web) ✅, M11.4 (simulate ve değerleme) ✅, [ADR-0013](../adr/0013-m11-uretici-sozlesmeleri.md) yazıldı; M11.5 sırada. Kararlar kullanıcının devrettiği yetkiyle bu notta verildi (§6). M11.1 uygulamasında iki küçük karar eklendi:
 - `feeDue` saatten bağımsızdır; onayda el koymanın tek koşulu `feeDue > 0`.
 - El koyma olayı 0 g raporda da yayılır (gram 0).
 **Tarih:** 25 Kasım 2026.
@@ -149,7 +149,7 @@ Risk primi nedeniyle, riskten kaçınan bir ağaç sahibi sabit ücreti ancak `f
 | **Gas** | `approveReport` ücretli sezonda bir SLOAD artar (paylaşımlı sezonda yok: `kind` aynı yuvada). Ödeme: ağaç başına bir SSTORE, bir `transferFrom` | `BatchGas`'a `pay_fees_batch_{1,5,10,50}`; snapshot commit |
 | **Simulate hash'leri** | Hasat paylaşımında hiçbir yeni işlem, onay ya da kayıt anahtarı yok: sabit hash'ler aynı. Yeni kayıtlar (`fee_payments`, `forfeits`) yalnız ücretli bir sezon varsa özete girer | `test_simulation.py` sabitleri dokunulmaz; yeni küçük senaryoya iki koşu = aynı hash |
 | **Senaryo YAML** | `AgreementSpec.kind: harvest_share \| fixed_fee \| hybrid`, `fixed_fee_sim` (ağaç başına SIM). Doğrulama kontratınkiyle aynı | `kumluca-100.yaml` değişmez; `kumluca-100-fixed.yaml`, `kumluca-100-hybrid.yaml` (`extends`) |
-| **Ağaç değerlemesi** (ADR-0008) | Net akış = beklenen pay değeri − ücret. Ücret akışı plan son gününde (indirgeme farkı küçük ama doğru gün). Değer negatif olabilir; arayüz gösterir | `valuation.flows` sezon başına `(year, day, bps, fee, fee_day)`; `share_bps` gibi `fee_wei` da tabana yazılır |
+| **Ağaç değerlemesi** (ADR-0008) | Net akış = beklenen pay değeri − ücret. Ücret akışı plan son gününde (indirgeme farkı küçük ama doğru gün). Değer negatif olabilir; arayüz gösterir | `valuation.flows` sezon başına `(year, day, bps, fee, fee_day)`. M11.4'te tabana ayrı bir `fee_wei` yazılmadı: ücret her ağacın akışında saklanıyor, tabandaki kolonu okuyan yer yok (ADR-0013) |
 | **Hasat planı / karar paneli** (M6.3, M6.4) | Plan kararı (`planDeadlineDay`'e kadar) ücret ödendikten sonra verilir: ücret batık maliyettir, amaç `E − λ·CVaR` yalnızca `bps`'le ölçeklenir. Önerilen günler değişmez. El konacak ağacın hak sahibinin teşviki kalmaz, ama ödeme ve plan aynı son güne sahip | Panel ücreti ayrı satırda gösterir ("ödendi / son gün"); öneri hesabı değişmez |
 | **Portföy** (M8.5) | Claim maliyeti kuralı (claim günündeki Hal değeri) değişmez. Ücret bir parti maliyeti değil sezon maliyetidir: pozisyonlara dağıtılmaz | Hesap sayfasında "Sözleşme ücretleri" ayrı toplam; pozisyon K/Z'si değişmez |
 | **Botlar / borsa** | Kod değişmez. Sabit ücrette hak sahibi ürünün tamamını alır, borsaya ve Hal'e daha çok hak sahibi ürünü gelir. Hibritte arada | M11.5 karşılaştırmasında borsa hacmi bir kolon |

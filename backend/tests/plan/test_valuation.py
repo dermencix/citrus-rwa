@@ -80,3 +80,29 @@ def test_report_compares_value_with_the_market() -> None:
     assert "%4 · %8" in lines[4] and "WASHINGTON" in lines[-1] and "1.000" in lines[-1]
     assert f"{row.mean_value[0.08] / 1000:.1f}×" in lines[-1]
     assert np.isfinite(row.mean_value[0.04]) and row.sale_price is None
+
+
+def test_a_service_fee_is_discounted_from_its_own_day() -> None:
+    """M11 (ADR-0013): share at the cash day minus the fee at the plan deadline; can go negative."""
+    fee = 450 * 10**18
+    flows = valuation.flows(TREE, [(2026, 151, 10_000, fee, 80)], value_per_kg=20.0, max_age=40)
+    [f] = flows
+    assert (f.grams, f.net_wei, f.fee_wei, f.fee_day) == (80_000, 80_000 * 20 * 10**15, fee, 80)
+    share = 80_000 * 20 * 10**15 * 1.08 ** (-151 / 365.25)
+    paid = fee * 1.08 ** (-80 / 365.25)
+    assert valuation.present_value(flows, 0, 0.08) == pytest.approx(share - paid, rel=1e-12)
+    # No fee charged: the old 3-item seasons and a zero fee give the same flow.
+    assert valuation.flows(TREE, [(2026, 151, 10_000, 0, 80)], value_per_kg=20.0, max_age=40) == (
+        valuation.flows(TREE, [(2026, 151, 10_000)], value_per_kg=20.0, max_age=40)
+    )
+    # A fee above the share's value makes the tree worth less than nothing, rounded down.
+    costly = valuation.flows(TREE, [(2026, 151, 10_000, 10**24, 80)], value_per_kg=20.0, max_age=40)
+    assert valuation.present_value(costly, 0, 0.08) < 0
+
+
+def test_stored_rows_keep_their_shape_and_carry_the_fee() -> None:
+    plain = valuation.flows(TREE, [(2026, 151, 7000)], value_per_kg=20.0, max_age=40)
+    with_fee = valuation.flows(TREE, [(2026, 151, 8500, 225 * 10**18, 80)], value_per_kg=20.0, max_age=40)
+    assert len(plain[0].row()) == 4  # as stored before M11
+    assert with_fee[0].row()[4:] == [str(225 * 10**18), 80]
+    assert valuation.flows_of([f.row() for f in plain + with_fee]) == plain + with_fee

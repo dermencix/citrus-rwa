@@ -1,0 +1,6 @@
+# M11.4 test: scenario-small with a hybrid agreement (ADR-0013). The fee is set high on purpose, so
+# some investors cannot pay for every tree after buying them: both payments and forfeits happen.
+extends: scenario-small.yaml
+name: kumluca-small-hybrid
+
+default_agreement: { kind: hybrid, beneficiary_share_bps: 8500, fixed_fee_sim: 2500 }

@@ -9106,6 +9106,21 @@
             "type": "string",
             "title": "Net"
           },
+          "fee": {
+            "type": "string",
+            "title": "Fee"
+          },
+          "fee_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Day"
+          },
           "discount": {
             "type": "number",
             "title": "Discount"
@@ -9125,6 +9140,8 @@
           "day",
           "grams",
           "net",
+          "fee",
+          "fee_day",
           "discount",
           "present",
           "included"

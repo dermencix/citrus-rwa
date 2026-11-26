@@ -725,8 +725,10 @@ class ValueFlowOut(BaseModel):
     day: int  # SimClock day the cash is expected (middle of the harvest window)
     grams: int  # the tree's expected harvest
     net: Wei  # beneficiary's expected share
+    fee: Wei  # M11: the season's service fee for the tree, "0" for a harvest share
+    fee_day: int | None  # when the fee is due (the plan deadline); None without a fee
     discount: float
-    present: Wei
+    present: Wei  # share discounted from `day` minus the fee discounted from `fee_day`; can be < 0
     included: bool  # false: the season's right is already fixed (snapshot) or its day has passed
 
 

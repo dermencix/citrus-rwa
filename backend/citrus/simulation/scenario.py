@@ -166,9 +166,41 @@ class HalSpec(_Model):
         return None if s is None else s * WEI_PER_SIM
 
 
+AGREEMENT_CODES = {"harvest_share": 1, "fixed_fee": 2, "hybrid": 3}  # CitrusSeasonManager.AgreementKind
+MAX_FEE_WEI = 2**128 - 1  # CitrusSeasonManager.MAX_FEE_WEI
+
+
 class AgreementSpec(_Model):
-    kind: Literal["harvest_share"]  # the only kind implemented on-chain in v0.1
+    """A producer agreement (design doc §4.6, ADR-0013). Validated like the contract's
+    `_validateAgreement`: a harvest share has no fee; a fixed fee gives the whole harvest to the
+    beneficiary; a hybrid splits it strictly. The fee is per tree and season, in whole SIM."""
+
+    kind: Literal["harvest_share", "fixed_fee", "hybrid"]
     beneficiary_share_bps: int = Field(ge=0, le=BPS)
+    fixed_fee_sim: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _contract_rule(self) -> AgreementSpec:
+        fee, bps = self.fixed_fee_sim or 0, self.beneficiary_share_bps
+        if self.kind == "harvest_share":
+            if fee:
+                raise ValueError("harvest_share has no fixed_fee_sim")
+            return self
+        if fee <= 0 or fee * WEI_PER_SIM > MAX_FEE_WEI:
+            raise ValueError(f"{self.kind} needs 0 < fixed_fee_sim <= {MAX_FEE_WEI // WEI_PER_SIM}")
+        if self.kind == "fixed_fee" and bps != BPS:
+            raise ValueError("fixed_fee gives the whole harvest to the beneficiary (10000 bps)")
+        if self.kind == "hybrid" and not 0 < bps < BPS:
+            raise ValueError("hybrid needs 0 < beneficiary_share_bps < 10000")
+        return self
+
+    @property
+    def kind_code(self) -> int:
+        return AGREEMENT_CODES[self.kind]
+
+    @property
+    def fee_wei(self) -> int:
+        return (self.fixed_fee_sim or 0) * WEI_PER_SIM
 
 
 class SeasonSpecV2(_Model):
@@ -426,6 +458,8 @@ class SeasonSchedule:
     shelf_life_days: int
     storage_class: int
     beneficiary_share_bps: int
+    agreement_kind: int = 1  # AGREEMENT_CODES
+    fee_wei: int = 0  # per tree; > 0 only for fixed-fee and hybrid agreements (M11)
 
 
 def load_scenario_v2(path: Path) -> ScenarioV2:
@@ -481,7 +515,15 @@ def season_schedule(scenario: ScenarioV2, season: SeasonSpecV2) -> SeasonSchedul
         shelf_life_days=crop.shelf_life_days,
         storage_class=crop.storage_class,
         beneficiary_share_bps=agreement.beneficiary_share_bps,
+        agreement_kind=agreement.kind_code,
+        fee_wei=agreement.fee_wei,
     )
+
+
+def plan_deadline_day(scenario: ScenarioV2, crop: CropSpecV2, marketing_year: int) -> int:
+    """The last day beneficiaries plan and pay service fees, as in `season_schedule`."""
+    start = marketing_year_start_day(scenario, marketing_year) + crop.harvest_window[0]
+    return start - crop.plan_deadline_offset
 
 
 def expand_trees(scenario: ScenarioV2) -> list[TreeSpec]:
@@ -523,6 +565,10 @@ def scenario_hash(scenario: ScenarioV2) -> str:
             data["hal"].pop(key, None)
     if data["behavior"].get("draws") is None:  # M4 review
         data["behavior"].pop("draws", None)
+    agreements = [data["default_agreement"], *(s["agreement"] for s in data["seasons"] if s.get("agreement"))]
+    for agreement in agreements:  # M11
+        if agreement.get("fixed_fee_sim") is None:
+            agreement.pop("fixed_fee_sim", None)
     for crop in data["crops"]:  # display only (M5 review): never part of the scenario's identity
         crop.pop("market_note", None)
     canonical = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)

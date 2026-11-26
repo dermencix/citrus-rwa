@@ -148,3 +148,19 @@ def test_a_snapshotted_season_no_longer_counts(client: TestClient, db: Session) 
     kept = valuation.flows_of(_flows(100, 1000))[1:]
     assert int(body["tree"]["value"]) == valuation.present_value(kept, 60, 0.08)
     assert client.get("/valuation/trees/7").status_code == 404
+
+
+def test_a_service_fee_is_shown_and_subtracted(client: TestClient, db: Session) -> None:
+    """M11 (ADR-0013): a fixed-fee season's flow carries its fee, due on the plan deadline; the
+    present value subtracts it there, and a fee larger than the share makes it negative."""
+    db.add(SimClockState(id=1, today=10))
+    _basis(db, 0, "20")
+    fee = 1500 * SIM
+    rows = [[2026, 100, 50_000, str(1000 * SIM), str(fee), 47]]
+    db.add(TreeValuation(tree_id=1, as_of_day=0, crop_id=1, flows=rows))
+    db.commit()
+    body = client.get("/valuation/trees/1").json()
+    [flow] = body["flows"]
+    assert (flow["net"], flow["fee"], flow["fee_day"]) == (str(1000 * SIM), str(fee), 47)
+    expected = valuation.present_value(valuation.flows_of(rows), 10, 0.08)
+    assert int(flow["present"]) == expected == int(body["tree"]["value"]) < 0

@@ -547,3 +547,44 @@ def test_keyed_draws_decide_by_what_they_are_about(engine: Engine, settings: Set
 
     for tree_id, _, _ in records["tree_sales"]:
         assert keyed_draw(seed, DRAW_TREE_BUY, tree_id) < TREE_BUY_PROBABILITY
+
+
+HYBRID = load_scenario_v2(BACKEND_ROOT / "tests" / "fixtures" / "scenario-small-hybrid.yaml")
+
+
+def test_hybrid_agreement_pays_fees_and_forfeits_unpaid_shares(engine: Engine, settings: Settings) -> None:
+    """M11.4 (ADR-0013, K12): beneficiaries pay the fee right after the snapshot as far as their SIM
+    goes; the unpaid trees' shares go to the producer on approval. The chain, the projections and
+    the reports agree, and the same seed gives the same summary."""
+    truncate_all(engine)
+    with local_chain(8565, settings, seed=False) as lc:
+        simulator = Simulator(lc.registry, engine, HYBRID, log=lambda _: None)
+        result = simulator.run()
+        outcome = simulator.outcome()
+        index_once(engine, lc.registry, lc.settings)
+        with session_scope(engine) as s:
+            assert verify(s, lc.registry) == []
+            money = reports.money_supply(s, lc.registry.deployment.addresses["HalBuyer"].lower())
+            stock = reports.stock(s)
+            assert all(c.ok for c in money.checks) and all(c.ok for c in stock.checks)
+            forfeited = list(
+                s.scalars(select(HarvestReport).where(HarvestReport.forfeited_grams.is_not(None)))
+            )
+            fees_on_chain = money.service_fees_paid
+    records = result.summary["records"]
+    payments, forfeits = records["fee_payments"], records["forfeits"]
+    paid_trees = sum(r[2] for r in payments)
+    assert paid_trees > 0 and sum(r[3] for r in payments) > 0  # both happen with this fee
+    assert fees_on_chain == sum(int(r[4]) for r in payments) == int(outcome["fees_paid_total_wei"])
+    assert fees_on_chain == paid_trees * HYBRID.default_agreement.fee_wei
+    # Every forfeit the run recorded is the one the chain approved, with the contract's rounding.
+    assert sorted((r.season_id, r.tree_id, r.forfeited_grams) for r in forfeited) == sorted(
+        map(tuple, forfeits)
+    )
+    assert all(r.beneficiary_grams in (None, 0) for r in forfeited)
+    assert outcome["forfeited_trees"] == len(forfeits) > 0
+
+    truncate_all(engine)
+    with local_chain(8566, settings, seed=False) as lc:
+        second = Simulator(lc.registry, engine, HYBRID, log=lambda _: None).run()
+    assert second.summary_hash == result.summary_hash

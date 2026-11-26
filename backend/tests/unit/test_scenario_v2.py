@@ -263,3 +263,59 @@ def test_market_series_description_shows_each_product_with_its_varieties() -> No
     # a single-variety product (its variety is its own name) is shown bare
     washington = describe(("PORTAKAL", "PORTAKAL WASHİNGTON"), ("FİNİKE", "PORTAKAL WASHİNGTON"))
     assert washington == prefix + "PORTAKAL (FİNİKE çeşidi), PORTAKAL WASHİNGTON"
+
+
+# ---------------------------------------------------------------- producer agreements (M11)
+
+
+@pytest.mark.parametrize(
+    ("kind", "bps", "fee", "ok"),
+    [
+        ("harvest_share", 0, None, True),
+        ("harvest_share", 10_000, 0, True),
+        ("harvest_share", 7_000, 1, False),
+        ("fixed_fee", 10_000, 1, True),
+        ("fixed_fee", 10_000, None, False),
+        ("fixed_fee", 9_999, 450, False),
+        ("hybrid", 1, 225, True),
+        ("hybrid", 9_999, 225, True),
+        ("hybrid", 0, 225, False),
+        ("hybrid", 10_000, 225, False),
+        ("hybrid", 8_500, 0, False),
+        ("hybrid", 8_500, (2**128 - 1) // 10**18 + 1, False),  # over CitrusSeasonManager.MAX_FEE_WEI
+    ],
+)
+def test_agreement_follows_the_contract_rule(kind: str, bps: int, fee: int | None, ok: bool) -> None:
+    """The same table as CitrusSeasonManager._validateAgreement (ProducerAgreements.t.sol)."""
+    data = {**raw(), "default_agreement": {"kind": kind, "beneficiary_share_bps": bps, "fixed_fee_sim": fee}}
+    if ok:
+        ScenarioV2.model_validate(data)
+    else:
+        with pytest.raises(ValidationError):
+            ScenarioV2.model_validate(data)
+
+
+def test_agreement_fee_is_hashed_only_when_set(scenario: ScenarioV2) -> None:
+    data = raw()
+    data["default_agreement"] = {**data["default_agreement"], "fixed_fee_sim": None}
+    assert scenario_hash(ScenarioV2.model_validate(data)) == scenario_hash(scenario)
+    data["default_agreement"] = {"kind": "hybrid", "beneficiary_share_bps": 8_500, "fixed_fee_sim": 225}
+    hybrid = ScenarioV2.model_validate(data)
+    assert scenario_hash(hybrid) != scenario_hash(scenario)
+    schedule = season_schedule(hybrid, hybrid.seasons[0])
+    assert (schedule.agreement_kind, schedule.beneficiary_share_bps, schedule.fee_wei) == (
+        3,
+        8_500,
+        225 * 10**18,
+    )
+    assert season_schedule(scenario, scenario.seasons[0]).fee_wei == 0
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"), [("kumluca-100-fixed.yaml", "fixed_fee"), ("kumluca-100-hybrid.yaml", "hybrid")]
+)
+def test_fee_scenarios_extend_kumluca_100(scenario: ScenarioV2, name: str, kind: str) -> None:
+    derived = load_scenario_v2(SCENARIO.parent / name)
+    assert derived.default_agreement.kind == kind and derived.default_agreement.fee_wei > 0
+    assert derived.seasons == scenario.seasons and derived.seed == scenario.seed
+    assert scenario_hash(derived) != scenario_hash(scenario)

@@ -65,6 +65,18 @@ K11–K15 sonraki adımların kararlarıdır (portföy, simulate, değerleme, ha
   - **Projeksiyon:** `tree_seasons.fee_wei` snapshot'ta projeksiyondaki sözleşmeden hesaplanır (kontratın `_feeDue` kuralı); `ServiceFeePaid` ödeyeni ve bloğu yazar, SIM onayını düşer; `ShareForfeited` el konan gramı rapora ve ağaç-sezona yazar.
   - **`verify`:** sözleşme türü ve ücret; ağaç-sezon başına `feePaid` ve `feeDue`; onaylı raporda el koyma ⇔ `feeDue > 0`.
   - **API:** ağaç-sezon ve rapor çıktısında ücret alanları; `GET /accounts/{address}/service-fees` (sezon başına ödenecek, ödenmiş, el konmuş ağaçlar, son gün ve ödenebilirlik); para arzında sözleşme ücreti; ağaç geçmişinde iki olay.
+- **Simulate ve değerleme (M11.4):**
+  - **Senaryo:** `AgreementSpec` üç türü ve ağaç başına `fixed_fee_sim`'i taşır, kontratın kuralıyla doğrulanır. Alan boşken senaryo hash'ine girmez.
+  - **K12:**
+    - Yatırımcılar yalnızca ücretli bir sezon varken sezon yöneticisine onay verir.
+    - Snapshot'tan hemen sonra her hak sahibi (ilk ağacının sırasıyla) ağaçlarını artan sırayla, zincirdeki SIM bakiyesi yettiği kadar öder.
+    - Çekiliş yoktur; bakiye tek başına karar verir.
+    - `fee_payments` ve `forfeits` kayıtları yalnızca ücretli sezonda oluşur. Ücretli sezonu olmayan senaryoların özet hash'i değişmez.
+  - **K13:**
+    - Ağaç akışı yıl başına iki parçadır: pay hasat penceresinin ortasında, ücret plan son gününde indirgenir.
+    - Değer negatif olabilir (aşağı yuvarlanır).
+    - Ücret her ağaç akışında saklandığı için `valuation_bases`'e ayrı bir ücret kolonu eklenmedi; tabandaki `share_bps` bilgi amaçlı kalır.
+  - **Senaryolar:** `kumluca-100-fixed` (ağaç başına 450 SIM) ve `kumluca-100-hybrid` (%85 + 225 SIM). Tutarlar senaryo değeridir; denk ücret M11.5'te ölçülür.
 
 ## Sonuçlar
 

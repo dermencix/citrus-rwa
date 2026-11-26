@@ -7,11 +7,14 @@ the M6.3 scenarios (weather year x price year, as of the valuation date) under t
 (lambda = 0) split. Future seasons keep that real value per kg (1 SIM = 1 real TL, so `r` is a
 real rate); their expected kg follow the simulation's yield model (age, alternate bearing, weather
 1). `t_s` is the time in years from the valuation day to the middle of season s's harvest window.
-The harvest-share contract leaves no costs to the beneficiary, so the share is the net flow.
+A harvest share leaves no costs to the beneficiary. Fixed-fee and hybrid agreements (M11, ADR-0013)
+charge a service fee per tree on the season's plan deadline, discounted from that day: the net flow
+is the share's value minus the fee, and a tree's value can be negative.
 
 Pure: the scenario set comes from `citrus.plan.scenarios`; nothing here reads the database.
 """
 
+import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -47,37 +50,67 @@ class Flow:
     day: int  # SimClock day the cash is expected: the middle of the season's harvest window
     grams: int  # the tree's expected harvest (weather 1)
     net_wei: int  # the beneficiary's expected share of it, SIM-wei
+    fee_wei: int = 0  # the season's service fee for the tree (M11), paid on `fee_day`
+    fee_day: int | None = None  # the season's plan deadline; None when there is no fee
+
+    def present(self, today: int, rate: float) -> float:
+        """The share discounted from its cash day, minus the fee discounted from its own day."""
+        value = self.net_wei * discount(self.day, today, rate)
+        if self.fee_wei:
+            value -= self.fee_wei * discount(
+                self.fee_day if self.fee_day is not None else self.day, today, rate
+            )
+        return value
+
+    def row(self) -> list[object]:
+        """Stored JSON row: 4 items as before M11, 6 when the season charges a fee."""
+        base: list[object] = [self.marketing_year, self.day, self.grams, str(self.net_wei)]
+        return [*base, str(self.fee_wei), self.fee_day] if self.fee_wei else base
+
+
+Season = tuple[int, int, int] | tuple[int, int, int, int, int]
 
 
 def flows(
     tree: TreeSpec,
-    seasons: Iterable[tuple[int, int, int]],
+    seasons: Iterable[Season],
     *,
     value_per_kg: float,
     max_age: int,
 ) -> list[Flow]:
-    """One flow per (marketing year, cash day, beneficiary share bps) in `seasons` while the tree is
-    at most `max_age` years old.
+    """One flow per (marketing year, cash day, beneficiary share bps[, fee wei, fee day]) in `seasons`
+    while the tree is at most `max_age` years old.
 
     Rounding: the beneficiary's grams round down as in the contract (`floor(g * bps / 10000)`), the
-    value per gram rounds to whole wei, and their product is exact.
+    value per gram rounds to whole wei, and their product is exact. The fee is exact wei.
     """
     if value_per_kg < 0:
         raise ValueError("value per kg must be >= 0")
     wei_per_gram = round(value_per_kg * WEI_PER_SIM_PER_KG)
     out = []
-    for year, day, share_bps in seasons:
+    for season in seasons:
+        year, day, share_bps = season[:3]
+        fee_wei, fee_day = (season[3], season[4]) if len(season) == 5 else (0, None)
         age = year - tree.planting_year
         if age > max_age:
             break
         grams = model.expected_tree_grams(tree, year)
-        out.append(Flow(year, day, grams, grams * share_bps // BPS * wei_per_gram))
+        net = grams * share_bps // BPS * wei_per_gram
+        out.append(Flow(year, day, grams, net, fee_wei, fee_day if fee_wei else None))
     return out
 
 
 def flows_of(rows: Iterable[Sequence[object]]) -> list[Flow]:
-    """Flows back from their stored JSON rows [[marketing_year, day, grams, net_wei string]]."""
-    return [Flow(int(str(y)), int(str(d)), int(str(g)), int(str(n))) for y, d, g, n in rows]
+    """Flows back from their stored JSON rows: [marketing_year, day, grams, net_wei] and, with a fee,
+    [..., fee_wei, fee_day] (wei as strings)."""
+    out = []
+    for row in rows:
+        y, d, g, n = (int(str(x)) for x in row[:4])
+        if len(row) == 6:
+            out.append(Flow(y, d, g, n, int(str(row[4])), int(str(row[5]))))
+        else:
+            out.append(Flow(y, d, g, n))
+    return out
 
 
 def discount(day: int, today: int, rate: float) -> float:
@@ -87,8 +120,8 @@ def discount(day: int, today: int, rate: float) -> float:
 
 
 def present_value(items: Sequence[Flow], today: int, rate: float) -> int:
-    """Sum of the discounted flows in SIM-wei, rounded down."""
-    return int(sum(f.net_wei * discount(f.day, today, rate) for f in items))
+    """Sum of the discounted flows in SIM-wei, rounded down (toward minus infinity: it can be < 0)."""
+    return math.floor(sum(f.present(today, rate) for f in items))
 
 
 @dataclass(frozen=True)

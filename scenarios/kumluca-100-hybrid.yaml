@@ -1,0 +1,10 @@
+# M11.4: kumluca-100 with a hybrid agreement: a lower fee plus a share (design doc §4.6, ADR-0013).
+# Everything else is kumluca-100's: same seed, trees, seasons and prices, so runs pair with it.
+#   .\scripts\dev-reset.ps1 -Scenario kumluca-100-hybrid
+# Half of the producer's 30% becomes a fee (~225 SIM per tree), the other half stays a share (15%).
+# Unpaid trees forfeit their 85% share to the producer on approval. A scenario value; the fee with
+# the same expected value is measured in M11.5.
+extends: kumluca-100.yaml
+name: kumluca-100-hybrid
+
+default_agreement: { kind: hybrid, beneficiary_share_bps: 8500, fixed_fee_sim: 225 }

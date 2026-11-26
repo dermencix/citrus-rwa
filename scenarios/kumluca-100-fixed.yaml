@@ -1,0 +1,11 @@
+# M11.4: kumluca-100 with a fixed service fee instead of the harvest share (design doc §4.6, ADR-0013).
+# Everything else is kumluca-100's: same seed, trees, seasons and prices, so runs pair with it.
+#   .\scripts\dev-reset.ps1 -Scenario kumluca-100-fixed
+# Each beneficiary pays the fee per tree right after the snapshot, as far as its SIM goes; a tree
+# left unpaid forfeits its share to the producer when its report is approved.
+# The fee is a scenario value, roughly the producer's 30% of an average tree (~85 kg x ~20 SIM/kg):
+# the fee with the same expected value (design doc §3.4) is measured per crop in M11.5.
+extends: kumluca-100.yaml
+name: kumluca-100-fixed
+
+default_agreement: { kind: fixed_fee, beneficiary_share_bps: 10000, fixed_fee_sim: 450 }

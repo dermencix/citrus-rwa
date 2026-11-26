@@ -6,6 +6,7 @@ on or before today, keeps only the seasons a buyer today would still get (no sna
 not passed) and discounts them from today. It never looks at a basis dated after today.
 """
 
+import math
 from collections import defaultdict
 
 from fastapi import APIRouter, HTTPException
@@ -158,8 +159,10 @@ def tree_value(tree_id: IdPath, db: Db) -> schemas.TreeValueDetailOut:
                 day=f.day,
                 grams=f.grams,
                 net=wei(f.net_wei),
+                fee=wei(f.fee_wei),
+                fee_day=f.fee_day,
                 discount=d,
-                present=wei(int(f.net_wei * d)),
+                present=wei(math.floor(f.present(view.today, rate))),
                 included=view.included(row.crop_id, f),
             )
         )
