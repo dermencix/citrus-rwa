@@ -205,6 +205,8 @@ def run_one(name: str, raw: dict[str, Any], seed: int, days: int | None = None) 
         / KG,
         "endowed_kg": sum(g for lot in sb.config.lots for n, g in lot.endowment.items() if n in holder_names)
         / KG,
+        # What the holders still hold at the end of the run (M7 review: not the starting stock).
+        "left_kg": sum(sum(sb.accounts[n].lots.values()) for n in sorted(holder_names)) / KG,
     }
     checks = {
         "strict": True,  # a breach raises
@@ -419,10 +421,13 @@ def markdown(report: StressReport) -> str:
     holder_rows = [(s, report.of(s)) for s in report.scenarios() if report.of(s)[0].holders["endowed_kg"]]
     if holder_rows:
         lines += ["", "## Hak sahibi satıcıları", ""]
-        lines += ["| Senaryo | Borsada satılan (kg) | Hal'e (kg) | Elde (kg) |", "|---|---|---|---|"]
+        lines += [
+            "| Senaryo | Başlangıç stoku (kg) | Borsada satılan (kg) | Hal'e (kg) | Elde kalan (kg) |",
+            "|---|---|---|---|---|",
+        ]
         for s, runs in holder_rows:
             h = {k: _mean([r.holders[k] for r in runs]) for k in runs[0].holders}
-            cells = [_f(h[k], ".0f") for k in ("exchange_kg", "hal_kg", "endowed_kg")]
+            cells = [_f(h[k], ".0f") for k in ("endowed_kg", "exchange_kg", "hal_kg", "left_kg")]
             lines.append(f"| {s} | {' | '.join(cells)} |")
     mm_rows = [(s, report.of(s)) for s in report.scenarios() if report.of(s)[0].pnl_by_day.get("mm")]
     if mm_rows:

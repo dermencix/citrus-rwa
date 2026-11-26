@@ -94,7 +94,7 @@ class Settlement:
     t_seen: float | None  # the operator saw the fill
     t_sent: float | None  # its batch was sent
     t_settled: float | None  # settled or busted on chain
-    status: str  # settled | busted | matched | sending
+    status: str  # settled | busted | matched | sending | unseen (not pulled by the operator yet)
 
 
 @dataclass(slots=True)

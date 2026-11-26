@@ -205,3 +205,19 @@ def test_a_taking_sell_must_beat_the_hal_after_the_taker_fee() -> None:
     assert sell(gross, post_only=True) == []
     assert any("under what the Hal pays" in w for w in sell(gross, post_only=False))
     assert sell(net, post_only=False) == []
+
+
+def test_the_holders_table_shows_the_starting_stock_and_what_is_left() -> None:
+    """M7 review: the stock column was the starting stock under the name "in hand". The holders'
+    starting stock is what they sold on the exchange, sold to the Hal and still hold at the end."""
+    from citrus.bots.stress import markdown
+
+    report = run_set(scenario_files(STRESS, ["baseline"]), [1], days=6)
+    (r,) = report.runs
+    h = r.holders
+    assert h["endowed_kg"] > 0
+    assert h["endowed_kg"] == pytest.approx(h["exchange_kg"] + h["hal_kg"] + h["left_kg"])
+    assert h["left_kg"] < h["endowed_kg"]  # they sold some in six days
+    out = markdown(report)
+    assert "| Başlangıç stoku (kg) | Borsada satılan (kg) | Hal'e (kg) | Elde kalan (kg) |" in out
+    assert "| Elde (kg) |" not in out

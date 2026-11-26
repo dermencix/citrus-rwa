@@ -297,6 +297,10 @@ def _trades(q: Quality, tape: Tape, trades: list[Any], lots: set[int] | None, ho
         m0 = (t.arrival_bid + t.arrival_ask) / 2
         es.append((2 * d * (t.price - m0) / m0 * BPS, t.amount))
         for h in horizons:
+            # A horizon that ends after the observed window is not known yet: carrying the last
+            # mid forward would make it up (M7 review). Such trades leave this horizon out.
+            if t.t + h > tape.end_t:
+                continue
             mh = mid_at(states_by_lot.get(t.lot_id, []), t.t + h)
             if mh is not None:
                 realized[h].append(

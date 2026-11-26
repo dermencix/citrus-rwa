@@ -22,6 +22,7 @@ from citrus.db.models import EngineLog, HalProduct, Lot, PriceFeedReport, SpotFi
 from citrus.exchange.metrics.tape import BookOrder, BookState, Product, Settlement, TakerOrder, Tape, Trade
 
 BUY, SELL = 0, 1
+UNSEEN = "unseen"  # a fill in the engine's log the operator has not pulled into `spot_fills` yet
 COUNTED_CANCELS = ("user", "chain")  # self-trade and post-only cancels are the engine's, not a trader's
 
 
@@ -279,21 +280,21 @@ def tape_from_log(
         tape.end_t = max(tape.end_t, now)
     elif rows and recording:
         tape.end_t = max(tape.end_t, float(max(r.seq for r in rows)) + (0 if timed else 1))
-    trade_fills = {tr.fill_id for tr in tape.trades}
-    for f in fills:
-        if f.fill_id not in trade_fills or f.fill_id not in fill_t:
-            continue
-        lot_id = next(tr.lot_id for tr in tape.trades if tr.fill_id == f.fill_id)
+    # The engine's fills are the set; the operator's rows only add their times. A fill the operator
+    # has not pulled yet (it is down, or behind) waits too: `unseen` (M7 review).
+    times = {f.fill_id: f for f in fills}
+    for tr in tape.trades:
+        f = times.get(tr.fill_id)
         tape.settlements.append(
             Settlement(
-                f.fill_id,
-                lot_id,
-                lots.get(lot_id, (0, 0)),
-                fill_t[f.fill_id],
-                f.seen_at if timed else None,
-                f.sent_at if timed else None,
-                f.settled_at if timed else None,
-                f.status,
+                tr.fill_id,
+                tr.lot_id,
+                tr.product,
+                fill_t[tr.fill_id],
+                f.seen_at if f is not None and timed else None,
+                f.sent_at if f is not None and timed else None,
+                f.settled_at if f is not None and timed else None,
+                f.status if f is not None else UNSEEN,
             )
         )
     return tape
@@ -390,12 +391,11 @@ def trades_from_log(rows: Iterable[LogRow], lots: Mapping[int, Product], statuse
                         None,
                     )
                 )
-                if fill_id in statuses:
-                    tape.settlements.append(
-                        Settlement(
-                            fill_id, lot_id, product, float(row.seq), None, None, None, statuses[fill_id]
-                        )
-                    )
+                # The same set as `tape_from_log`: a fill the operator has not pulled waits (`unseen`).
+                status = statuses.get(fill_id, UNSEEN)
+                tape.settlements.append(
+                    Settlement(fill_id, lot_id, product, float(row.seq), None, None, None, status)
+                )
         tape.end_t = float(row.seq)
     return tape
 

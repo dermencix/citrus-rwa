@@ -165,3 +165,16 @@ def test_old_rows_without_a_clock_do_not_spoil_a_later_window() -> None:
     assert tape_from_log(mixed, {1: PROD}, REFS, FILLS).unit == "event"
     windowed = tape_from_log(mixed, {1: PROD}, REFS, FILLS, since_day=11)
     assert windowed.unit == "second" and windowed.start_t == 160.0
+
+
+def test_a_fill_the_operator_has_not_pulled_still_waits() -> None:
+    """M7 review: the engine's log is the set of fills. With the operator down, fill 1 has no
+    `spot_fills` row yet; it counts as waiting (`unseen`), not as missing from the queue."""
+    q = quality(tape_from_log(rows(), {1: PROD}, REFS, FILLS[:1]))
+    assert q.trades == 2 and q.unsettled == 1
+    tape = tape_from_log(rows(), {1: PROD}, REFS, [])
+    assert [(s.fill_id, s.status, s.t_seen) for s in tape.settlements] == [
+        (0, "unseen", None),
+        (1, "unseen", None),
+    ]
+    assert quality(tape).unsettled == 2 and quality(tape).latency["match_to_settled"]["n"] == 0

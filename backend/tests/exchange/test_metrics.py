@@ -216,6 +216,30 @@ def test_effective_realized_and_impact() -> None:
     assert quality(sold).effective_spread_bps == pytest.approx(80)
 
 
+def test_a_horizon_past_the_observed_window_is_left_out() -> None:
+    """M7 review: a tape observed until t=10 does not know the mid 300 s after a trade at t=9; the
+    last mid carried forward is not a measurement. The trade counts for 1 s, not for 300 s."""
+    tape = Tape(
+        "second",
+        0,
+        10,
+        books=[state(0, [(24.9, 10)], [(25.1, 10)]), state(9.5, [(25.0, 10)], [(25.1, 10)])],
+        trades=[trade(9, 0, 25.1, 4, 24.9, 25.1)],
+    )
+    q = quality(tape, horizons=(1, 300))
+    assert q.realized["1"]["n"] == 1
+    assert q.realized["300"] == {"realized_bps": None, "impact_bps": None, "effective_bps": None, "n": 0.0}
+    assert q.effective_spread_bps == pytest.approx(80)  # the trade itself still counts
+    # Exactly at the end of the window the horizon is known.
+    assert quality(tape, horizons=(1,)).realized["1"]["n"] == 1
+    assert (
+        quality(Tape("second", 0, 9.5, books=tape.books, trades=tape.trades), horizons=(1,)).realized["1"][
+            "n"
+        ]
+        == 0
+    )
+
+
 def test_trades_without_a_two_sided_book_are_left_out_of_spreads() -> None:
     tape = Tape("round", 0, 1, trades=[trade(0, 0, 25.0, 1, None, 25.0), trade(0, 0, 25.1, 3, 24.9, 25.1)])
     q = quality(tape)

@@ -38,7 +38,7 @@ D = +1 taker aldıysa, −1 sattıysa. m₀: taker emri gelmeden önceki orta fi
 | Uzlaşma gecikmesi | Eşleşme → görüldü → gönderildi → uzlaştı; aşama başına p50 / p95 / en çok; bozulan payı; kuyruk | Citrus'a özgü (ADR-0009) |
 
 **Seçimler:**
-- **Ufuklar:** kum havuzunda 1 tur ve 1 gün (12 tur); canlıda 30 sn ve 5 dk (SEC 605'in ufuklarından ikisi).
+- **Ufuklar:** kum havuzunda 1 tur ve 1 gün (12 tur); canlıda 30 sn ve 5 dk (SEC 605'in ufuklarından ikisi). Ufku gözlem sonundan sonra biten işlem o ufka girmez (`işlem zamanı + ufuk > gözlem sonu`); son mid ileri taşınmaz (M7 incelemesi, 26 Kasım 2026).
 - **Bant ve boyutlar:** ±%1 / %2 / %5; boyutlar 10 / 50 / 100 kg. Kumluca-100'de medyan parti 146 kg; 50 kg bir hak sahibinin tipik satışı.
 - **Varlık eşiği:** %5 (500 bps).
 
@@ -140,3 +140,12 @@ Karar M7.6.4 stres sonuçlarından sonra verilir; burada yalnızca ölçü hazı
 - **Referans.** Canlıda referans, feed'in o güne kadarki son raporudur, yoksa Hal'in bugünkü referansı. Geçmişe dönük Hal referansı saklanmıyor.
 - **Kum havuzunun operatör aşamaları.** Görme = eşleşme ve gönderme = sonuç; aşama ayrımı yalnız canlıda var.
 - **Hesaplama maliyeti.** `engine_log` her istekte baştan oynatılıyor. Bu ölçekte milisaniyeler sürüyor; uzun koşularda (M7.6.4) önbellek gerekebilir.
+
+## M7 incelemesi düzeltmeleri (26 Kasım 2026)
+
+| Bulgu | Düzeltme |
+|---|---|
+| Operatörün henüz çekmediği dolum bekleyen sayısına girmiyordu: canlı bant dolum kümesini `spot_fills`'ten alıyordu. Operatör durunca kuyruk tam o sırada eksik görünüyordu | Küme motor kaydındaki dolumlardır (`tape_from_log`). Operatör satırı olmayan dolum `unseen` durumuyla bekler (`unsettled`'a girer); görülme, gönderilme ve uzlaşma zamanları bilinince dolar |
+| Gerçekleşen spread ve fiyat etkisi, ufku gözlem sonundan sonra biten işlemde son mid'i ileri taşıyordu: 10. saniyede biten bantta 9. saniyedeki işlem 300 sn ufkunda n = 1 sayılıyordu | O işlem o ufka girmez (n = 0); etkin spread'e yine girer |
+| Stres raporunun hak sahibi tablosundaki "Elde" sütunu başlangıç stokuydu (borsada + Hal'e toplamıyla aynı) | Sütun "Başlangıç stoku"; yanına koşu sonundaki bakiye "Elde kalan" eklendi. Başlangıç = borsada + Hal'e + elde kalan (`test_stress.py`) |
+
