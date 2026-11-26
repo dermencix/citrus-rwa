@@ -1,6 +1,6 @@
 # CITRUS — Ürün ve Sistem Tasarımı
 
-**Sürüm:** 0.36 (M11.4 simülasyonda ve ağaç değerlemesinde sözleşme ücretleri)  
+**Sürüm:** 0.37 (M11 tamam: sözleşme türlerinin karşılaştırması)  
 **Tarih:** 25 Kasım 2026  
 **Proje tipi:** Kişisel öğrenme projesi: tarımsal dijital ikiz, blockchain ve emtia piyasası simülatörü  
 **Başlangıç senaryosu:** Kumluca'da 1 bahçe, 100 sentetik ağaç, 2026/27 hasat sezonu
@@ -142,8 +142,8 @@ Hasat günü **snapshot'tan sonra**, yalnızca o sezonun hak sahibi tarafından 
 | Sözleşme türü | Üreticinin kazancı | Durum |
 |---|---|---|
 | **Hasat paylaşımı** (ortakçılık) | Ürünün belirli yüzdesi | ✅ v0.1 |
-| **Sabit hizmet ücreti** | Ağaç başına sezonluk SIM bakım bedeli; ürünün tamamı hak sahibine | Kontrat ✅ M11.1; arayüz ve simülasyon M11.2–M11.4 |
-| **Hibrit** | Daha düşük sabit ücret + ürün payı | Kontrat ✅ M11.1; arayüz ve simülasyon M11.2–M11.4 |
+| **Sabit hizmet ücreti** | Ağaç başına sezonluk SIM bakım bedeli; ürünün tamamı hak sahibine | ✅ M11 ([ADR-0013](adr/0013-m11-uretici-sozlesmeleri.md)) |
+| **Hibrit** | Daha düşük sabit ücret + ürün payı | ✅ M11 ([ADR-0013](adr/0013-m11-uretici-sozlesmeleri.md)) |
 
 - v0.1 varsayılanı: hak sahibine %70, üreticiye %30 (`beneficiaryShareBps = 7000`). Değer sezon açılırken parametre olarak verilir.
 - Yuvarlama: `hakSahibi = floor(gram × bps / 10000)`, `üretici = gram − hakSahibi`. Toplam her zaman onaylanan grama eşittir. Bu bölme üç türde de aynıdır.
@@ -1065,7 +1065,7 @@ Eski kayıtta M9 bütün v0.5'i (forward, futures, teminat, hedge, üretici söz
 |---|---|---|---|---|
 | **M9** | Ürün piyasası ve forward | Standart ürün tanımı (ürün × kalite × aylık vade). Tam teminatlı, kullanıcılar arası forward: üretici hasattan önce fiyat sabitler, vadede imzalı Hal referansına göre nakit uzlaşma; M8.1'in ürün endeksi yanında gösterilir. Terminale forward ekranı. | Futures'ın en basit hali: teminat çağrısı ve likidasyon yok, hedge fikri tam çalışır. | M8 (sırada M11'den sonra) |
 | **M10** | Futures ve risk motoru | Standart vadeli sözleşme, günlük mark-to-market, başlangıç ve sürdürme teminatı, likidasyon, sigorta fonu; ürün sınıfı defteri (motorda yeni enstrüman). | En zor kısım; M9'un ürün tanımı ve referansı üstüne kurulur. | M9 |
-| **M11** | Üretici sözleşme türleri | §4.6'nın sabit ücretli ve hibrit sözleşmeleri. Plan: [m11-uretici-sozlesmeleri.md](research/m11-uretici-sozlesmeleri.md). | Futures'a bağlı değil, küçük; M9'dan önce ısınma turu olabilir. | M1 sözleşme modeli |
+| **M11** ✅ | Üretici sözleşme türleri | §4.6'nın sabit ücretli ve hibrit sözleşmeleri. Plan: [m11-uretici-sozlesmeleri.md](research/m11-uretici-sozlesmeleri.md). | Futures'a bağlı değil, küçük; M9'dan önce ısınma turu olabilir. | M1 sözleşme modeli |
 | **M12** | Otonom ajanlar ve backtest | Önce backtest çerçevesi (M8.7+'daki gösterge ve bot köprüsü dahil), sonra AI/RL trader, hasat agent'ı, strateji karşılaştırmaları. Dürüstlük etiketleri (`lib/honesty.ts`) aynen geçerli. | Futures'tan sonra ajanların oynayacağı enstrüman artar; backtest olmadan ajan değerlendirilemez. | M10 (tercihen), M8 |
 | **M13** | Çoklu bahçe ekosistemi | Birden çok üretici, bahçe ve ürün (narenciye dışı); lojistik, sigorta, finansman simülasyonları. | En geniş kapsam; tek bahçe varsayımlarını açar. | M12 |
 
@@ -1077,7 +1077,7 @@ Eski kayıtta M9 bütün v0.5'i (forward, futures, teminat, hedge, üretici söz
 | M11.2 ✅ | Indexer, `verify`, API: iki olayın handler'ı, `spend_allowance`, ağaç-sezon ücret durumu, hesabın ödenecek ücretleri, para arzında ücret satırı | Zincirdeki ücret ve el koyma birebir projekte ediliyor mu? |
 | M11.3 ✅ | Web: sezon formunda tür seçici, ücret ödeme (onay + toplu ödeme), el koyma etiketi, yapılacaklar uyarısı; E2E | Kullanıcı ücreti görüp zamanında ödeyebiliyor mu? |
 | M11.4 ✅ | Simulate ve değerleme: senaryoda üç tür, deterministik ödeme, değerlemede ücret; ücretli sezon yoksa hash'ler aynı | Senaryo yeni türleri oynuyor, eski hash'ler aynı mı? |
-| M11.5 | Karşılaştırma ve kapanış: aynı seed'le üç sözleşme; risk dağılımı, el koyma, ağaç değeri, denk ücret; dokümanlar | Sözleşme türü riski kime, ne kadar taşıyor? |
+| M11.5 ✅ | Karşılaştırma ve kapanış: aynı seed'le üç sözleşme; risk dağılımı, el koyma, ağaç değeri, denk ücret; dokümanlar | Sözleşme türü riski kime, ne kadar taşıyor? |
 
 **Cila hattı** (milestone değil; aralara serpiştirilir, istenen zaman yapılır):
 - landing page bağlantısı, tasarım sistemi ve site genelinde görsel iyileştirme;
@@ -1324,3 +1324,4 @@ Kararların gerekçesi: [ADR-0002](adr/0002-m4-simulasyon-kararlari.md).
 | 0.34 | 25 Kasım 2026 | M11.2: `ServiceFeePaid` ve `ShareForfeited` projekte edilir (`tree_seasons.fee_wei`, ödeyen, el konan gram; `harvest_reports.forfeited_grams`; ödeme SIM onayını düşer). `verify` sözleşme türü ve ücreti, ağaç-sezon başına `feePaid` / `feeDue` ve onaylı raporda el koymayı zincirle karşılaştırır. API: ağaç-sezon ve rapor çıktısında ücret alanları, `GET /accounts/{address}/service-fees`, para arzında sözleşme ücreti, ağaç geçmişinde iki olay. §9 tablo, §13.1.4 M11.2 ✅. |
 | 0.35 | 25 Kasım 2026 | M11.3 web: sezon formunda sözleşme türü ve ağaç başına hizmet bedeli (doğrulama kontratınkiyle aynı, `lib/agreement.ts`); sezon sayfasında sözleşme metni, "Hizmet bedeli" kartı ve ödeme (SIM onayı + 50 ağaçlık `payServiceFees`), ağaç tablosunda ücret durumu (ödendi / bekliyor / ödenmedi / el kondu); karar panelinde ücret satırı; ağaç sayfasında ücret durumu; Dashboard'da "Hizmet bedellerim" ve toplam ödenen; yapılacaklarda "Hizmet bedelini ödeyin". E2E `agreements` projesi. §13.1.4 M11.3 ✅. |
 | 0.36 | 25 Kasım 2026 | M11.4: senaryoda üç sözleşme türü ve ağaç başına `fixed_fee_sim` (kontratla aynı doğrulama; boşken hash'e girmez); simulate'te snapshot'tan sonra deterministik ödeme (SIM'i yettiği kadar, ağaç sırasıyla), ödenmeyen ağacın payının onayda üreticiye geçmesi, `fee_payments` / `forfeits` kayıtları yalnızca ücretli sezonda; ağaç değerlemesinde net akış (pay − plan son gününde indirgenen ücret; negatif olabilir), API ve ağaç sayfasında ücret sütunu; `kumluca-100-fixed` ve `kumluca-100-hybrid` senaryoları. Ücretli sezonu olmayan senaryoların hash'leri değişmedi. §11.3, §13.1.4 M11.4 ✅. |
+| 0.37 | 26 Kasım 2026 | M11.5, **M11 tamam**: aynı seed'le üç sözleşmenin karşılaştırması (`citrus plan agreements`, `scripts/compare-agreements.ps1`; koşu dosyalarına üretici sonucu, sezon başına değer, ağaç değeri ve denk ücret). Bulgular ([araştırma notu §8](research/m11-uretici-sozlesmeleri.md)): sabit ücret riski hak sahibine kaydırır, yatırımcının nakit sonucu ücretle düşer, el koyma görülmedi, tek ücret bütün ürünlere uymaz, ağaç ilan fiyatı sözleşmeyi yansıtmaz; simülasyon içinde. §4.6 tablo ✅, §13.1.4 M11 ✅. |

@@ -1,8 +1,8 @@
 # ADR-0013: Sabit ücretli ve hibrit üretici sözleşmeleri
 
-- **Durum:** Kabul edildi (M11.1 kontrat uygulandı; M11.2–M11.5 bu kararlarla ilerler)
+- **Durum:** Kabul edildi; M11 tamam (M11.1–M11.5, 25–26 Kasım 2026)
 - **Tarih:** 25 Kasım 2026
-- **Milestone:** M11 / M11.1
+- **Milestone:** M11
 - **Araştırma ve plan:** [m11-uretici-sozlesmeleri.md](../research/m11-uretici-sozlesmeleri.md) (§3 anlam, §6 kararlar K1–K15)
 
 ## Bağlam
@@ -83,6 +83,16 @@ K11–K15 sonraki adımların kararlarıdır (portföy, simulate, değerleme, ha
 - **Invariant'lar:** tasarım dokümanı §8.5'e #31–#34 eklendi. `PlanningInvariants.t.sol` aynı dizileri hibrit bir sezonda da (üreticinin kendi ağaçlarıyla) koşar; ödeme ve el koyma ghost'larla denetlenir.
 - **Simulate:** hasat paylaşımlı senaryolarda işlemler, adresler ve olaylar aynı; sabit hash'ler değişmez.
 - **Yeniden deploy:** mevcut yerel zincirler `dev-reset` ile yeniden kurulur.
+- **Karşılaştırma (M11.5):**
+  - Kapsam: `kumluca-100`, `-fixed`, `-hybrid` × seed 42, 7, 99 ([araştırma notu §8](../research/m11-uretici-sozlesmeleri.md); `citrus plan agreements`).
+  - Sabit ücret riski beklendiği gibi hak sahibine kaydırdı:
+    - hak sahibinin sezon değeri yayılması 434 → 619 SIM/ağaç, kötü %10'u 892 → 824;
+    - üreticinin yayılması 299 → 226;
+    - hibrit arada.
+  - Yatırımcıların nakit sonucu ücretle düştü (+12.604 → +6.194 SIM). Nedeni ücretin peşin nakit, fazladan gelen ürünün ise yalnızca bir kısmının satılması.
+  - Ödeme kuralı bu senaryoda hiç el koymaya yol açmadı.
+  - Tek bir ücret bütün ürünlere uymuyor; ağaç ilan fiyatı sözleşmeyi yansıtmıyor.
+  - Hepsi simülasyon içinde.
 
 ## Reddedilenler
 

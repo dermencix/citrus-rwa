@@ -89,6 +89,7 @@ ANVIL_CHAIN_ID = 31337
 ASSET_TREE, ASSET_HARVEST = 0, 1
 NO_EXPIRY = 2**32 - 1  # CitrusMarketplace.NO_EXPIRY: tree listings have no last day
 INVESTOR_SPEND_CAP = 0.7  # investors keep part of their SIM for later trades
+REFERENCE_SHARE_BPS = 7000  # M11.5: the harvest share a fee is compared with (kumluca-100's)
 TREE_BUY_PROBABILITY = 0.85
 SNAPSHOT_LEAD_DAYS = 7  # a season opens (and snapshots) this many days before its plan deadline
 RESALES_BEFORE_SNAPSHOT = 3  # trees changing hands before a later season's snapshot
@@ -217,6 +218,8 @@ class Simulator:
         self.listing_kind: dict[int, tuple[int, int]] = {}  # listing -> (asset type, token id)
         self.closed_listings: set[int] = set()  # filled or cancelled: never active again
         self.records: dict[str, list[Any]] = defaultdict(list)
+        # Tree valuation rows written at plan time (ADR-0008); the outcome reads them (M11.5).
+        self.valuation_values: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
         self.report_seq = 0
         self.price_source: dict[int, dict[int, str]] = {}  # crop -> day -> source
         self.price_ref: dict[int, dict[int, str]] = {}  # crop -> day -> week content hash
@@ -413,6 +416,7 @@ class Simulator:
         if self.sc.harvest_risk is not None:
             self.plan_scenarios()
         values = self.plan_valuation() if self.sc.valuation is not None else []
+        self.valuation_values = values  # M11.5: the outcome's tree values and equivalent fees
         with session_scope(self.engine) as s:
             s.execute(delete(TreeValuation))
             s.execute(delete(ValuationBasis))
@@ -1231,7 +1235,107 @@ class Simulator:
             "forfeited_grams": sum(r[2] for r in self.records.get("forfeits", [])),
             "by_crop": by_crop,
             "operations": self.operations(),
+            # M11.5: who carries the risk under each agreement (citrus plan agreements).
+            "agreement": self.sc.default_agreement.model_dump(),
+            "producer_sim_change_wei": str(self.sim_balance("producer") - start["producer"]),
+            "season_results": self.season_results(),
+            "tree_value": self.tree_value(),
+            "equivalent_fee": self.equivalent_fee(),
         }
+
+    def season_results(self) -> list[dict[str, Any]]:
+        """Per season, what the agreement split was worth at the Hal reference of each harvest day:
+        the investors' (beneficiary) share and the producer's (its own trees, its share and every
+        forfeited share), and the fees. Selling, waiting and waste are measured elsewhere."""
+        runs = {r.season_id: r for r in self.seasons if r.season_id}
+        fees: dict[int, int] = defaultdict(int)
+        for season_id, _, _, _, total in self.records.get("fee_payments", []):
+            fees[season_id] += int(total)
+        out: dict[int, dict[str, Any]] = {}
+        for season_id, run in runs.items():
+            investor_trees = sum(1 for t in run.trees if run.beneficiaries.get(t, "producer") != "producer")
+            out[season_id] = {
+                "season_id": season_id,
+                "crop": self.sc.crop(run.spec.crop_id).code,
+                "marketing_year": run.spec.marketing_year,
+                "trees": len(run.trees),
+                "investor_trees": investor_trees,
+                "beneficiary_value_wei": 0,
+                "producer_value_wei": 0,
+                "fees_wei": fees[season_id],
+                "forfeited_trees": 0,
+            }
+        for season_id, tree_id, day, grams, grade, _ in self.records.get("harvests", []):
+            run, row = runs[season_id], out[season_id]
+            spec = run.spec
+            price = self.ref_price(spec.crop_id, grade, day)
+            owner = run.beneficiaries[tree_id]
+            if owner == "producer":
+                row["producer_value_wei"] += grams * price
+            elif spec.fee_wei and tree_id not in run.paid:
+                row["producer_value_wei"] += grams * price
+                row["forfeited_trees"] += 1
+            else:
+                share = grams * spec.beneficiary_share_bps // BPS
+                row["beneficiary_value_wei"] += share * price
+                row["producer_value_wei"] += (grams - share) * price
+        return [
+            {
+                k: str(v) if k.endswith("_wei") else v
+                for k, v in sorted(out[s].items(), key=lambda kv: kv[0] != "season_id")
+            }
+            for s in sorted(out)
+        ]
+
+    def tree_value(self) -> dict[str, dict[str, Any]]:
+        """Day-0 tree values (ADR-0008) next to the list price and what trees sold for, per crop."""
+        spec = self.sc.valuation
+        if spec is None:
+            return {}
+        sales: dict[int, list[int]] = defaultdict(list)
+        for tree_id, _, price in self.records.get("tree_sales", []):
+            sales[self.tree_by_id[tree_id].crop_id].append(int(price))
+        out = {}
+        for row, trees in self.valuation_values:
+            if row["as_of_day"] != 0:
+                continue
+            crop = self.sc.crop(row["crop_id"])
+            pv = [
+                valuation.present_value(valuation.flows_of(t["flows"]), 0, spec.discount_rate) for t in trees
+            ]
+            sold = sales[crop.id]
+            out[crop.code] = {
+                "value_per_kg": float(row["value_per_kg"]),
+                "mean_value_wei": str(sum(pv) // len(pv)) if pv else None,
+                "list_price_wei": str(crop.list_price_sim * WEI_PER_SIM),
+                "mean_sale_wei": str(sum(sold) // len(sold)) if sold else None,
+                "trees_sold": len(sold),
+            }
+        return out
+
+    def equivalent_fee(self) -> dict[str, dict[str, Any]]:
+        """Research note §3.4: the per-tree fee with the same expected value as the harvest share it
+        replaces, fee* = (bps - bps_ref) / 10000 x E[g] x v_kg per crop: what the beneficiary gains
+        in share (all 30% for a fixed fee, 15% for an 85% hybrid, nothing for the share itself), with
+        E[g] the crop's mean expected harvest in its first season and v_kg the day-0 value per kg."""
+        out = {}
+        for row, _ in self.valuation_values:
+            if row["as_of_day"] != 0:
+                continue
+            crop = self.sc.crop(row["crop_id"])
+            trees = [t for t in self.trees if t.crop_id == crop.id]
+            expected = sum(model.expected_tree_grams(t, row["marketing_year"]) for t in trees) / len(trees)
+            per_kg = float(row["value_per_kg"])
+            terms = self.agreement_for(crop.id, row["marketing_year"])
+            fee = (terms.beneficiary_share_bps - REFERENCE_SHARE_BPS) / BPS * expected / 1000 * per_kg
+            out[crop.code] = {
+                "reference_share_bps": REFERENCE_SHARE_BPS,
+                "expected_kg": round(expected / 1000, 3),
+                "value_per_kg": per_kg,
+                "fee_sim": round(fee, 2),
+                "scenario_fee_sim": terms.fixed_fee_sim or 0,
+            }
+        return out
 
     def price_evidence(self, crop: CropSpecV2, day: int, prices: dict[int, int]) -> dict[str, Any]:
         """What a feed report stands on (`real.price_evidence`), from the rows read at plan time."""

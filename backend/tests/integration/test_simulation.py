@@ -583,6 +583,14 @@ def test_hybrid_agreement_pays_fees_and_forfeits_unpaid_shares(engine: Engine, s
     )
     assert all(r.beneficiary_grams in (None, 0) for r in forfeited)
     assert outcome["forfeited_trees"] == len(forfeits) > 0
+    # M11.5: the per-season split agrees with the records (fees, forfeits) and is all there.
+    seasons = outcome["season_results"]
+    assert len(seasons) == result.summary["totals"]["seasons"]
+    assert sum(int(r["fees_wei"]) for r in seasons) == int(outcome["fees_paid_total_wei"])
+    assert sum(r["forfeited_trees"] for r in seasons) == len(forfeits)
+    assert all(int(r["producer_value_wei"]) > 0 for r in seasons)
+    assert sum(int(r["beneficiary_value_wei"]) for r in seasons) > 0
+    assert int(outcome["producer_sim_change_wei"]) != 0
 
     truncate_all(engine)
     with local_chain(8566, settings, seed=False) as lc:

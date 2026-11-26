@@ -13,7 +13,7 @@ Citrus, eğitim amaçlı bir tarımsal dijital ikiz + blockchain + emtia piyasas
 | Klasör | İçerik | Durum |
 |---|---|---|
 | `contracts/` | Foundry projesi (Solidity) | M1 ✅ · `HalBuyer` M4 ✅ · `CitrusPriceFeed` M5 ✅ · `CitrusSpotSettlement` M7.2 ✅ · üretici sözleşmeleri M11.1 ✅ |
-| `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı + ağaç değerlemesi (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ · ağaç değerlemesi ✅ · M7.2 borsa indexing ✅ · M7.4 borsa entegrasyonu ✅ · M7.6.1 piyasa yapıcı ✅ · M7.6.2 trader botları ✅ · M7.6.3 piyasa ölçümleri ✅ · M7.6.4 entegrasyon ve stres ✅ · M8.1 terminal piyasa verisi ✅ · M8.5 portföy ✅ · M8.6 bot sinyalleri ✅ · M11.2 üretici sözleşmesi ücretleri ✅ |
+| `backend/` | FastAPI + indexer + simülasyon + gerçek veri hattı + fiyat tahmini + hasat riski + hasat planı + ağaç değerlemesi (tek Python projesi, uv) | M2 ✅ · M4 ✅ · M5 ✅ · M6.1 ✅ · M6.2 ✅ · M6.3 ✅ · M6.4 ✅ · ağaç değerlemesi ✅ · M7.2 borsa indexing ✅ · M7.4 borsa entegrasyonu ✅ · M7.6.1 piyasa yapıcı ✅ · M7.6.2 trader botları ✅ · M7.6.3 piyasa ölçümleri ✅ · M7.6.4 entegrasyon ve stres ✅ · M8.1 terminal piyasa verisi ✅ · M8.5 portföy ✅ · M8.6 bot sinyalleri ✅ · M11.2 üretici sözleşmesi ücretleri ✅ · M11.4 sözleşmeler simulate ve değerlemede ✅ · M11.5 sözleşme karşılaştırması ✅ (M11 ✅) |
 | `scenarios/` | Senaryo YAML dosyaları: `kumluca-2026` (M1 akışı, tek ağaç), `kumluca-100` (M4 simülasyonu), `kumluca-100-exchange` (kumluca-100 + borsa, M7.6.4), `kumluca-100-fixed` / `kumluca-100-hybrid` (kumluca-100, sabit ücretli / hibrit sözleşme, M11.4); `bots/` borsa botu config'leri (`dev.yaml` filo, `sandbox.yaml` kum havuzu, `stress/` stres seti) | — |
 | `web/` | React + Vite arayüz, Playwright E2E | M3 ✅ · M4 ✅ · M7.5 borsa arayüzü ✅ · M8.2 fiyat grafiği ✅ · M8.3 göstergeler ✅ · M8.4 terminal düzeni ve kısayol ✅ · M8.5 portföy sekmesi ✅ · M8.6 bot, tahmin ve risk panelleri ✅ (M8 ✅) · M11.3 üretici sözleşmesi formu ve ücret ödeme ✅ |
 | `engine/` | Rust eşleştirme motoru (M7, ayrı süreç; [ADR-0009](docs/adr/0009-m7-spot-borsa-tasarimi.md)) | M7.3 ✅ |
@@ -48,6 +48,7 @@ Motor ve `settle` olmadan da her şey çalışır; yalnızca `/exchange` uçlar�
 .\scripts\dev-reset.ps1 -Scenario kumluca-100 -Seed 7 -Policy optimizer  # M6.3 hasat politikasıyla
 .\scripts\dev-reset.ps1 -Scenario kumluca-100-exchange  # M7.6.4: botlar ve hak sahipleri borsada (motoru da başlatır; ~14 dk)
 .\scripts\compare-policies.ps1                          # M6.3: 3 seed x naive/optimizer, sonra citrus plan compare (~1 saat)
+.\scripts\compare-agreements.ps1                        # M11.5: 3 seed x paylaşım/sabit ücret/hibrit, sonra citrus plan agreements (~1 saat)
 .\scripts\dev-reset.ps1 -Stop                             # arka plandaki Anvil'i durdur
 ```
 
@@ -142,6 +143,7 @@ uv run citrus risk calendar         # haftalık don / yağış / sıcak olasıl�
 uv run citrus plan season --crop VALENCIA --year 2024   # tek sezon kararı as-of: haftalık E ve kötü %10, E–CVaR sınırı, bölme
 uv run citrus plan backtest        # politikalar gerçek yıllarda (~15 sn) -> data/plan/backtest.md
 uv run citrus plan compare         # data/plan/runs/ eşli koşuları -> data/plan/compare.md
+uv run citrus plan agreements [--seeds 42,7,99]   # M11.5: aynı seed'le üç sözleşme -> data/plan/agreements.md (eksik koşuda exit 1)
 uv run citrus plan track           # arayüzden kapatılan sezonların "öneri ile gerçekleşen" kaydını doldurur
 uv run citrus plan value           # ağaç değeri ile ilan / satış fiyatları -> data/plan/valuation.md
 uv run citrus api                    # http://127.0.0.1:8000/docs
@@ -205,6 +207,10 @@ Ayarlar `CITRUS_` önekli ortam değişkenleriyle veya `backend/.env` ile deği�
   - **Ödeme (K12):** snapshot'tan hemen sonra her hak sahibi (ilk ağacının sırasıyla) ağaçlarını artan sırayla SIM'i yettiği kadar öder; rastgelelik yoktur. Ödenmeyen ağacın payı onayda üreticiye geçer.
   - **Kayıt ve hash:** `fee_payments` ve `forfeits` kayıtları ile yatırımcıların sezon yöneticisine onayı yalnızca ücretli bir sezon varken oluşur. Bu yüzden ücretli sezonu olmayan senaryoların hash'leri değişmez (`test_simulation.py`'deki sabit hash'ler). `records` bir `defaultdict`'tir; yeni bir kayıt anahtarı yalnızca yazılır, okumak için `.get` kullanılır.
   - **Değerleme (K13):** pay nakit gününde, ücret plan son gününde indirgenir (`valuation.Flow.present`); değer negatif olabilir. Ücretli akış 6 elemanlı saklanır, ücretsiz akış eskisi gibi 4 elemanlıdır.
+  - **Karşılaştırma (M11.5):**
+    - `citrus/plan/agreements.py` saftır; koşu dosyalarındaki `season_results`, `tree_value`, `equivalent_fee` ve `producer_sim_change_wei` alanlarını okur. Bu alanları `Simulator.outcome` yazar; hash'e girmezler.
+    - Üç senaryo aynı seed'le eşli koşulur; sonuçlar "simülasyon içinde" diye etiketlenir.
+    - Outcome'a yeni bir alan eklenirse `tests/plan/test_agreements.py`'deki örnek koşu da güncellenir.
 - Simulate'te borsa (M7.6.4, ADR-0009): senaryonun `exchange:` bölümü yokken `citrus simulate`'in davranışı ve hash'leri değişmez (`scenario_hash` bölümü dışarıda bırakır). Bölümle `citrus/simulation/exchange.py` motoru (boş `engine_log`), süreç içi API'yi (loopback uvicorn) ve operatörü kullanır; bot ve tuz rastgeleliği senaryo seed'indendir, duvar saati özete girmez. `extends:` ile türeyen senaryonun hash'i birleşmiş senaryonundur.
 - Üretici sözleşmesi ücretleri ([ADR-0013](docs/adr/0013-m11-uretici-sozlesmeleri.md), M11.2):
   - **Borç:** `tree_seasons.fee_wei`, `BeneficiaryRecorded`'da projeksiyondaki sözleşmeden hesaplanır (`handlers.seasons.tree_fee_wei`; kontratın `_feeDue`'su ile aynı kural). Kalan borç `views.fee_due_wei`'dir (ödenene kadar `fee_wei`, saatten bağımsız).

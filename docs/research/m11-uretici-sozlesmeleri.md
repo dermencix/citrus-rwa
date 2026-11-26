@@ -1,6 +1,6 @@
 # M11: üretici sözleşme türleri
 
-**Durum:** M11.1 (kontrat) ✅, M11.2 (indexer, `verify`, API) ✅, M11.3 (web) ✅, M11.4 (simulate ve değerleme) ✅, [ADR-0013](../adr/0013-m11-uretici-sozlesmeleri.md) yazıldı; M11.5 sırada. Kararlar kullanıcının devrettiği yetkiyle bu notta verildi (§6). M11.1 uygulamasında iki küçük karar eklendi:
+**Durum:** M11.1 (kontrat) ✅, M11.2 (indexer, `verify`, API) ✅, M11.3 (web) ✅, M11.4 (simulate ve değerleme) ✅, M11.5 (karşılaştırma) ✅: **M11 tamam**; sonuçlar §8'de. [ADR-0013](../adr/0013-m11-uretici-sozlesmeleri.md) yazıldı. Kararlar kullanıcının devrettiği yetkiyle bu notta verildi (§6). M11.1 uygulamasında iki küçük karar eklendi:
 - `feeDue` saatten bağımsızdır; onayda el koymanın tek koşulu `feeDue > 0`.
 - El koyma olayı 0 g raporda da yayılır (gram 0).
 **Tarih:** 25 Kasım 2026.
@@ -308,6 +308,71 @@ M11.3 ve M11.4 birbirinden bağımsızdır, M11.2'den sonra yan yana yürüyebil
   - tasarım dokümanı §4.6 ✅, §13.1.4'te M11 ✅;
   - AGENTS.md (ücret olayı ve allowance, hash kuralı, `lib/agreement.ts` ↔ kontrat doğrulaması).
 - **Bitti:** rapor yazılır, sonuçlar "simülasyon içinde" etiketli; bütün bitti tanımları geçer.
+
+## 8. Sonuçlar (M11.5, 26 Kasım 2026)
+
+**Düzen:** `kumluca-100`, `kumluca-100-fixed` (ağaç başına 450 SIM) ve `kumluca-100-hybrid` (%85 + 225 SIM) senaryoları seed 42, 7 ve 99 ile koşuldu (9 koşu, `scripts/compare-agreements.ps1`). Aynı seed'in üç koşusu verim, kalite, fiyat ve davranış çekilişlerini paylaşır; fark sözleşmeden gelir. Rapor: `citrus plan agreements` → `data/plan/agreements.md` (git'e girmez).
+
+**Denetim:** her koşunun para ve stok raporu tutarlı. Son koşuda (`kumluca-100-hybrid`, seed 99) `verify` 3.452 kontrolde 0 fark buldu.
+
+**Bütün sayılar simülasyon içindedir.**
+
+### 8.1. Kim ne aldı (seed ortalaması, SIM)
+
+| Ölçü | Hasat paylaşımı | Sabit ücret | Hibrit |
+|---|---:|---:|---:|
+| Yatırımcıların SIM değişimi | +12.604 | +6.194 | +9.326 |
+| Yatırımcılar, en kötü seed | +4.769 | −1.639 | +1.428 |
+| Üreticinin SIM değişimi | +173.968 | +176.062 | +174.966 |
+| Ödenen hizmet bedeli | 0 | 44.850 | 22.425 |
+| El konan ağaç-sezon | 0 | 0 | 0 |
+| Yatırımcıların Hal'e sattığı (kg) | 2.673 | 3.809 | 3.240 |
+
+### 8.2. Risk: sezon başına, yatırımcı ağacı başına net değer (SIM)
+
+Hak sahibi için değer, payının hasat günündeki Hal referansıyla değeri eksi ödediği ücrettir. Üretici için payının değeri artı aldığı ücrettir. Dağılım bütün seed × sezon satırları üzerindendir (21 satır).
+
+| Taraf | Ölçü | Hasat paylaşımı | Sabit ücret | Hibrit |
+|---|---|---:|---:|---:|
+| Hak sahibi | Ortalama | 1.526 | 1.731 | 1.628 |
+| Hak sahibi | Standart sapma | 434 | 619 | 527 |
+| Hak sahibi | Kötü %10 | 892 | 824 | 858 |
+| Üretici | Ortalama | 1.101 | 946 | 1.023 |
+| Üretici | Standart sapma | 299 | 226 | 255 |
+| Üretici | Kötü %10 | 697 | 679 | 703 |
+
+### 8.3. Denk ücret ve ağaç değeri (ağaç başına SIM)
+
+| Ürün | Sabit: denk · senaryo | Hibrit: denk · senaryo | Ağaç değeri, gün 0 (paylaşım · sabit · hibrit) | İlan fiyatı |
+|---|---:|---:|---:|---:|
+| VALENCIA | 1.060 · 450 | 530 · 225 | 27.016 · 33.442 · 30.229 | 1.300 |
+| MANDARIN | 839 · 450 | 419 · 225 | 24.008 · 28.766 · 26.387 | 900 |
+| LEMON | 711 · 450 | 355 · 225 | 18.881 · 21.612 · 20.247 | 1.100 |
+| WASHINGTON | 624 · 450 | 312 · 225 | 15.456 · 16.945 · 16.201 | 1.200 |
+| POMEGRANATE | 394 · 450 | 197 · 225 | 12.926 · 12.879 · 12.902 | 800 |
+| BLOOD_ORANGE | 367 · 450 | 184 · 225 | 10.114 · 9.085 · 9.600 | 1.000 |
+
+### 8.4. Okuma
+
+- **Risk beklenen yönde kaydı.**
+  - Sabit ücrette hak sahibinin sezon değerinin yayılması %43 arttı (434 → 619), kötü %10'u düştü (892 → 824).
+  - Üreticinin yayılması %24 azaldı (299 → 226).
+  - Hibrit iki ölçüde de arada kaldı.
+  - Verim ve fiyat riskini ücret ödeyen taşıyor (§2'deki Stiglitz çerçevesiyle aynı).
+- **Kâğıt üzerinde kazanç, kasada kayıp.** Sabit ücrette hak sahibinin ortalama sezon değeri daha yüksek (1.731 > 1.526), ama yatırımcıların SIM değişimi yarıya indi (+6.194 < +12.604); bir seed'de negatif.
+  - Neden: ücret nakit ve peşin ödeniyor. Fazladan gelen ürünün ise senaryonun davranışı gereği yalnızca bir kısmı Hal'e satılıyor (`sell_to_hal_share: 0.6`; kalanı elde tutuluyor, ilana çıkıyor ya da süresi doluyor).
+  - Örnek, seed 42: Hal geliri 80.828 → 113.331 SIM (+32.503), ücret 47.250 SIM.
+  - Ücretli sözleşme hak sahibine yalnızca fiyat ve verim riskini değil, ürünü nakde çevirme riskini de yüklüyor.
+- **El koyma olmadı.**
+  - Yatırımcılar ağaç alırken SIM'lerinin %30'unu ayırıyor (`INVESTOR_SPEND_CAP`); bu senaryo ücretleri her sezona yetti.
+  - El koyma yolu küçük hibrit senaryonun entegrasyon testinde çalışıyor. Bu ölçekte bir sonuç vermedi.
+- **Tek ücret bütün ürünlere uymuyor.**
+  - Senaryonun 450 SIM'i, denk ücretin VALENCIA'da %42'si, BLOOD_ORANGE ve POMEGRANATE'te ise üstünde. Yüksek değerli ürünlerde sözleşme hak sahibinin lehine, düşüklerde aleyhine.
+  - Ürüne göre ücret, sezon başına `agreement` ile verilebilir (senaryo şeması bunu zaten destekliyor).
+- **Ağaç fiyatı sözleşmeyi yansıtmıyor.**
+  - Gün 0 ağaç değeri her sözleşmede ilan fiyatının 10–35 katı (ADR-0008'deki bulgu sürüyor).
+  - Sözleşme değeri dört üründe artırıyor, iki üründe azaltıyor; ama üretici ilan fiyatını sabit tutuyor.
+  - Ağaç pazarının sözleşmeyi fiyatlaması için fiyatı değere bağlayan bir satıcı davranışı gerekir. Bu M11'in kapsamı dışı (§19'a açık soru olarak eklenmedi; yol haritasında M12 ajanlarıyla birlikte ele alınabilir).
 
 ## Kaynaklar
 

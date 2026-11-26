@@ -1676,5 +1676,30 @@ def plan_compare(
     _plan_write("compare.md", report_lines(scenario_name, pairs(outcomes)))
 
 
+@plan_app.command("agreements")
+def plan_agreements(
+    scenario_name: str = typer.Option("kumluca-100", help="Base scenario; -fixed / -hybrid are its pairs"),
+    seeds: str = typer.Option("", help="Comma-separated seeds (default: every seed found)"),
+) -> None:
+    """Producer agreements on the same seeds (M11.5, ADR-0013) -> data/plan/agreements.md.
+    Exit 1 if a seed lacks one of the three runs."""
+    import json
+
+    from citrus.plan.agreements import compare, report_lines, scenario_names
+
+    runs = get_settings().data_dir / "plan" / "runs"
+    outcomes = [
+        json.loads(p.read_text(encoding="utf-8"))
+        for name in scenario_names(scenario_name).values()
+        for p in sorted(runs.glob(f"{name}-naive-*.json"))
+    ]
+    wanted = [int(s) for s in seeds.split(",") if s.strip()] or None
+    results, missing = compare(outcomes, scenario_name, wanted)
+    _plan_write("agreements.md", report_lines(scenario_name, results, missing))
+    if missing:
+        typer.echo("eksik koşular: " + ", ".join(missing), err=True)
+        raise typer.Exit(1)
+
+
 if __name__ == "__main__":
     app()
