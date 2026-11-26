@@ -9,6 +9,13 @@ yet, whether the operator has pulled them into `spot_fills` or not (M7.6.4: whil
 down, fills pile up in the engine only). A buy also reserves the taker fee (worst case: the order
 may take). This does not make busted fills impossible (a balance can still move on chain), it makes
 them rare.
+
+A fill stays committed until the balances the check reads include it (M7 review P2). The operator
+marks a fill `settled` as soon as its receipt is in, but the projected balances move only when the
+indexer projects that block; in between, a fill that no longer counted would let the same grams or
+SIM back an order twice. So a `settled` fill counts until its `Settled` event is projected
+(`spot_settlements`, written in the same projector commit as the balances and read from the same
+snapshot).
 """
 
 from collections.abc import Iterable
@@ -16,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from eth_account import Account
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from citrus.db.models import (
@@ -28,6 +35,7 @@ from citrus.db.models import (
     SpotEpoch,
     SpotFill,
     SpotOrderState,
+    SpotSettlement,
 )
 from citrus.domain.lots import lot_status
 from citrus.exchange.order import BUY, MIN_ORDER_GRAMS, PRICE_TICK, SELL, Order, order_hash
@@ -48,6 +56,17 @@ class Context:
     settlement: str  # CitrusSpotSettlement address, lowercase
     today: int
     fee_bps: int
+
+
+def committed_fill() -> ColumnElement[bool]:
+    """`spot_fills` rows that still count against their buyer's SIM and their seller's grams: not
+    settled yet, or settled in a block the projection has not reached (no `Settled` row yet)."""
+    projected = exists().where(
+        SpotSettlement.tx_hash == SpotFill.tx_hash,
+        SpotSettlement.maker_hash == SpotFill.maker_hash,
+        SpotSettlement.taker_hash == SpotFill.taker_hash,
+    )
+    return or_(SpotFill.status.in_(PENDING), and_(SpotFill.status == "settled", ~projected))
 
 
 def _ceil_div(a: int, b: int) -> int:
@@ -109,7 +128,7 @@ def check_order(
         committed += (
             db.scalar(
                 select(func.coalesce(func.sum(SpotFill.amount), 0)).where(
-                    SpotFill.seller == trader, SpotFill.lot_id == order.lot_id, SpotFill.status.in_(PENDING)
+                    SpotFill.seller == trader, SpotFill.lot_id == order.lot_id, committed_fill()
                 )
             )
             or 0
@@ -130,7 +149,7 @@ def check_order(
     notional = sum(int(o["remaining"]) * int(o["order"]["pricePerGram"]) for o in same_side)
     notional += order.amount * order.price_per_gram
     need = buy_cost(notional, ctx.fee_bps)
-    for f in db.scalars(select(SpotFill).where(SpotFill.buyer == trader, SpotFill.status.in_(PENDING))):
+    for f in db.scalars(select(SpotFill).where(SpotFill.buyer == trader, committed_fill())):
         need += f.amount * int(f.price_per_gram) + (int(f.fee_preview) if f.maker_side == SELL else 0)
     for f in waiting:
         if f["buyer"] == trader:

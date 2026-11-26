@@ -2649,6 +2649,8 @@ export interface components {
       error_name: string | null;
       /** Culprit */
       culprit: string | null;
+      /** Committed */
+      committed: boolean;
     };
     /** SpotLevelOut */
     SpotLevelOut: {

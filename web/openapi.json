@@ -8074,6 +8074,10 @@
               }
             ],
             "title": "Culprit"
+          },
+          "committed": {
+            "type": "boolean",
+            "title": "Committed"
           }
         },
         "type": "object",
@@ -8091,7 +8095,8 @@
           "status",
           "tx_hash",
           "error_name",
-          "culprit"
+          "culprit",
+          "committed"
         ],
         "title": "SpotFillOut"
       },

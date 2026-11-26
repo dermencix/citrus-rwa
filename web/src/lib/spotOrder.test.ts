@@ -179,7 +179,7 @@ describe("spotOrder helpers", () => {
     const open = [{ side: BUY, lot_id: 2, remaining: 1_000, price_per_gram: p25.toString() }];
     const fills = [
       {
-        status: "sending",
+        committed: true, // sending
         buyer: trader,
         seller: "0xb",
         lot_id: 1,
@@ -189,7 +189,7 @@ describe("spotOrder helpers", () => {
         fee_preview: (p25 * 10n).toString(),
       },
       {
-        status: "settled",
+        committed: false, // settled and projected: the balance already paid it
         buyer: trader,
         seller: "0xb",
         lot_id: 1,
@@ -212,7 +212,7 @@ describe("spotOrder helpers", () => {
     ] as Parameters<typeof sellNeed>[2];
     const fills = [
       {
-        status: "matched",
+        committed: true, // matched
         buyer: "0xb",
         seller: trader,
         lot_id: 1,
@@ -221,7 +221,18 @@ describe("spotOrder helpers", () => {
         maker_side: SELL,
         fee_preview: "0",
       },
+      {
+        // Settled on chain, but the indexer has not projected its block: the balance still holds it.
+        committed: true,
+        buyer: "0xb",
+        seller: trader,
+        lot_id: 1,
+        amount: 500,
+        price_per_gram: "1",
+        maker_side: SELL,
+        fee_preview: "0",
+      },
     ] as Parameters<typeof sellNeed>[3];
-    expect(sellNeed(trader, 1n, open, fills, 3_000n)).toBe(10_000n);
+    expect(sellNeed(trader, 1n, open, fills, 3_000n)).toBe(10_500n);
   });
 });

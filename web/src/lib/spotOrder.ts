@@ -123,10 +123,8 @@ export function buyCost(notional: bigint, feeBps: bigint = FEE_BPS): bigint {
 type OpenOrder = Pick<S["SpotOrderOut"], "side" | "lot_id" | "remaining" | "price_per_gram">;
 type Fill = Pick<
   S["SpotFillOut"],
-  "status" | "buyer" | "seller" | "lot_id" | "amount" | "price_per_gram" | "maker_side" | "fee_preview"
+  "committed" | "buyer" | "seller" | "lot_id" | "amount" | "price_per_gram" | "maker_side" | "fee_preview"
 >;
-
-const PENDING = new Set(["matched", "sending"]);
 
 /** SIM the trader needs approved and held to place a buy of `amount` at `pricePerGram`. */
 export function buyNeed(
@@ -144,7 +142,9 @@ export function buyNeed(
   }
   let need = buyCost(notional, feeBps);
   for (const f of fills) {
-    if (!PENDING.has(f.status) || f.buyer.toLowerCase() !== me) continue;
+    // `committed`: the API's rule (checks.committed_fill): not settled, or settled in a block the
+    // indexer has not projected yet, while the balances still hold it (M7 review P2).
+    if (!f.committed || f.buyer.toLowerCase() !== me) continue;
     need +=
       BigInt(f.amount) * BigInt(f.price_per_gram) + (f.maker_side === SELL ? BigInt(f.fee_preview) : 0n);
   }
@@ -165,8 +165,7 @@ export function sellNeed(
     if (o.side === SELL && BigInt(o.lot_id) === lotId) need += BigInt(o.remaining);
   }
   for (const f of fills) {
-    if (PENDING.has(f.status) && f.seller.toLowerCase() === me && BigInt(f.lot_id) === lotId)
-      need += BigInt(f.amount);
+    if (f.committed && f.seller.toLowerCase() === me && BigInt(f.lot_id) === lotId) need += BigInt(f.amount);
   }
   return need;
 }

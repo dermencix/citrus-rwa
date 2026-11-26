@@ -19,7 +19,7 @@ from citrus.config import Settings, get_settings
 from citrus.db.models import SpotFill, SpotOrderState
 from citrus.domain.calendar import day_to_date
 from citrus.exchange import marketdata
-from citrus.exchange.checks import Context, check_order
+from citrus.exchange.checks import Context, check_order, committed_fill
 from citrus.exchange.engine_client import EngineClient, EngineError
 from citrus.exchange.metrics.live import live_quality, market_maker_address
 from citrus.exchange.order import BUY, SELL, Order
@@ -244,6 +244,11 @@ def fills(
     rows = page.take(
         db.scalars(query.order_by(SpotFill.fill_id).limit(page.fetch)).all(), lambda f: str(f.fill_id)
     )
+    # The order checks' rule (M7 review P2): which of these still count against their traders.
+    ids = [f.fill_id for f in rows]
+    committed = set(
+        db.scalars(select(SpotFill.fill_id).where(SpotFill.fill_id.in_(ids), committed_fill())) if ids else ()
+    )
     return [
         schemas.SpotFillOut(
             fill_id=f.fill_id,
@@ -260,6 +265,7 @@ def fills(
             tx_hash=f.tx_hash,
             error_name=f.error_name,
             culprit=f.culprit,
+            committed=f.fill_id in committed,
         )
         for f in rows
     ]

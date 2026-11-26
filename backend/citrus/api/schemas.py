@@ -826,6 +826,9 @@ class SpotFillOut(BaseModel):
     tx_hash: str | None
     error_name: str | None
     culprit: str | None
+    # Still counts against the trader's balance (the order checks' rule): not settled, or settled in
+    # a block the indexer has not projected yet.
+    committed: bool
 
 
 # ---------------------------------------------------------------------------- market quality (M7.6.3)

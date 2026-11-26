@@ -23,6 +23,7 @@ from citrus.db.models import (
     SimClockState,
     SpotFill,
     SpotOrderState,
+    SpotSettlement,
 )
 from citrus.exchange.engine_client import EngineError, EngineUnavailable
 from citrus.exchange.order import BUY, SELL, Order, order_hash, typed_data
@@ -226,6 +227,75 @@ def test_sells_count_open_orders_and_unsettled_fills(
 
 
 @pytest.mark.usefixtures("market")
+def test_a_settled_fill_counts_until_its_block_is_projected(
+    client: TestClient, engine_fake: FakeEngine, db: Session
+) -> None:
+    """M7 review P2: the operator marks a fill settled before the indexer moves the balances. Until
+    its `Settled` event is projected the fill still counts, or the same grams or SIM would back two
+    orders; once projected, the balance has moved and the fill no longer counts."""
+    seller, buyer = SELLER.address.lower(), BUYER.address.lower()
+    tx = "0x" + "77" * 32
+    db.add(
+        SpotFill(
+            fill_id=1,
+            lot_id=1,
+            maker_hash="0x01",
+            taker_hash="0x02",
+            maker_side=SELL,
+            buyer=buyer,
+            seller=seller,
+            amount=6_000,
+            price_per_gram=Decimal(PRICE),
+            fee_preview=Decimal(PRICE * 60),
+            status="settled",
+            tx_hash=tx,
+        )
+    )
+    db.commit()
+    # The projected balances still hold the 6 kg and the 150 + 1.5 SIM.
+    assert _code(client.post("/exchange/orders", json=_body(_order(SELLER, SELL, 4_001), SELLER))) == (
+        "insufficient_lot_balance"
+    )
+    # The buyer owes 150 + 1.5 SIM: 1,000 SIM leave 848.5, i.e. 33.6 kg at 25.25 SIM/kg, not 34.
+    r = client.post("/exchange/orders", json=_body(_order(BUYER, BUY, 34_000, salt=2), BUYER))
+    assert _code(r) == "insufficient_sim"
+    fills = client.get(f"/exchange/fills?trader={seller}").json()
+    assert [(f["status"], f["committed"]) for f in fills] == [("settled", True)]
+
+    # The indexer projects the block: the balances move and the fill stops counting.
+    db.add(
+        SpotSettlement(
+            block_number=9,
+            log_index=0,
+            tx_hash=tx,
+            maker_hash="0x01",
+            taker_hash="0x02",
+            lot_id=1,
+            buyer=buyer,
+            seller=seller,
+            maker_side=SELL,
+            amount=6_000,
+            price_per_gram=Decimal(PRICE),
+            fee=Decimal(PRICE * 60),
+        )
+    )
+    db.get(LotBalance, (1, seller)).balance = 4_000  # type: ignore[union-attr]
+    db.get(SimBalance, buyer).balance = Decimal(1_000 * SIM - PRICE * 6_060)  # type: ignore[union-attr]
+    db.get(SimAllowance, (buyer, SETTLEMENT)).amount = Decimal(1_000 * SIM - PRICE * 6_060)  # type: ignore[union-attr]
+    db.commit()
+    assert (
+        client.post("/exchange/orders", json=_body(_order(SELLER, SELL, 4_000, salt=3), SELLER)).status_code
+        == 201
+    )
+    assert (
+        client.post("/exchange/orders", json=_body(_order(BUYER, BUY, 33_000, salt=4), BUYER)).status_code
+        == 201
+    )
+    fills = client.get(f"/exchange/fills?trader={seller}").json()
+    assert [(f["status"], f["committed"]) for f in fills] == [("settled", False)]
+
+
+@pytest.mark.usefixtures("market")
 def test_fills_the_operator_has_not_pulled_count_too(
     client: TestClient, engine_fake: FakeEngine, db: Session
 ) -> None:
@@ -258,6 +328,24 @@ def test_fills_the_operator_has_not_pulled_count_too(
             price_per_gram=Decimal(PRICE),
             fee_preview=Decimal(1_000 * PRICE // 100),
             status="settled",
+            tx_hash="0x" + "11" * 32,
+        )
+    )
+    # ... and projected: the balances below already include it (M7 review P2).
+    db.add(
+        SpotSettlement(
+            block_number=3,
+            log_index=0,
+            tx_hash="0x" + "11" * 32,
+            maker_hash="0x01",
+            taker_hash="0x02",
+            lot_id=1,
+            buyer=buyer,
+            seller=seller,
+            maker_side=SELL,
+            amount=1_000,
+            price_per_gram=Decimal(PRICE),
+            fee=Decimal(1_000 * PRICE // 100),
         )
     )
     db.commit()
