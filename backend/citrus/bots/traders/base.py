@@ -310,12 +310,13 @@ class Trader:
         take = best_bid is not None and price <= best_bid
         # Taking only what the bids hold shrinks the order, and the Hal pays more a gram for fewer
         # grams: the floor is checked again for the smaller amount (the price only rises, so this
-        # ends once the price passes the best bid).
+        # ends once the price passes the best bid). A taking sale pays the taker fee, so its floor is
+        # the Hal's price after the fee (M7 review P3).
         while wish.take and take:
             takeable = min(grams, sum(lv.grams for lv in bids if lv.price_per_gram >= price))
             if takeable < MIN_ORDER_GRAMS:
                 return None, "too little to take at the limit"
-            floor = hal_floor(product, takeable, market.hal_budget)
+            floor = hal_floor(product, takeable, market.hal_budget, market.fee_bps)
             grams = takeable
             if price >= floor:
                 break

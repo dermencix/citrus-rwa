@@ -205,11 +205,16 @@ def hal_sellable(product: HalProduct, grams: int, hal_budget: int) -> int:
     return lo
 
 
-def hal_floor(product: HalProduct | None, grams: int, hal_budget: int) -> int:
-    """The lowest price per gram worth selling `grams` at: one tick above the Hal's average for
-    them (0 if the Hal cannot take them, so there is no floor)."""
+def hal_floor(product: HalProduct | None, grams: int, hal_budget: int, fee_bps: int = 0) -> int:
+    """The lowest price per gram worth selling `grams` at instead of taking them to the Hal (0 if
+    the Hal cannot take them, so there is no floor), on the tick, rounded up.
+
+    A resting (maker) sale pays no fee: the floor is the Hal's average for the grams. A sale that
+    takes a bid pays the taker fee out of its proceeds (M7 review P3): the floor is the price whose
+    proceeds after the fee still match the Hal, `price * g * (BPS - fee) >= total * BPS`. The
+    contract rounds the fee down, so the real proceeds are never lower."""
     total = hal_total(product, grams, hal_budget)
-    return 0 if total is None else ceil_tick(ceil_div(total, grams))
+    return 0 if total is None else ceil_tick(ceil_div(total * BPS, grams * (BPS - fee_bps)))
 
 
 def max_buy_grams(price: int, notional: int, pending_cost: int, budget: int, fee_bps: int) -> int:

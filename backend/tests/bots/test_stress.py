@@ -182,3 +182,26 @@ def test_a_shock_moves_the_market_after_it() -> None:
     before, after = r.windows["önce (15-19)"], r.windows["düşüş (20-24)"]
     assert before["trades"] and after["trades"]
     assert "day 20" in r.catch_up
+
+
+def test_a_taking_sell_must_beat_the_hal_after_the_taker_fee() -> None:
+    """M7 review P3: a sell that may take pays the fee out of its proceeds, so the shared rule
+    compares it with the Hal after the fee; a resting (postOnly) sell pays none."""
+    from citrus.bots.common import AccountView, HalProduct, LotMarket, hal_floor
+    from citrus.indexer.handlers.sim import UNLIMITED
+
+    lot = LotMarket(1, 1, 1, 20, True, (), ())
+    product = HalProduct(REF, 1_000 * KG, 4_000, 0)
+    m = MarketView(10, 100, 10**6 * SIM, {(1, 1): product}, (lot,), feed={(1, 1): REF})
+    a = AccountView("me", 0, UNLIMITED, {1: 10 * KG}, (), ())
+    t = make_trader("trader", preset="noise", limits={}, params={}, seed=1)
+    gross = hal_floor(product, 10 * KG, m.hal_budget)
+    net = hal_floor(product, 10 * KG, m.hal_budget, m.fee_bps)
+
+    def sell(price: int, *, post_only: bool) -> list[str]:
+        q = Quote(1, SELL, 0, price, 10 * KG, 10, post_only=post_only)
+        return violations(t, m, a, Decision(Actions(place=(q,))))
+
+    assert sell(gross, post_only=True) == []
+    assert any("under what the Hal pays" in w for w in sell(gross, post_only=False))
+    assert sell(net, post_only=False) == []

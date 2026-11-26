@@ -53,7 +53,9 @@ def violations(strategy: object, market: MarketView, account: AccountView, decis
             if q.side == SELL:
                 if not may_sell(days_left, trader.hal_exit_days):
                     out.append(f"lot {q.lot_id}: sells in its Hal window")
-                floor = hal_floor(market.hal.get((lv.crop_id, lv.grade)), q.amount, market.hal_budget)
+                # A sale that may take pays the taker fee out of its proceeds (M7 review P3).
+                fee = 0 if q.post_only else market.fee_bps
+                floor = hal_floor(market.hal.get((lv.crop_id, lv.grade)), q.amount, market.hal_budget, fee)
                 if q.price_per_gram < floor:
                     out.append(f"lot {q.lot_id}: sells under what the Hal pays")
     if trader is not None and len(act.place) > trader.max_orders_per_day:

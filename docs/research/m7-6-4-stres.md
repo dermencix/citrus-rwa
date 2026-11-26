@@ -30,7 +30,7 @@
 
 kumluca-100'de ürünün %71'i Hal'e gidiyor. Hak sahibi, Hal'e gidecek payının `exchange_share` kadarını önce borsada satışa çıkarır:
 - **Fiyat:** `max(Hal tabanı, referans × (1 + markup))`. Hal tabanı, Hal'in aynı gram için ödeyeceği fiyattır.
-- **Süre:** `offer_days` gün. Satılmayan kısım Hal kuyruğuna döner; §19 denemesinden beri önce bir kez Hal tabanındaki alışlara satılır (son çağrı, aşağıda).
+- **Süre:** `offer_days` gün. Satılmayan kısım Hal kuyruğuna döner; §19 denemesinden beri önce bir kez, komisyon sonrası Hal'i geçen alışlara satılır (son çağrı, aşağıda; komisyon düzeltmesi 26 Kasım 2026).
 - **Tek kaynak:** kural `holder.py`'de; kum havuzu (`HolderSeller` botu) ve simulate (`offer_price`) aynı fonksiyonu kullanır.
 
 ### Kum havuzu stres seti
@@ -237,6 +237,13 @@ Gerçek senaryoda etki kum havuzundakinden büyük:
 - MM artık hak sahiplerinin en büyük alıcısı. Aldığının %79'unu yeniden satıyor; tüketiciye giden ürün %32 arttı.
 - Defterlerin yarısına yakını artık zamanın üçte birinden fazlasında iki taraflı. Az işlem gören defterler (ürün 3 kalite 2, ürün 4 kalite 2–3, ürün 6) ince kalıyor.
 - Yine çoğu defter %50 şartının altında.
+
+**Düzeltme: komisyon sonrası karşılaştırma (M7 incelemesi P3, 26 Kasım 2026).**
+- **Hata:** son çağrı alışları alır, yani taker'dır ve %1 komisyonu gelirinden öder. Kural ise brüt fiyatı Hal'le karşılaştırıyordu. MM'nin "Hal'in bir tick üstü" alışına satan hak sahibi, Hal'e satsa alacağından yaklaşık %1 az alıyordu; yukarıdaki "zarar etmez" iddiası komisyon yüzünden doğru değildi.
+- **Yeni kural:** taban `hal_floor(ürün, gram, bütçe, fee_bps)`, yani `fiyat × g × (10⁴ − fee) ≥ Hal toplamı × 10⁴` sağlayan en düşük tick. Kontrat komisyonu aşağı yuvarladığı için gerçek gelir bundan düşük olmaz.
+- **Kapsam:** trader botlarının alış alan satışları (`traders/base.py`) ve ortak kural denetimi (`limits.py`, postOnly olmayan satışlar) aynı tabanı kullanır. Bekleyen (maker) satışların komisyonu yok; teklif fiyatı değişmedi.
+- **Kum havuzu:** stres seti (`--seeds 4`) sekiz senaryonun hepsinde öncekiyle birebir aynı. Orada son çağrıların aldığı alışlar zaten komisyon sonrası tabanın üstündeydi.
+- **kumluca-100-exchange:** yeniden koşulmadı. MM'nin Hal'in bir tick üstündeki alışları artık son çağrıdan ürün almaz; borsada uzlaşan 1.835 kg'ın bir kısmı Hal'e dönebilir. MM'nin son çağrı stoğunu yine alması istenirse alışını komisyon sonrası tabana çekmesi gerekir (strateji değişikliği; ayrı karar).
 
 ## §19 (piyasa yapıcı teşvikleri) için öneri (kapandı, aşağıda)
 

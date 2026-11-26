@@ -4,8 +4,8 @@ exchange before taking it to the Hal.
 Most of a season's produce goes to the Hal (71% in kumluca-100). A holder who can wait a few days
 first asks a little more on the exchange: at least what the Hal would pay for the same grams, and
 `markup_bps` over the reference. What is not sold within `offer_days` has a last call: it is sold to
-the bids that pay at least what the Hal would for the same grams (the market maker bids one tick
-over the Hal), and only the rest goes to the Hal. This gives the exchange a real supply, and the
+the bids whose proceeds after the taker fee are at least what the Hal would pay for the same grams,
+and only the rest goes to the Hal. This gives the exchange a real supply, and the
 market maker stock to quote both sides (M7.6.3's finding; the §19 stock-source trial).
 
 `offer_price` and `last_call` are the rules; `citrus simulate` uses them for the scenario's
@@ -44,19 +44,21 @@ def offer_price(market: MarketView, lot: LotMarket, grams: int, markup_bps: int)
 
 def last_call(market: MarketView, lot: LotMarket, grams: int) -> tuple[int, int] | None:
     """What a lapsed offer's rest sells to the bids before the Hal: (limit price, grams), or None.
-    The limit is what the Hal pays a gram for the grams taken; fewer grams fetch more a gram from
-    the Hal, so the floor is checked again for the takeable amount, as a trader's taker sell does.
-    The fills are at the bids' prices, at or over the limit. None when the Hal has no price for the
-    lot (no floor to beat) or the bids at the floor hold less than an order."""
+    The sale takes the bids and so pays the taker fee: the limit is the price whose proceeds after
+    the fee match what the Hal pays for the grams taken (M7 review P3; a bid one tick over the Hal's
+    average is not enough). Fewer grams fetch more a gram from the Hal, so the floor is checked again
+    for the takeable amount, as a trader's taker sell does. The fills are at the bids' prices, at or
+    over the limit. None when the Hal has no price for the lot (no floor to beat) or the bids at the
+    floor hold less than an order."""
     product = market.hal.get((lot.crop_id, lot.grade))
-    price = hal_floor(product, grams, market.hal_budget)
+    price = hal_floor(product, grams, market.hal_budget, market.fee_bps)
     if price == 0:
         return None
     while True:
         takeable = min(grams, sum(lv.grams for lv in lot.bids if lv.price_per_gram >= price))
         if takeable < MIN_ORDER_GRAMS:
             return None
-        floor = hal_floor(product, takeable, market.hal_budget)
+        floor = hal_floor(product, takeable, market.hal_budget, market.fee_bps)
         if floor == 0:
             return None
         grams = takeable
